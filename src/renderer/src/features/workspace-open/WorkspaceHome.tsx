@@ -5,8 +5,9 @@ import { PersonalDiaryHome } from '../space-views/PersonalDiaryHome'
 import { useTabStore } from '../../stores/tab-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useFsStore } from '../../stores/fs-store'
+import { useRemoteProjectName } from './project-name'
 import { useFixedSpacesStore } from './fixed-spaces-store'
-import { workspaceRefKey, workspaceRefLabel } from '@shared/workspace-ref'
+import { workspaceRefKey } from '@shared/workspace-ref'
 import './fixed-spaces.css'
 import '../space-views/diary.css'
 
@@ -27,6 +28,7 @@ export async function createPersonalNote(): Promise<void> {
 export function WorkspaceHome(): React.ReactElement {
   const snapshot = useWorkspaceStore((s) => s.settingsSnapshot)
   const ref = useWorkspaceStore((s) => s.activeWorkspaceRef)
+  const refName = useRemoteProjectName(ref)
   const personal = useFixedSpacesStore((s) => s.spaces?.personal)
   const generation = useWorkspaceStore((s) => s.generation)
   const firstUse = useFixedSpacesStore((s) => s.firstUse)
@@ -79,7 +81,7 @@ export function WorkspaceHome(): React.ReactElement {
     <StudioHome
       key={key + ':' + generation}
       workspace={ref}
-      name={snapshot?.settings.name ?? workspaceRefLabel(ref)}
+      name={snapshot?.settings.name ?? refName}
       settingsError={
         ref.kind === 'local' && snapshot?.workspacePath === ref.path
           ? snapshot.status === 'unavailable'

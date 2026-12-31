@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { composerPlaceholder, composerValue } from './lib/agent-composer.mjs'
 import assert from 'node:assert/strict'
+import { watchPromptSuggestion } from './watch-prompt-suggestion.mjs'
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -251,6 +252,16 @@ try {
       assert.equal(await composerValue(input), '检查窄屏布局')
       assert.equal(await queueFixture('count'), sentBeforeFailure + 2)
       await input.fill('')
+      await panel.locator('.agent-prompt-suggestion').filter({ hasText: '检查窄屏布局' }).waitFor()
+      await input.press('Tab')
+      const oldHintAppeared = await watchPromptSuggestion(panel, '检查窄屏布局')
+      await input.press('Enter')
+      await panel.getByRole('button', { name: '停止', exact: true }).waitFor()
+      assert.equal(await queueFixture('last'), '检查窄屏布局')
+      await queueFixture('complete')
+      await panel.getByRole('button', { name: '发送', exact: true }).waitFor()
+      assert.equal(await composerValue(input), '')
+      assert.equal(await oldHintAppeared(), false, 'previous CCLink suggestion flashed after send')
     }
     for (const mode of ['right', 'center']) {
       await page.evaluate(async (mode) => {

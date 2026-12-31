@@ -31,6 +31,7 @@ const data = {
 }
 const query = { ref, action: 'status' } as const
 const check = () => {}
+const workspaceFiles = vi.fn(async () => ({ ok: false as const, code: 'missing', message: '' }))
 const signal = new AbortController().signal
 describe('CodexHost Web Git', () => {
   it('keeps the renderer outside session, repository and command selection', () => {
@@ -55,7 +56,7 @@ describe('CodexHost Web Git', () => {
   })
   it('deduplicates staged paths and rechecks membership and revision before issuing a diff', async () => {
     const readGit = vi.fn().mockResolvedValue(data)
-    const result = await readHostGit({ readGit }, scope, query, signal, check)
+    const result = await readHostGit({ readGit, workspaceFiles }, scope, query, signal, check)
     if (result.kind !== 'status') throw Error()
     expect(result.snapshot).toMatchObject({
       changeCount: 2,
@@ -75,7 +76,7 @@ describe('CodexHost Web Git', () => {
       { ...input, path: 'b' },
       { ...input, revision: 'e'.repeat(64) },
     ])
-      expect(await readHostGit({ readGit }, scope, bad, signal, check)).toEqual({
+      expect(await readHostGit({ readGit, workspaceFiles }, scope, bad, signal, check)).toEqual({
         kind: 'error',
         code: 'changed',
       })
@@ -88,7 +89,7 @@ describe('CodexHost Web Git', () => {
       tooLarge: false,
       newContent: 'hidden',
     })
-    const diff = await readHostGit({ readGit }, scope, input, signal, check)
+    const diff = await readHostGit({ readGit, workspaceFiles }, scope, input, signal, check)
     expect(diff).toMatchObject({ kind: 'diff', diff: { content: 'visible' } })
     expect(JSON.stringify(diff)).not.toContain('hidden')
     expect(readGit).toHaveBeenLastCalledWith(
@@ -97,16 +98,59 @@ describe('CodexHost Web Git', () => {
       signal,
     )
   })
+  it.each([
+    ['https://github.com/org/demo.git', 'org/demo'],
+    ['git@github.com:org/demo.git', 'org/demo'],
+    ['https://user:secret-token@github.com/org/demo', 'org/demo'],
+    ['https://gitlab.com/org/demo.git', null],
+  ])('exposes only the GitHub name of origin %s', async (url, expected) => {
+    const text = `[remote "backup"]\n\turl = https://github.com/x/backup\n[remote "origin"]\n\turl = ${url}\n`
+    const files = vi.fn(async () => ({
+      ok: true as const,
+      value: { absolutePath: '/repo/.git/config', bytes: text.length, text, eof: true },
+    }))
+    const readGit = vi.fn().mockResolvedValue(data)
+    const result = await readHostGit(
+      { readGit, workspaceFiles: files },
+      scope,
+      query,
+      signal,
+      check,
+    )
+    if (result.kind !== 'status') throw Error()
+    expect(result.snapshot.githubRepository).toBe(expected)
+    expect(JSON.stringify(result)).not.toContain('secret-token')
+  })
+  it('keeps Git status usable when the config is missing or resolves outside the project', async () => {
+    const readGit = vi.fn().mockResolvedValue(data)
+    const outside = vi.fn(async () => ({
+      ok: true as const,
+      value: { absolutePath: '/other/config', bytes: 1 },
+    }))
+    for (const files of [workspaceFiles, outside]) {
+      files.mockClear()
+      const result = await readHostGit(
+        { readGit, workspaceFiles: files },
+        scope,
+        query,
+        signal,
+        check,
+      )
+      expect(result).toMatchObject({ kind: 'status' })
+      if (result.kind === 'status') expect(result.snapshot.githubRepository).toBeUndefined()
+      expect(files).toHaveBeenCalledTimes(1)
+    }
+  })
   it('rejects a discovered parent or child repository and an unrelated history', async () => {
     for (const repoRoot of ['/', '/repo/nested']) {
       const readGit = vi.fn().mockResolvedValue({ ...data, repoRoot })
-      expect(await readHostGit({ readGit }, scope, query, signal, check)).toEqual({
+      expect(await readHostGit({ readGit, workspaceFiles }, scope, query, signal, check)).toEqual({
         kind: 'error',
         code: 'outside',
       })
     }
     const readGit = vi.fn().mockResolvedValue(data)
-    const result = await readHostGit({ readGit }, scope, query, signal, check)
+    const result = await readHostGit({ readGit, workspaceFiles }, scope, query, signal, check)
     if (result.kind !== 'status') throw Error()
     readGit.mockResolvedValueOnce(data).mockResolvedValueOnce({
       commits: [
@@ -115,7 +159,7 @@ describe('CodexHost Web Git', () => {
     })
     expect(
       await readHostGit(
-        { readGit },
+        { readGit, workspaceFiles },
         scope,
         { ref, action: 'log', revision: result.snapshot.revision },
         signal,

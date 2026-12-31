@@ -3,6 +3,7 @@ import { posix } from 'node:path'
 import { z } from 'zod'
 import {
   gitPathSchema,
+  githubRemoteRepository,
   type GitChangeEntry,
   type GitRepositorySnapshot,
   type RemoteGitRequest,
@@ -120,10 +121,52 @@ function snapshotOf(s: z.infer<typeof statusSchema>, workspacePath: string): Git
   }
 }
 
+// Web Git reports no remote address, so read the repository's own config through the file channel.
+// Only owner/name leaves this function. A linked worktree has no .git/config and stays unknown.
+async function readGithubRepository(
+  client: Pick<CodexHostClient, 'workspaceFiles'>,
+  scope: { threadId: string; realRoot: string },
+  signal: AbortSignal,
+): Promise<string | null | undefined> {
+  const args = { path: '.git/config' }
+  const expected = posix.join(scope.realRoot, args.path)
+  try {
+    const stat = await client.workspaceFiles('workspaceFiles/stat', scope.threadId, args, {
+      signal,
+    })
+    if (
+      !stat.ok ||
+      stat.value.absolutePath !== expected ||
+      typeof stat.value.bytes !== 'number' ||
+      stat.value.bytes > 256 * 1024
+    )
+      return undefined
+    const read = await client.workspaceFiles('workspaceFiles/read', scope.threadId, args, {
+      signal,
+    })
+    if (
+      !read.ok ||
+      read.value.absolutePath !== expected ||
+      read.value.eof === false ||
+      typeof read.value.text !== 'string'
+    )
+      return undefined
+    let origin = false
+    for (const line of read.value.text.split(/\r?\n/)) {
+      if (/^\s*\[/.test(line)) origin = /^\s*\[remote "origin"\]/i.test(line)
+      const url = origin && /^\s*url\s*=\s*"?([^"\s]+)"?\s*$/i.exec(line)
+      if (url) return githubRemoteRepository(url[1])
+    }
+    return null
+  } catch {
+    return undefined
+  }
+}
+
 // Web Git may silently discover a parent repository, a nested repo or another worktree.
 // Only the already resolved workspace root can become a repository selector.
 export async function readHostGit(
-  client: Pick<CodexHostClient, 'readGit'>,
+  client: Pick<CodexHostClient, 'readGit' | 'workspaceFiles'>,
   scope: { threadId: string; realRoot: string },
   input: RemoteGitRequest,
   signal: AbortSignal,
@@ -138,7 +181,11 @@ export async function readHostGit(
   const s = statusSchema.parse(raw)
   if (!s.isGitRepo) return { kind: 'error', code: s.reason ? 'failed' : 'not-repository' }
   const snapshot = snapshotOf(s, input.ref.path)
-  if (input.action === 'status') return { kind: 'status', snapshot }
+  if (input.action === 'status') {
+    snapshot.githubRepository = await readGithubRepository(client, scope, signal)
+    check()
+    return { kind: 'status', snapshot }
+  }
   const changed = { kind: 'error', code: 'changed' } as const
   if (snapshot.revision !== input.revision) return changed
   if (input.action === 'log') {

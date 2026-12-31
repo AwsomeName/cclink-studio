@@ -179,6 +179,23 @@ it('edits atoms, restores the selection, groups IME, and shares native history o
     expect(concurrent.draft).toBe('A-other')
     await undo()
     expect(concurrent.draft).toBe('A')
+    await render('', 'placeholder')
+    const composed = ref.current!.element
+    const preedit = async (text: string) =>
+      act(async () => {
+        composed.querySelector('div')!.textContent = text
+      })
+    expect(composed.dataset.empty).toBe('true')
+    change.mockClear()
+    await fire(new CompositionEvent('compositionstart', { bubbles: true }))
+    await preedit('zen me')
+    expect(change).not.toHaveBeenCalled()
+    expect(composed.dataset.empty).toBe('false')
+    await preedit('')
+    expect(composed.dataset.empty).toBe('true')
+    await fire(new CompositionEvent('compositionend', { bubbles: true }))
+    expect(change).not.toHaveBeenCalled()
+    expect(composed.dataset.empty).toBe('true')
   } finally {
     await act(async () => root.unmount())
     dom.remove()

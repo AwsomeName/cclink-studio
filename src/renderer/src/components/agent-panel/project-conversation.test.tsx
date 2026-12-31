@@ -13,6 +13,15 @@ import {
   localSuggestionSource,
   manualSuggestionHistory,
 } from '../../features/agent-conversations/payload'
+import {
+  deliverPromptSuggestion,
+  registerPromptSuggestionTurn,
+} from '../../features/agent-composer/use-prompt-suggestion'
+import { withMessageParts } from '@shared/message-parts'
+import type { PromptSuggestionResult } from '@shared/prompt-suggestion'
+import * as composerVoice from '../../features/voice-input/use-composer-voice-input'
+import * as voiceController from '../../features/voice-input/voice-input-controller'
+import { useSettingsStore } from '../../stores/settings-store'
 import { useToastStore } from '../common/Toast'
 import {
   getRendererDiagnosticLogSnapshot,
@@ -183,6 +192,15 @@ describe('mounted project conversation', () => {
     host = document.body.appendChild(document.createElement('div'))
     root = createRoot(host)
   })
+  afterEach(async () => {
+    useContextMenuStore.getState().hide()
+    await React.act(async () => root.unmount())
+    cancelImageImport('fixture:images')
+    vi.restoreAllMocks()
+    host.remove()
+    Reflect.deleteProperty(window, 'cclinkStudio')
+    vi.unstubAllGlobals()
+  })
   it.each(['local', 'remote'] as const)(
     'shares undo between views only for the same %s draft key',
     async (runtime) => {
@@ -225,71 +243,547 @@ describe('mounted project conversation', () => {
       expect(same.draft).toBe('first')
     },
   )
-  it('keeps Tab in the composer, requests only for an idle local history, and cancels on Escape', async () => {
-    const request = vi.fn(() => new Promise(() => {}))
+  function mountDraft(initial = '') {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
+    const data = session()
+    data.timelineKey = 'undo-test-' + ++nextConversation
+    data.runtime = 'local'
+    data.context.activeWorkspaceRef = { kind: 'local', path: '/undo' }
+    data.input.running = false
+    const render = () => root.render(<ProjectConversation session={{ ...data }} />)
+    const change = (value: string) => {
+      data.input.value = value
+      render()
+    }
+    data.input.onChange = change
+    data.input.onSubmit = vi.fn(() => {
+      data.input.suggestionSource = undefined
+      change('')
+    })
+    React.act(() => change(initial))
+    const input = () => composerHandleOf(host.querySelector('.agent-input'))!
+    input().focus()
+    const key = (key: string, init: KeyboardEventInit = {}) => {
+      const event = new KeyboardEvent('keydown', { key, ...init, bubbles: true, cancelable: true })
+      React.act(() => {
+        input().element.dispatchEvent(event)
+      })
+      return event.defaultPrevented
+    }
+    const undo = () => key('z', { metaKey: true })
+    const redo = () => key('Z', { metaKey: true, shiftKey: true })
+    return { data, input, change, key, undo, redo, render }
+  }
+
+  let nextConversation = 0
+  function mountSuggestionDraft(withReply = true) {
+    const draft = mountDraft()
+    const { data, render } = draft
+    const request = vi.fn(() => new Promise<PromptSuggestionResult>(() => {}))
     const cancel = vi.fn(async () => {})
     Object.assign(window.cclinkStudio, {
       agent: { requestPromptSuggestion: request, cancelPromptSuggestion: cancel },
     })
-    const s = session()
-    s.runtime = 'local'
-    s.context.activeWorkspaceRef = { kind: 'local', path: '/a' }
-    const c = createAgentConversationState('agent-123-test', {
-      workspaceRef: s.context.activeWorkspaceRef,
+    const conversation = createAgentConversationState(`agent-${++nextConversation}-test`, {
+      workspaceRef: data.context.activeWorkspaceRef,
     })
-    c.lastRunId = 'failed'
-    c.runStatus = 'failed'
-    s.input.running = false
-    const render = async (value = '') => {
-      s.input.value = value
-      s.input.suggestionSource = localSuggestionSource(c)
-      await React.act(async () => root.render(<ProjectConversation session={{ ...s }} />))
+    conversation.lastRunId = 'failed'
+    conversation.runStatus = 'failed'
+    const addReply = () => {
+      conversation.messages.push({ ...conversation.messages[0], id: 'valid' })
     }
-    await render()
-    const input = composerHandleOf(host.querySelector('.agent-input'))!
-    input.focus()
-    const key = (key: string, init: KeyboardEventInit = {}) => {
-      const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key, ...init })
-      React.act(() => {
-        input.element.dispatchEvent(event)
-      })
-      return event.defaultPrevented
+    if (withReply) addReply()
+    data.input.suggestionSource = localSuggestionSource(conversation)
+    React.act(render)
+    const expectSilent = () => {
+      expect(request).not.toHaveBeenCalled()
+      expect(data.input.onSubmit).not.toHaveBeenCalled()
+      expect(host.querySelector('.agent-prompt-suggestion')).toBeNull()
+      expect(draft.input().element.hasAttribute('aria-description')).toBe(false)
+      expect(useToastStore.getState().visible).toBe(false)
     }
-    expect(key('Tab')).toBe(true)
+    return { ...draft, conversation, request, cancel, addReply, expectSilent }
+  }
+
+  it('lets Tab move focus and requests once on empty Enter with valid local history', () => {
+    const { input, key, change, data, request, cancel, addReply, expectSilent } =
+      mountSuggestionDraft(false)
+    expect(key('Tab')).toBe(false)
     expect(key('Tab', { shiftKey: true })).toBe(false)
-    expect(input.element.getAttribute('aria-description')).toContain('Shift+Tab')
-    c.messages.push({ ...c.messages[0], id: 'valid' })
-    await render('草稿')
-    expect(key('Tab')).toBe(true)
-    expect(input.value).toBe('草稿')
-    await render()
+    key('Enter')
+    expectSilent()
+    addReply()
+    expect(key('Tab')).toBe(false)
+    React.act(() => change('草稿'))
+    expect(key('Tab')).toBe(false)
+    expect(input().value).toBe('草稿')
+    React.act(() => change(''))
     expect(key('Tab', { repeat: true })).toBe(true)
     expect(key('Tab', { isComposing: true })).toBe(false)
-    expect(request).not.toHaveBeenCalled()
-    expect(key('Tab')).toBe(true)
-    expect(key('Tab')).toBe(true)
+    expectSilent()
+    expect(key('Enter')).toBe(true)
+    expect(request).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ runId: 'failed' }))
+    expect(input().element.getAttribute('aria-description')).toBe('正在生成建议… · Esc 取消。')
+    expect(key('Tab')).toBe(false)
+    expect(cancel).not.toHaveBeenCalled()
+    key('Enter')
     expect(request).toHaveBeenCalledTimes(1)
-    expect(request).toHaveBeenCalledWith(expect.objectContaining({ runId: 'failed' }))
-    expect(host.textContent).toContain('正在生成建议… · Esc 取消')
     expect(key('Escape')).toBe(true)
     expect(cancel).toHaveBeenCalledOnce()
-    expect(host.textContent).not.toContain('正在生成建议')
-    c.hubSource = 'example/hub'
-    await render()
-    key('Tab')
-    expect(request).toHaveBeenCalledTimes(2)
-    expect(s.input.onSubmit).not.toHaveBeenCalled()
+    expect(input().element.hasAttribute('aria-description')).toBe(false)
+    expect(data.input.onSubmit).not.toHaveBeenCalled()
   })
 
-  afterEach(async () => {
-    useContextMenuStore.getState().hide()
-    await React.act(async () => root.unmount())
-    cancelImageImport('fixture:images')
-    vi.restoreAllMocks()
-    host.remove()
-    Reflect.deleteProperty(window, 'cclinkStudio')
-    vi.unstubAllGlobals()
+  it('requests a suggestion on empty Enter in a local conversation with hubSource', () => {
+    const { conversation, data, render, input, key, request } = mountSuggestionDraft()
+    conversation.hubSource = 'example/hub'
+    data.input.suggestionSource = localSuggestionSource(conversation)
+    React.act(render)
+    expect(input().value).toBe('')
+    key('Enter')
+    expect(request).toHaveBeenCalledOnce()
+    expect(data.input.onSubmit).not.toHaveBeenCalled()
   })
+
+  it.each(['Enter', 'Tab'])(
+    'generates on Enter, adopts with %s and sends only on a fresh Enter',
+    async (accept) => {
+      const { input, data, key, request } = mountSuggestionDraft()
+      request.mockResolvedValueOnce({ status: 'ok', suggestion: '补充键盘测试' })
+      await React.act(async () => {
+        key('Enter')
+      })
+      expect(request).toHaveBeenCalledOnce()
+      expect(input().value).toBe('')
+      expect(input().element.getAttribute('aria-description')).toBe(
+        '建议：补充键盘测试。按 Tab 或 Enter 采纳，Esc 忽略。',
+      )
+      expect(key(accept)).toBe(true)
+      expect(input().value).toBe('补充键盘测试')
+      expect(input().selectionStart).toBe(input().value.length)
+      expect(input().selectionEnd).toBe(input().value.length)
+      expect(key(accept, { repeat: true })).toBe(true)
+      if (accept === 'Tab') expect(key('Tab')).toBe(false)
+      expect(data.input.onSubmit).not.toHaveBeenCalled()
+      key('Enter')
+      expect(data.input.onSubmit).toHaveBeenCalledOnce()
+      expect(request).toHaveBeenCalledOnce()
+    },
+  )
+
+  it.each(['image', 'collapsed text', 'temporary file', 'blocked image'])(
+    'prioritizes the pending %s over manual suggestions with an empty body',
+    (kind) => {
+      const { data, input, key, request, render, expectSilent } = mountSuggestionDraft()
+      const draft = data.input
+      if (kind === 'collapsed text') {
+        draft.value = withMessageParts({
+          body: '',
+          refs: [],
+          files: [{ id: 1, text: '文'.repeat(2000) }],
+        })
+      } else if (kind === 'temporary file') {
+        draft.hasContent = true
+        draft.enhancements = {
+          mountedResources: {
+            items: [
+              {
+                id: 'file',
+                kind: 'file',
+                messageOnly: true,
+                label: 'a.txt',
+                ref: { type: 'file', path: '/a.txt' },
+              },
+            ],
+            onOpen: vi.fn(),
+            onRemove: vi.fn(),
+          },
+        }
+      } else {
+        draft.images!.items = [
+          { id: 'img', name: 'a.png', mediaType: 'image/png', size: 4, data: 'iVBORw==' },
+        ]
+        if (kind === 'blocked image') draft.images!.unavailableReason = '当前模型不支持图片'
+      }
+      React.act(render)
+      expect(input().value).toBe('')
+      expect(composerPresentation(draft, null).canSubmit).toBe(kind !== 'blocked image')
+      key('Enter')
+      if (kind === 'blocked image') expectSilent()
+      else expect(draft.onSubmit).toHaveBeenCalledOnce()
+      expect(request).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each([
+    { repeat: true },
+    { isComposing: true },
+    { keyCode: 229 },
+    { shiftKey: true },
+    { altKey: true },
+    { metaKey: true },
+    { ctrlKey: true },
+  ])('does not request on protected Enter %j', (init) => {
+    const { key, expectSilent } = mountSuggestionDraft()
+    key('Enter', init)
+    expectSilent()
+  })
+
+  it('only finishes recording on Enter during voice input', () => {
+    vi.spyOn(composerVoice, 'useComposerVoiceInput').mockReturnValue({
+      owner: 'recording',
+      active: true,
+      toggle: vi.fn(),
+    })
+    const finish = vi.spyOn(voiceController, 'finishVoiceInput').mockResolvedValue()
+    const { key, expectSilent } = mountSuggestionDraft()
+    expect(key('Enter')).toBe(true)
+    expect(finish).toHaveBeenCalledOnce()
+    expectSilent()
+  })
+
+  it.each(['@', '/'])(
+    'reserves Enter and Tab for the %s picker even with no matches',
+    (trigger) => {
+      const { data, key, render, expectSilent } = mountSuggestionDraft()
+      const onPick = vi.fn()
+      const picker = {
+        open: true,
+        selectedIndex: 0,
+        onActiveIndexChange: vi.fn(),
+        onPick,
+        onRequestClose: vi.fn(),
+      }
+      data.input.enhancements =
+        trigger === '@'
+          ? {
+              resourceCandidates: {
+                ...picker,
+                items: [
+                  {
+                    id: 'file',
+                    kind: 'file',
+                    label: 'a.txt',
+                    ref: { type: 'file', path: '/a.txt' },
+                    source: 'workspace',
+                    searchText: 'a.txt',
+                  },
+                ],
+              },
+            }
+          : {
+              skillCandidates: {
+                ...picker,
+                items: [
+                  {
+                    kind: 'command',
+                    key: 'compact',
+                    command: {
+                      name: 'compact',
+                      source: 'studio',
+                      description: '压缩',
+                      argumentHint: '重点',
+                    },
+                  },
+                ],
+              },
+            }
+      React.act(render)
+      const candidates =
+        data.input.enhancements.resourceCandidates ?? data.input.enhancements.skillCandidates!
+      expect(key('Enter')).toBe(true)
+      expect(onPick).toHaveBeenCalledExactlyOnceWith(candidates.items[0])
+      candidates.items = []
+      React.act(render)
+      expect(key('Tab')).toBe(true)
+      expect(key('Tab', { shiftKey: true })).toBe(false)
+      key('Enter')
+      expect(onPick).toHaveBeenCalledOnce()
+      expectSilent()
+    },
+  )
+
+  it('does not request from the focused input while the toolbar menu is open', () => {
+    const { data, render, key, input, expectSilent } = mountSuggestionDraft()
+    data.input.toolbar.menuRequest = { menu: 'runtime', nonce: 1 }
+    React.act(render)
+    expect(document.querySelector('.agent-runtime-menu')).not.toBeNull()
+    expect(document.activeElement).toBe(input().element)
+    key('Enter')
+    expectSilent()
+  })
+
+  it.each([
+    'disabled',
+    'cclink',
+    'codexhost',
+    'running',
+    'approval',
+    'question',
+    'queued',
+    'paused',
+    'read-only',
+    'unfocused',
+  ] as const)('keeps empty Enter silent when %s', (state) => {
+    const { data, key, input, render, expectSilent } = mountSuggestionDraft()
+    const { settings } = useSettingsStore.getState()
+    try {
+      if (state === 'disabled') {
+        React.act(() =>
+          useSettingsStore.setState({ settings: { ...settings, promptSuggestions: false } }),
+        )
+      } else if (state === 'cclink' || state === 'codexhost') {
+        data.runtime = 'remote'
+        data.context.activeWorkspaceRef = {
+          kind: 'remote',
+          transport: state,
+          endpointId: 'host',
+          workspaceId: 'project',
+          path: '/project',
+        }
+      } else if (state === 'running') data.input.running = true
+      else if (state === 'approval')
+        data.permissions = [{ id: 'approval', title: '请求审批', rows: [], actions: [] }]
+      else if (state === 'question') {
+        data.timeline = [
+          {
+            kind: 'question',
+            id: 'q',
+            question: {
+              id: 'q',
+              title: '待回答',
+              maxAnswerLength: 4096,
+              questions: [{ id: 'scope', question: '范围', options: [{ label: '全部' }] }],
+              onSubmit: vi.fn(),
+            },
+          },
+        ]
+      } else if (state === 'queued' || state === 'paused') {
+        data.input.queue = {
+          items: state === 'queued' ? [{ id: 'q', content: 'waiting', pendingImages: [] }] : [],
+          pauseReason: state === 'paused' ? '已暂停' : undefined,
+          onEdit: vi.fn(),
+          onRemove: vi.fn(),
+          onPause: vi.fn(),
+          onResume: vi.fn(),
+        }
+      } else if (state === 'read-only') data.input.disabled = true
+      else input().element.blur()
+      React.act(render)
+      key('Enter')
+      expect(key('Tab')).toBe(false)
+      expectSilent()
+    } finally {
+      if (state === 'disabled') React.act(() => useSettingsStore.setState({ settings }))
+    }
+  })
+
+  it.each([
+    ['unavailable', '建议生成失败，按 Enter 重试'],
+    ['empty', '暂无合适建议'],
+  ] as const)(
+    'retries %s immediately on Enter and clears the previous notice',
+    async (status, notice) => {
+      const { request, key, data, input } = mountSuggestionDraft()
+      request.mockResolvedValueOnce({ status })
+      await React.act(async () => {
+        key('Enter')
+      })
+      expect(host.textContent).toContain(notice)
+      expect(key('Tab')).toBe(false)
+      expect(request).toHaveBeenCalledOnce()
+      key('Enter')
+      expect(request).toHaveBeenCalledTimes(2)
+      expect(host.textContent).not.toContain(notice)
+      expect(input().element.getAttribute('aria-description')).toBe('正在生成建议… · Esc 取消。')
+      expect(data.input.onSubmit).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each([
+    { running: true, draft: '' },
+    { running: false, draft: '' },
+    { running: true, draft: '保留草稿' },
+  ])(
+    'lets Escape bubble before delivery (running=$running, draft="$draft")',
+    ({ running, draft }) => {
+      const { data, key, change, render } = mountDraft(draft)
+      const turn = {
+        conversationId: 'escape',
+        runtime: 'codex',
+        runId: `escape-${running}-${draft.length}`,
+      }
+      const ghost = () => host.querySelector('.agent-prompt-suggestion')
+      React.act(() => {
+        registerPromptSuggestionTurn({ ...turn, workspaceKey: '/undo' })
+        data.input.running = running
+        data.input.suggestionSource = { ...turn, completed: !running }
+        render()
+      })
+      expect(ghost()).toBeNull()
+      const bubbled = vi.fn()
+      document.body.addEventListener('keydown', bubbled)
+      try {
+        expect(key('Escape')).toBe(false)
+        expect(bubbled).toHaveBeenCalledOnce()
+        React.act(() => {
+          data.input.running = false
+          data.input.suggestionSource = { ...turn, completed: true }
+          change('')
+        })
+        React.act(() =>
+          deliverPromptSuggestion({
+            ...turn,
+            workspaceKey: '/undo',
+            type: 'prompt_suggestion',
+            suggestion: '检查窄屏',
+          }),
+        )
+        if (draft) {
+          expect(ghost()?.textContent).toContain('检查窄屏')
+          expect(key('Escape')).toBe(true)
+          expect(bubbled).toHaveBeenCalledOnce()
+        }
+        expect(ghost()).toBeNull()
+      } finally {
+        document.body.removeEventListener('keydown', bubbled)
+      }
+    },
+  )
+
+  it('restores the suggestion after undo, ignores draft Escape and undoes only the draft clear after sending', () => {
+    const { data, input, key, undo, redo, render, change } = mountDraft()
+    const turn = {
+      workspaceKey: '/undo',
+      conversationId: 'undo',
+      runtime: 'codex',
+      runId: 'suggest',
+    }
+    const ghost = () => host.querySelector('.agent-prompt-suggestion')?.textContent
+    React.act(() => {
+      registerPromptSuggestionTurn(turn)
+      data.input.suggestionSource = { ...turn, completed: true }
+      render()
+      deliverPromptSuggestion({ ...turn, type: 'prompt_suggestion', suggestion: '检查窄屏' })
+    })
+    expect(ghost()).toContain('检查窄屏')
+    key('Enter')
+    key('Enter', { repeat: true })
+    expect(data.input.onSubmit).not.toHaveBeenCalled()
+    expect(input().value).toBe('检查窄屏')
+    key('Escape')
+    expect(ghost()).toBeUndefined()
+    undo()
+    expect(input().value).toBe('')
+    expect(ghost()).toContain('检查窄屏')
+    redo()
+    expect(input().value).toBe('检查窄屏')
+    React.act(() => change('补充'))
+    undo()
+    key('Enter')
+    expect(data.input.onSubmit).toHaveBeenCalledOnce()
+    expect(input().value).toBe('')
+    undo()
+    expect(input().value).toBe('检查窄屏')
+    redo()
+    expect(input().value).toBe('')
+    expect(data.input.onSubmit).toHaveBeenCalledOnce()
+    expect(ghost()).toBeUndefined()
+  })
+
+  it('undoes history navigation and menu completion one step at a time and isolates timelines', () => {
+    const { data, input, change, key, undo, redo, render } = mountDraft()
+    key('ArrowUp')
+    expect(input().value).toBe('第一条')
+    key('ArrowDown')
+    expect(input().value).toBe('')
+    undo()
+    expect(input().value).toBe('第一条')
+    undo()
+    expect(input().value).toBe('')
+    data.input.enhancements = {
+      skillCandidates: {
+        open: true,
+        selectedIndex: 0,
+        items: [
+          {
+            kind: 'command',
+            key: 'compact',
+            command: {
+              name: 'compact',
+              source: 'studio',
+              description: '压缩',
+              argumentHint: '重点',
+            },
+          },
+        ],
+        onActiveIndexChange: vi.fn(),
+        onRequestClose: vi.fn(),
+        onPick: () => {
+          data.input.enhancements = undefined
+          change('/compact ')
+        },
+      },
+    }
+    React.act(() => change('/co'))
+    key('Tab')
+    expect(input().value).toBe('/compact ')
+    undo()
+    expect(input().value).toBe('/co')
+    redo()
+    expect(input().value).toBe('/compact ')
+    undo()
+    data.timelineKey = 'other'
+    data.input.value = '独立草稿'
+    React.act(render)
+    expect(undo()).toBe(true)
+    expect(input().value).toBe('独立草稿')
+    expect(redo()).toBe(true)
+    expect(input().value).toBe('独立草稿')
+  })
+
+  it.each(['', '正文'])(
+    'undoes collapse, removal and restoration of a long paste with body "%s"',
+    (body) => {
+      const { data, input, undo, redo } = mountDraft(body)
+      const text = '长文本'.repeat(700) + '  '
+      const paste = new Event('paste', { bubbles: true, cancelable: true })
+      Object.defineProperty(paste, 'clipboardData', {
+        value: { files: [], items: [], getData: () => text },
+      })
+      React.act(() => {
+        input().element.dispatchEvent(paste)
+      })
+      const full = data.input.value
+      const card = () => host.querySelector('.pasted-text-card')
+      expect(full).toContain(text)
+      expect(input().value).toBe(body)
+      undo()
+      expect(card()).toBeNull()
+      expect(data.input.value).toBe(body)
+      redo()
+      expect(data.input.value).toBe(full)
+      React.act(() => host.querySelector<HTMLButtonElement>('.pasted-text-remove')!.click())
+      expect(data.input.value).toBe(body)
+      undo()
+      expect(data.input.value).toBe(full)
+      React.act(() => host.querySelector<HTMLButtonElement>('.pasted-text-open')!.click())
+      React.act(() =>
+        [...document.querySelectorAll('button')]
+          .find((button) => button.textContent === '还原为正文')!
+          .click(),
+      )
+      expect(input().value).toBe(body ? body + '\n' + text : text)
+      expect(card()).toBeNull()
+      undo()
+      expect(input().value).toBe(body)
+      expect(data.input.value).toBe(full)
+      expect(card()).not.toBeNull()
+      redo()
+      expect(input().value).toBe(body ? body + '\n' + text : text)
+    },
+  )
+
   describe('capture active Tab', () => {
     const png = 'data:image/png;base64,iVBORw=='
     const alert = () => host.querySelector('.agent-image-preparation[role=alert]')?.textContent

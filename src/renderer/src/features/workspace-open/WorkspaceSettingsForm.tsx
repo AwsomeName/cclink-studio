@@ -25,6 +25,7 @@ import { openTaskInstructionFile } from '../scheduled-tasks/open-task-instructio
 import './workspace-settings.css'
 import { ReminderPanel } from '../reminders/ReminderPanel'
 import { TechDailySettingsSection } from '../techdaily/TechDailySettingsSection'
+import { GithubRepositoryValue } from './GithubRepositoryValue'
 import { RemoteProjectInfo } from './RemoteProjectInfo'
 
 const descriptions: Record<WorkspaceType, string> = {
@@ -136,6 +137,8 @@ function LocalSettings({
   isFixedCompany: boolean
 }) {
   const syncPath = useProjectSyncPath()
+  const git = useGitStore((s) => (s.workspacePath === ref.path && !s.remoteRef ? s.snapshot : null))
+  const gitLoading = useGitStore((s) => s.loading)
   const [edit, setEdit] = useState<WorkspaceSettingsSnapshot | null>(null)
   const [disabledDiary, setDisabledDiary] =
     useState<WorkspaceSettingsSnapshot['settings']['diary']>()
@@ -292,6 +295,15 @@ function LocalSettings({
             />
           </div>
         )}
+        <dl className="project-sync-kv">
+          <dt>GitHub</dt>
+          <dd>
+            <GithubRepositoryValue
+              repository={git?.availability === 'not-repository' ? null : git?.githubRepository}
+              loading={gitLoading}
+            />
+          </dd>
+        </dl>
         {!isFixedCompany && draft.type !== snapshot.settings.type && (
           <p role="status">
             保存后首页与侧栏变为{workspaceTypeLabels[draft.type]}

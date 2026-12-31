@@ -15,8 +15,10 @@ interface WorkspaceOpenState {
   step: WorkspaceOpenStep
   initialCodexHostMachineId: string | null
   initialCclinkServerId: string | null
+  initialRecoveryPath: string | null
   show: (step?: WorkspaceOpenStep, options?: { initialMachineId?: string | null }) => void
   showRemote: (serverId?: string) => void
+  showRecovery: (path: string) => void
   showSources: () => void
   close: () => void
 }
@@ -29,12 +31,14 @@ export const useWorkspaceOpenStore = create<WorkspaceOpenState>((set) => ({
   step: 'sources',
   initialCodexHostMachineId: null,
   initialCclinkServerId: null,
+  initialRecoveryPath: null,
   show: (step = 'sources', options) =>
     set({
       open: true,
       step,
       initialCodexHostMachineId: options?.initialMachineId ?? null,
       initialCclinkServerId: null,
+      initialRecoveryPath: null,
     }),
   showRemote: (serverId) =>
     set({
@@ -42,14 +46,29 @@ export const useWorkspaceOpenStore = create<WorkspaceOpenState>((set) => ({
       step: 'remote',
       initialCodexHostMachineId: null,
       initialCclinkServerId: serverId ?? null,
+      initialRecoveryPath: null,
+    }),
+  showRecovery: (path) =>
+    set({
+      open: true,
+      step: 'sources',
+      initialCodexHostMachineId: null,
+      initialCclinkServerId: null,
+      initialRecoveryPath: path,
     }),
   showSources: () =>
-    set({ step: 'sources', initialCodexHostMachineId: null, initialCclinkServerId: null }),
+    set({
+      step: 'sources',
+      initialCodexHostMachineId: null,
+      initialCclinkServerId: null,
+      initialRecoveryPath: null,
+    }),
   close: () =>
     set({
       open: false,
       step: 'sources',
       initialCodexHostMachineId: null,
       initialCclinkServerId: null,
+      initialRecoveryPath: null,
     }),
 }))

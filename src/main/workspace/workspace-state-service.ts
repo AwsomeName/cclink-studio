@@ -118,6 +118,7 @@ import {
   createEmptySnapshot,
   normalizeSnapshot,
 } from './workspace-state-codec'
+import { rebaseMovedProjectSections, rebaseProjectConversations } from './relocate-project-snapshot'
 import {
   PROJECT_METADATA_DIR,
   PROJECT_MANIFEST_FILE,
@@ -200,6 +201,7 @@ interface LocalIndexSnapshotRead {
   source: 'project-primary' | 'project-backup' | 'fallback' | 'empty'
   primaryStatus?: FileReadResult<ProjectWorkspaceStateFile>['status']
   backupStatus?: FileReadResult<ProjectWorkspaceStateFile>['status']
+  relocatedFromPaths?: string[]
 }
 
 function isSplitConversationIndex(value: unknown): value is StoredConversationIndex {
@@ -1228,6 +1230,41 @@ export class WorkspaceStateService {
     )
   }
 
+  /** True only when `path` is recorded in the main process's persisted projectStrip. */
+  isPersistedProjectStripPath(path: string): boolean {
+    if (!path || !isAbsolute(path)) return false
+    const strip = this.getCentralSnapshot(null, null).sections.projectStrip
+    if (!isPlainObject(strip)) return false
+    if (Array.isArray(strip.openProjectPaths) && strip.openProjectPaths.includes(path)) return true
+    if (
+      Array.isArray(strip.recentWorkspaceRefs) &&
+      strip.recentWorkspaceRefs.some(
+        (ref) => isPlainObject(ref) && ref.kind === 'local' && ref.path === path,
+      )
+    ) {
+      return true
+    }
+    return false
+  }
+
+  private async filterMissingRelocatedPaths(
+    paths: Iterable<string>,
+    currentPath: string,
+  ): Promise<string[]> {
+    const unique = Array.from(new Set(paths)).filter((p) => p && p !== currentPath)
+    const missing: string[] = []
+    for (const candidate of unique) {
+      try {
+        await lstat(candidate)
+        // Path now exists on disk (e.g. user created a new project at the old location):
+        // never report it as a relocated/missing predecessor.
+      } catch (error: unknown) {
+        if (isMissingFileError(error)) missing.push(candidate)
+      }
+    }
+    return missing
+  }
+
   /** Read only. Opening the chooser must never initialize folders, repair identity or change Git excludes. */
   async inspectWorkspaceEntry(
     path: string,
@@ -2101,7 +2138,14 @@ export class WorkspaceStateService {
                 ),
             )
             const projected = await this.restoreLocalTabs(local.snapshot)
-            if (indexOnly) return projected
+            if (indexOnly) {
+              const missingRelocated = local.relocatedFromPaths?.length
+                ? await this.filterMissingRelocatedPaths(local.relocatedFromPaths, workspacePath)
+                : []
+              return missingRelocated.length
+                ? { ...projected, relocatedFromPaths: missingRelocated }
+                : projected
+            }
             const convDir =
               local.storage === 'project'
                 ? this.getProjectConversationsDirPath(workspacePath, ownerKey)
@@ -2135,7 +2179,7 @@ export class WorkspaceStateService {
                   : 'fallback'
                 : local.source
             const readStartedAt = performance.now()
-            const assembled = await this.assembleConversationSection(
+            const rawAssembled = await this.assembleConversationSection(
               local.snapshot.sections.agentConversations,
               convDir,
               local.projectId,
@@ -2144,7 +2188,64 @@ export class WorkspaceStateService {
                 ? { workspaceKey: workspacePath, ownerKey, source: traceSource }
                 : undefined,
             )
+            const rebasedConversations =
+              rawAssembled && local.storage === 'project' && local.projectId
+                ? rebaseProjectConversations(rawAssembled, workspacePath)
+                : null
+            let assembled = rebasedConversations ? rebasedConversations.assembled : rawAssembled
+            if (
+              rebasedConversations &&
+              rebasedConversations.rebasedIds.length > 0 &&
+              local.storage === 'project' &&
+              local.projectId &&
+              !this.centralReadOnly
+            ) {
+              // Persist rebased workspaceRef back to split conversation files so subsequent opens
+              // no longer see stale old paths (and cannot mis-identify a recreated project at the old path).
+              let persistedAny = false
+              for (const id of rebasedConversations.rebasedIds) {
+                const body = rebasedConversations.assembled.conversations[id]
+                if (!body) continue
+                try {
+                  await writeConversationBody(convDir, id, local.projectId, body)
+                  persistedAny = true
+                } catch {
+                  // Keep in-memory rebased conversation when the directory is read-only.
+                }
+              }
+              if (persistedAny) {
+                // Re-read after atomic body replacement so deferred ConversationText handles
+                // and reuse versions match the newly written files on disk.
+                const freshReuse: ReadConversationOptions['reuse'] = reuse
+                  ? { known: new Map(), versions: [], reused: [] }
+                  : undefined
+                const refreshed = await this.assembleConversationSection(
+                  local.snapshot.sections.agentConversations,
+                  convDir,
+                  local.projectId,
+                  { ...readOptions, reuse: freshReuse },
+                  undefined,
+                )
+                if (refreshed) {
+                  assembled = rebaseProjectConversations(refreshed, workspacePath).assembled
+                  if (reuse && freshReuse) {
+                    reuse.versions = freshReuse.versions
+                    reuse.reused = freshReuse.reused
+                  }
+                }
+              }
+            }
+            const relocatedFromPaths = await this.filterMissingRelocatedPaths(
+              [
+                ...(local.relocatedFromPaths ?? []),
+                ...(rebasedConversations?.relocatedFromPaths ?? []),
+              ],
+              workspacePath,
+            )
             const snapshot = withAssembledConversations(projected, assembled)
+            if (relocatedFromPaths.length > 0) {
+              snapshot.relocatedFromPaths = relocatedFromPaths
+            }
             if (reuse && assembled) {
               snapshot.conversationFiles = { versions: reuse.versions, reused: reuse.reused }
               reportSlowConversationReread(
@@ -3604,11 +3705,28 @@ export class WorkspaceStateService {
     if (this.centralReadOnly || context.centralOnly) {
       const fallback = source && edit.state.workspaces[source]
       if (projectRead && (!fallback || projectRead.snapshot.updatedAt > fallback.updatedAt)) {
+        const rawProjectPath =
+          projectRead.snapshot.workspacePath ?? projectRead.snapshot.workspaceKey ?? null
+        const normalized = normalizeSnapshot(projectRead.snapshot, ownerKey, workspacePath)
+        const rebased =
+          rawProjectPath && rawProjectPath !== workspacePath
+            ? {
+                ...normalized,
+                sections: rebaseMovedProjectSections(
+                  normalized.sections,
+                  rawProjectPath,
+                  workspacePath,
+                ),
+              }
+            : normalized
         return {
-          snapshot: normalizeSnapshot(projectRead.snapshot, ownerKey, workspacePath),
+          snapshot: rebased,
           source: projectRead.source,
           storage: 'project',
           projectId: context.projectId,
+          ...(rawProjectPath && rawProjectPath !== workspacePath
+            ? { relocatedFromPaths: [rawProjectPath] }
+            : {}),
         }
       }
       const snapshot = fallback
@@ -3636,7 +3754,81 @@ export class WorkspaceStateService {
     }
     if (context.projectId) {
       if (projectRead) {
+        const rawProjectPath =
+          projectRead.snapshot.workspacePath ?? projectRead.snapshot.workspaceKey ?? null
+        const normalizedOwnerKey = ownerKey || null
+        const previousRegisteredEntries = Object.values(edit.state.localWorkspaces).filter(
+          (entry) =>
+            entry.projectId === context.projectId &&
+            entry.ownerKey === normalizedOwnerKey &&
+            entry.workspacePath !== workspacePath,
+        )
+        const previousRegisteredPaths = previousRegisteredEntries.map(
+          (entry) => entry.workspacePath,
+        )
+        const relocatedFromPaths = Array.from(
+          new Set([
+            ...(rawProjectPath && rawProjectPath !== workspacePath ? [rawProjectPath] : []),
+            ...previousRegisteredPaths,
+          ]),
+        )
         let currentSnapshot = normalizeSnapshot(projectRead.snapshot, ownerKey, workspacePath)
+        if (rawProjectPath && rawProjectPath !== workspacePath) {
+          currentSnapshot = {
+            ...currentSnapshot,
+            sections: rebaseMovedProjectSections(
+              currentSnapshot.sections,
+              rawProjectPath,
+              workspacePath,
+            ),
+          }
+        }
+        // If this project previously fell back to central storage under its old path,
+        // merge that verified same-projectId fallback before recordLocalWorkspace deletes the old index entry.
+        let hasUnmergedMovedFallback = false
+        if (!this.stateLoadError) {
+          for (const prevEntry of previousRegisteredEntries) {
+            const oldFallbackId = getWorkspaceId(prevEntry.workspacePath, ownerKey)
+            const oldFallback = edit.state.workspaces[oldFallbackId]
+            if (!oldFallback) continue
+            if (!context.writable) {
+              hasUnmergedMovedFallback = true
+              continue
+            }
+            const oldFallbackSourcePath =
+              oldFallback.workspacePath ?? oldFallback.workspaceKey ?? prevEntry.workspacePath
+            const rebasedOldFallback =
+              oldFallbackSourcePath && oldFallbackSourcePath !== workspacePath
+                ? {
+                    ...oldFallback,
+                    sections: rebaseMovedProjectSections(
+                      oldFallback.sections,
+                      oldFallbackSourcePath,
+                      workspacePath,
+                    ),
+                  }
+                : oldFallback
+            try {
+              currentSnapshot = await this.mergeCentralFallbackIntoProject(
+                edit,
+                workspacePath,
+                ownerKey,
+                context.projectId,
+                [oldFallbackId],
+                currentSnapshot,
+                rebasedOldFallback,
+                prevEntry.projectId ?? context.projectId,
+                projectRead.sourceFilePath,
+              )
+            } catch (error: unknown) {
+              hasUnmergedMovedFallback = true
+              console.warn(
+                '[WorkspaceStateService] 合并改名前的中央 fallback 到项目目录失败:',
+                error,
+              )
+            }
+          }
+        }
 
         if (!this.stateLoadError) {
           const matchedFallbackId = candidateIds.find((id) => Boolean(edit.state.workspaces[id]))
@@ -3766,7 +3958,7 @@ export class WorkspaceStateService {
           unmigratedEmbedded = Boolean(migrated.unmigratedEmbedded)
         }
 
-        if (!unmigratedEmbedded) {
+        if (!unmigratedEmbedded && !hasUnmergedMovedFallback) {
           await this.recordLocalWorkspace(
             edit,
             workspacePath,
@@ -3784,20 +3976,39 @@ export class WorkspaceStateService {
           source: projectRead.source,
           primaryStatus: projectRead.primaryStatus,
           backupStatus: projectRead.backupStatus,
+          ...(relocatedFromPaths.length > 0 ? { relocatedFromPaths } : {}),
         }
       }
     }
     if (!context.projectId) this.assertCentralStateAvailable()
 
+    const normalizedOwnerKey = ownerKey || null
+    const movedFallbackEntry =
+      !this.stateLoadError && context.projectId
+        ? Object.values(edit.state.localWorkspaces).find(
+            (entry) =>
+              entry.projectId === context.projectId &&
+              entry.ownerKey === normalizedOwnerKey &&
+              entry.workspacePath !== workspacePath &&
+              Boolean(edit.state.workspaces[getWorkspaceId(entry.workspacePath, ownerKey)]),
+          )
+        : undefined
+    const movedFallbackId = movedFallbackEntry
+      ? getWorkspaceId(movedFallbackEntry.workspacePath, ownerKey)
+      : undefined
+    const effectiveCandidateIds =
+      movedFallbackId && !candidateIds.includes(movedFallbackId)
+        ? [...candidateIds, movedFallbackId]
+        : candidateIds
     const matchedLegacyId = !this.stateLoadError
-      ? candidateIds.find((id) => Boolean(edit.state.workspaces[id]))
+      ? effectiveCandidateIds.find((id) => Boolean(edit.state.workspaces[id]))
       : undefined
     const legacy = matchedLegacyId ? edit.state.workspaces[matchedLegacyId] : undefined
     if (legacy) {
       let centralMigrationFailed = false
       if (hasEmbeddedConversations(legacy.sections.agentConversations)) {
         try {
-          await this.migrateCentralEmbeddedConversations(edit, undefined, candidateIds)
+          await this.migrateCentralEmbeddedConversations(edit, undefined, effectiveCandidateIds)
         } catch (error: unknown) {
           if (!allowReadOnlyEmbeddedFallback) throw error
           centralMigrationFailed = true
@@ -3805,21 +4016,34 @@ export class WorkspaceStateService {
             '[WorkspaceStateService] 读取旧本地 fallback 时迁移中央内嵌会话失败，返回只读内嵌会话:',
             error,
           )
-          this.recordCentralEmbeddedMigrationFailures(candidateIds)
+          this.recordCentralEmbeddedMigrationFailures(effectiveCandidateIds)
         }
       }
       const refreshedLegacy =
         (matchedLegacyId ? edit.state.workspaces[matchedLegacyId] : undefined) ??
         edit.state.workspaces[canonicalId] ??
         legacy
-      const normalized = normalizeSnapshot(refreshedLegacy, ownerKey, workspacePath)
+      const legacySourcePath = refreshedLegacy.workspacePath ?? refreshedLegacy.workspaceKey ?? null
+      const baseNormalized = normalizeSnapshot(refreshedLegacy, ownerKey, workspacePath)
+      const normalized =
+        legacySourcePath && legacySourcePath !== workspacePath
+          ? {
+              ...baseNormalized,
+              sections: rebaseMovedProjectSections(
+                baseNormalized.sections,
+                legacySourcePath,
+                workspacePath,
+              ),
+            }
+          : baseNormalized
 
       if (!centralMigrationFailed && context.projectId && context.writable) {
         try {
           const projectConvDir = this.getProjectConversationsDirPath(workspacePath, ownerKey)
-          const sourceProjectId = fallbackEntry?.projectId ?? context.projectId
+          const sourceProjectId =
+            fallbackEntry?.projectId ?? movedFallbackEntry?.projectId ?? context.projectId
           const dirsWithSourceFailures = new Set<string>()
-          for (const id of candidateIds) {
+          for (const id of effectiveCandidateIds) {
             const copyResult = await this.copyConversationsToDir(
               this.getCentralConversationsDirPath(id),
               sourceProjectId,
@@ -3842,7 +4066,7 @@ export class WorkspaceStateService {
                 }
               : normalized
           await writeProjectSnapshot(workspacePath, ownerKey, context.projectId, snapshotToWrite)
-          for (const id of candidateIds) {
+          for (const id of effectiveCandidateIds) {
             delete edit.state.workspaces[id]
           }
           await this.recordLocalWorkspace(
@@ -3854,7 +4078,7 @@ export class WorkspaceStateService {
             context.projectId,
           )
 
-          for (const id of candidateIds) {
+          for (const id of effectiveCandidateIds) {
             if (dirsWithSourceFailures.has(id)) continue
             edit.afterCommit.push(() =>
               rm(this.getCentralConversationsDirPath(id), { recursive: true, force: true }),
@@ -3882,11 +4106,13 @@ export class WorkspaceStateService {
 
       await edit.prepare()
       const dirsWithSourceFailures = new Set<string>()
-      for (const id of candidateIds) {
+      const fallbackSourceProjectId =
+        fallbackEntry?.projectId ?? movedFallbackEntry?.projectId ?? context.projectId
+      for (const id of effectiveCandidateIds) {
         if (id === canonicalId) continue
         const copyResult = await this.copyConversationsToDir(
           this.getCentralConversationsDirPath(id),
-          fallbackEntry?.projectId ?? context.projectId,
+          fallbackSourceProjectId,
           { allowNullProjectId: true },
           this.getCentralConversationsDirPath(canonicalId),
           context.projectId,
@@ -3895,7 +4121,7 @@ export class WorkspaceStateService {
         if (copyResult.hasSourceFailures) dirsWithSourceFailures.add(id)
       }
       edit.state.workspaces[canonicalId] = normalized
-      for (const id of candidateIds) {
+      for (const id of effectiveCandidateIds) {
         if (id !== canonicalId) delete edit.state.workspaces[id]
       }
       await this.recordLocalWorkspace(
@@ -3907,7 +4133,7 @@ export class WorkspaceStateService {
         context.projectId,
       )
 
-      for (const id of candidateIds) {
+      for (const id of effectiveCandidateIds) {
         if (id === canonicalId || dirsWithSourceFailures.has(id)) continue
         edit.afterCommit.push(() =>
           rm(this.getCentralConversationsDirPath(id), { recursive: true, force: true }),

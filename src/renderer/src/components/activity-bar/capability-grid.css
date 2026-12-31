@@ -8,7 +8,7 @@
   white-space: nowrap;
 }
 .cap-row[data-drop] {
-  box-shadow: inset 3px 0 var(--text-accent);
+  box-shadow: inset 0 2px 0 var(--text-accent);
 }
 .project-mode-dot,
 .cap-error {
@@ -27,10 +27,11 @@
   content: attr(data-count);
 }
 .activity-popup.cap-popup {
-  width: min(350px, calc(100vw - 16px));
+  width: min(372px, calc(100vw - 16px));
   padding: 0;
-  border-radius: 9px;
+  border-radius: 10px;
   color: var(--text-primary);
+  overflow: hidden;
 }
 .cap-directory,
 .cap-create {
@@ -69,28 +70,34 @@
   justify-content: center;
   border-radius: 4px;
 }
-.cap-directory button:hover,
-.cap-create button:hover,
+.cap-directory button:hover:not(:disabled),
+.cap-create button:hover:not(:disabled),
 .cap-row:hover {
   background: var(--bg-hover);
+}
+.cap-row:has(.activity-bar-icon:disabled):not(:has(.cap-pin:not(:disabled))):hover {
+  background: transparent;
 }
 .cap-directory button:disabled,
 .cap-create button:disabled,
 .cap-select-menu button:disabled {
-  opacity: 0.5;
+  opacity: 0.48;
   cursor: default;
 }
 .cap-directory :is(header, footer),
 .cap-create :is(header, footer) {
-  padding: 9px 11px;
+  padding: 10px 10px 9px;
   justify-content: space-between;
   border-bottom: 1px solid var(--border-color);
+}
+.cap-directory header {
+  gap: 8px;
 }
 .cap-directory footer,
 .cap-create footer {
   border-top: 1px solid var(--border-color);
   border-bottom: 0;
-  padding-block: 6px;
+  padding: 7px 10px;
 }
 .cap-directory :is(footer, small),
 .cap-section,
@@ -109,7 +116,17 @@
 .cap-directory header label {
   flex: 1;
   min-width: 0;
-  height: 29px;
+  height: 30px;
+  padding: 0 8px;
+  gap: 6px;
+  box-sizing: border-box;
+  transition:
+    border-color var(--transition-fast),
+    box-shadow var(--transition-fast);
+}
+.cap-directory header label > svg {
+  color: var(--text-secondary);
+  flex: none;
 }
 .cap-directory input,
 .cap-create input {
@@ -120,21 +137,75 @@
 .cap-directory input {
   flex: 1;
   min-width: 0;
-  border: none;
-  background: none;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
   outline: 0;
+  font-size: 12px;
+}
+.cap-directory input:focus,
+.cap-directory input:focus-visible {
+  border: 0;
+  box-shadow: none;
+  outline: 0;
+}
+.cap-directory .cap-search-clear {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  flex: none;
+  color: var(--text-secondary);
+  border-radius: 4px;
 }
 .cap-directory header label:focus-within,
 .cap-create input:focus {
   border-color: var(--text-accent);
+}
+.cap-directory header label:focus-within {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--text-accent) 32%, transparent);
 }
 .cap-directory .cap-new,
 .cap-create .cap-options button[aria-pressed='true'],
 .cap-alerts button,
 .cap-current {
   background: color-mix(in srgb, var(--text-accent) 11%, transparent);
-  border: 1px solid color-mix(in srgb, var(--text-accent) 44%, transparent);
+  border: 1px solid color-mix(in srgb, var(--text-accent) 40%, transparent);
   color: var(--text-accent);
+}
+.cap-directory .cap-new {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex: none;
+  box-sizing: border-box;
+  transition:
+    background var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast);
+}
+.cap-directory .cap-new:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text-accent) 18%, transparent);
+  border-color: color-mix(in srgb, var(--text-accent) 55%, transparent);
+}
+.cap-directory .cap-new:disabled {
+  background: transparent;
+  border-color: var(--border-color);
+  color: var(--text-secondary);
+  opacity: 0.55;
+}
+.cap-directory .cap-reset {
+  padding: 3px 8px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+.cap-directory .cap-reset:hover:not(:disabled) {
+  color: var(--text-primary);
 }
 .cap-alerts {
   display: flex;
@@ -164,53 +235,170 @@
   overscroll-behavior: contain;
   flex: 1;
   min-height: 40px;
-  padding: 4px 6px;
+  padding: 6px 6px 8px;
+}
+.cap-directory .remote-tools-note {
+  margin: 2px 4px 8px;
+  padding: 7px 10px;
+  max-width: none;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--bg-hover) 72%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border-color) 75%, transparent);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.cap-directory section + section {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--border-color) 70%, transparent);
 }
 .cap-section {
   justify-content: space-between;
-  padding: 8px 6px;
+  padding: 5px 6px 6px;
+}
+.cap-directory .cap-section b {
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.cap-directory .cap-section span {
+  opacity: 0.78;
 }
 .cap-row {
-  min-height: 33px;
-  border-radius: 5px;
+  min-height: 32px;
+  border-radius: 6px;
   gap: 2px;
-  padding-inline: 3px;
+  padding: 0 4px;
+  transition: background var(--transition-fast);
 }
 .cap-row[data-active='true'] {
-  background: color-mix(in srgb, var(--text-accent) 11%, transparent);
+  background: color-mix(in srgb, var(--text-accent) 13%, transparent);
+}
+.cap-row[data-active='true']:hover {
+  background: color-mix(in srgb, var(--text-accent) 18%, transparent);
 }
 .cap-row .activity-bar-icon {
   min-height: 32px;
   height: auto;
   flex: 1;
   min-width: 0;
-  padding: 3px 5px;
+  padding: 4px;
   text-align: left;
   justify-content: flex-start;
-  gap: 7px;
+  gap: 8px;
+  border-radius: 5px;
+}
+.cap-directory .cap-row .activity-bar-icon,
+.cap-directory .cap-row .activity-bar-icon:hover,
+.cap-directory .cap-row .activity-bar-icon.active,
+.cap-directory .cap-row .activity-bar-icon.active:hover,
+.cap-directory .cap-row .cap-grip:hover {
+  background: transparent;
+}
+.cap-directory .cap-row .cap-grip:hover {
+  color: var(--text-primary);
+  opacity: 1;
+}
+.cap-row .activity-bar-icon > svg {
+  width: 16px;
+  height: 16px;
 }
 .cap-row .activity-bar-label {
-  font-size: 12px;
+  font-size: 12.5px;
+  line-height: 18px;
+  flex: 0 1 auto;
+  min-width: 0;
 }
 .cap-row .cap-pin[aria-pressed='true'],
 .cap-row[data-active='true'] .activity-bar-icon {
   color: var(--text-accent);
 }
+.cap-row[data-active='true'] .activity-bar-label {
+  font-weight: 500;
+}
+.cap-row[data-active='true'] .cap-lock {
+  color: var(--text-accent);
+  opacity: 0.85;
+}
 .cap-row > button:not(.activity-bar-icon, .cap-locked) {
   width: 24px;
-  height: 25px;
+  height: 24px;
   padding: 0;
   flex: none;
+  border-radius: 4px;
 }
 .cap-row .cap-grip,
-.cap-row > svg,
-.cap-gap {
-  width: 20px;
+.cap-row .cap-lock,
+.cap-row .cap-gap {
+  width: 18px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   color: var(--text-secondary);
   flex: none;
 }
+.cap-row .cap-lock {
+  opacity: 0.65;
+}
 .cap-grip {
   cursor: grab !important;
+  opacity: 0.42;
+  transition:
+    opacity var(--transition-fast),
+    color var(--transition-fast);
+}
+.cap-row:hover .cap-grip,
+.cap-row:focus-within .cap-grip {
+  opacity: 0.85;
+}
+.cap-row .cap-move {
+  color: var(--text-secondary);
+  opacity: 0;
+  transition:
+    opacity var(--transition-fast),
+    background var(--transition-fast),
+    color var(--transition-fast);
+}
+.cap-row:hover .cap-move:not(:disabled),
+.cap-row:focus-within .cap-move:not(:disabled) {
+  opacity: 0.85;
+}
+.cap-row:hover .cap-move:disabled,
+.cap-row:focus-within .cap-move:disabled {
+  opacity: 0.25;
+}
+.cap-row .cap-move:hover:not(:disabled) {
+  opacity: 1;
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--text-primary) 10%, transparent);
+}
+.cap-row .cap-move-up svg {
+  transform: rotate(180deg);
+}
+.cap-row .cap-pin {
+  color: var(--text-secondary);
+  opacity: 0.55;
+  transition:
+    opacity var(--transition-fast),
+    background var(--transition-fast),
+    color var(--transition-fast);
+}
+.cap-row:hover .cap-pin:not(:disabled),
+.cap-row:focus-within .cap-pin:not(:disabled) {
+  opacity: 0.9;
+}
+.cap-row .cap-pin[aria-pressed='true'] {
+  opacity: 0.82;
+}
+.cap-row .cap-pin[aria-pressed='true']:hover:not(:disabled) {
+  opacity: 1;
+  background: color-mix(in srgb, var(--text-accent) 14%, transparent);
+}
+.cap-row .cap-pin[aria-pressed='false']:hover:not(:disabled) {
+  opacity: 1;
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--text-primary) 10%, transparent);
 }
 .cap-create {
   border: 1px solid var(--border-color);
@@ -451,4 +639,15 @@
 }
 .cap-row .activity-bar-icon small {
   margin-left: auto;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 68%;
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.3;
+}
+.cap-row[data-active='true'] .activity-bar-icon small {
+  color: color-mix(in srgb, var(--text-accent) 78%, var(--text-secondary));
 }

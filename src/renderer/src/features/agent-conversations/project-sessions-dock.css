@@ -466,23 +466,63 @@
     height: 28px;
   }
 }
-/* A folded branch still needs room for its title when both status controls are present. */
+/* Keep root folded rows on one clean line; only nested branches or worktree rows wrap when narrow. */
 @container (max-width: 269px) {
+  .dock-session-row:has(> .session-group-summary) > .dock-session-open {
+    padding-right: 4px;
+  }
+  .dock-session-row > .session-group-summary {
+    padding-inline: 5px;
+  }
+  .dock-session-row > .session-group-summary + .dock-more {
+    min-width: 38px;
+    padding-inline: 4px;
+  }
+  :is(.session-node-branch > .dock-session-row, .dock-session-row:has(.session-worktree-tag)):has(
+    > .session-group-summary
+  ) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-rows: minmax(26px, auto) 20px;
+    height: auto;
+    padding-bottom: 2px;
+  }
+  :is(.session-node-branch > .dock-session-row, .dock-session-row:has(.session-worktree-tag)):has(
+      > .session-group-summary
+    )
+    > .dock-session-open {
+    grid-column: 2 / -1;
+  }
+  :is(.session-node-branch > .dock-session-row, .dock-session-row:has(.session-worktree-tag))
+    > .session-group-summary {
+    grid-column: 2;
+    justify-self: start;
+    margin-left: 2px;
+  }
+  :is(.session-node-branch > .dock-session-row, .dock-session-row:has(.session-worktree-tag))
+    > .session-group-summary
+    + .dock-more {
+    height: 20px;
+  }
+}
+@container (max-width: 184px) {
   .dock-session-row:has(> .session-group-summary) {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
-    grid-template-rows: 28px 21px;
+    grid-template-rows: minmax(26px, auto) 20px;
     height: auto;
+    padding-bottom: 2px;
   }
   .dock-session-row:has(> .session-group-summary) > .dock-session-open {
     grid-column: 2 / -1;
   }
   .dock-session-row > .session-group-summary {
     grid-column: 2;
-    justify-self: end;
+    justify-self: start;
+    margin-left: 2px;
   }
   .dock-session-row > .session-group-summary + .dock-more {
-    height: 21px;
+    height: 20px;
   }
 }
 @container (max-width:239px) {

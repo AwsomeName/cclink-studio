@@ -80,6 +80,8 @@ export interface GitRepositorySnapshot {
   availability: GitRepositoryAvailability
   repositoryRoot: string | null
   repositoryName: string | null
+  /** origin 对应的 GitHub `owner/name`；null 表示不是 GitHub，缺省表示未读到。不含原始地址。 */
+  githubRepository?: string | null
   branch: string | null
   headOid: string | null
   detached: boolean

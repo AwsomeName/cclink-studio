@@ -1191,12 +1191,18 @@ input:focus {
   }
 }
 
-/* 蓝色状态栏在两套主题中均使用中性衬底，主机色与连接状态独立。 */
+/* 蓝色状态栏在两套主题下均无实色衬底，改用高明度主机色与轻阴影保证对比度。 */
 .status-bar .remote-host-icon {
-  color: var(--text-secondary);
-  border-radius: 2px;
-  background: var(--bg-workbench);
-  box-shadow: 0 0 0 1px var(--bg-workbench);
+  --remote-host-blue: #b8d7ff;
+  --remote-host-amber: #ffe27a;
+  --remote-host-violet: #dfc7ff;
+  --remote-host-mint: #7ef5cb;
+  --remote-host-pink: #ffb5dc;
+  --remote-host-cyan: #8ef0ff;
+  --remote-host-orange: #ffc094;
+  --remote-host-lime: #d4f58c;
+  color: rgba(255, 255, 255, 0.85);
+  filter: drop-shadow(0 0.5px 1px rgba(0, 20, 40, 0.5));
 }
 
 .project-affair-pending {

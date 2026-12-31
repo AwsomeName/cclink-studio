@@ -50,6 +50,7 @@ import { PROJECT_JOURNAL_DIR } from '../../shared/project-journal'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import {
   PROJECT_SYNC_SECTION,
+  githubRemoteRepository,
   githubRepositoryName,
   parseGitHubHttpsRepository,
 } from '../../shared/git/project-sync'
@@ -228,6 +229,16 @@ export class GitWorkspaceService {
       ).stdout.trim()
     } catch {
       return null
+    }
+  }
+
+  private async githubRepository(root: string): Promise<string | null | undefined> {
+    try {
+      // One process also tells "no origin" apart from a failed read.
+      const { stdout } = await this.transferRunner.run(root, ['remote', '-v'])
+      return githubRemoteRepository(/^origin\t(\S+) \(fetch\)/m.exec(stdout)?.[1] ?? '')
+    } catch {
+      return undefined
     }
   }
 
@@ -1635,7 +1646,10 @@ export class GitWorkspaceService {
         /* status remains usable if optional sharing inspection fails */
       }
       const status = parseGitStatusPorcelainV2(statusResult.stdout)
-      const url = status.upstream ? await this.upstreamUrl(workspacePath, status.branch) : null
+      const [url, githubRepository] = await Promise.all([
+        status.upstream ? this.upstreamUrl(workspacePath, status.branch) : null,
+        this.githubRepository(workspacePath),
+      ])
       const check = this.remoteChecks.get(workspacePath)
       const workingNumstat = parseGitNumstat(workingNumstatResult.stdout)
       const stagedNumstat = parseGitNumstat(stagedNumstatResult.stdout)
@@ -1645,6 +1659,7 @@ export class GitWorkspaceService {
         availability: 'available',
         repositoryRoot,
         repositoryName: basename(repositoryRoot),
+        githubRepository,
         branch: status.branch,
         workspaceSettingsTracked,
         headOid: status.headOid,

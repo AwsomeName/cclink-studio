@@ -105,6 +105,11 @@ function checkDate(v: string, line: number) {
   if (!day.safeParse(v).success) invalid('日期请用 YYYY-MM-DD', line)
   return v
 }
+export function parsePlanItem(value: string) {
+  const marker = /^\[([xX ])\] +(.+)$/.exec(value)
+  return { text: (marker?.[2] ?? value).trim(), done: !!marker && marker[1] !== ' ' }
+}
+
 export function parseProjectHome(raw: string, available?: ReadonlySet<string>) {
   if (new TextEncoder().encode(raw).length > studioHomeLimit || raw.includes('\0'))
     invalid('请使用不超过 128 KB 的 UTF-8 文本')
@@ -327,10 +332,16 @@ export function parseProjectHome(raw: string, available?: ReadonlySet<string>) {
       const acceptance = rows.filter((r) => r.text.startsWith('**验收**'))
       if (acceptance.length !== 1 || !acceptance[0].text.slice(6).trim())
         invalid('每个阶段需要一条验收方式', stage.line)
+      const items = rows.filter((r) => r.text.startsWith('- '))
       return {
         ...stage,
         acceptance: acceptance[0].text.slice(6).trim(),
-        jobs: rows.filter((r) => r.text.startsWith('- ')).map((r) => r.text.slice(2)),
+        acceptanceLine: acceptance[0].line,
+        jobLines: items.map(({ line }) => lines[line - 1]),
+        jobs: items.map(({ line, text }) => ({
+          line,
+          ...parsePlanItem(text.slice(2)),
+        })),
         refs: rows.filter((r) => r.text.startsWith('[')).flatMap((r) => r.text.split(' · ')),
       }
     })

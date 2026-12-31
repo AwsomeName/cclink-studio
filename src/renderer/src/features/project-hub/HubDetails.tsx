@@ -643,7 +643,7 @@ export function HubDetails({
   personalHidden: boolean
   move: () => void
 }) {
-  const { focus, setFocus, go, research, browse } = useHub()
+  const { focus, setFocus, go, research, browse, load } = useHub()
   const tab = tabFor(focus)
   const [confirm, ask] = useState(false)
   const { changes, files } = p.content
@@ -698,6 +698,8 @@ export function HubDetails({
         <ProjectHome
           key={JSON.stringify([p.id, focus, data.readAt])}
           doc={p.home}
+          readOnlySource="Hub 快照只读"
+          refresh={() => load('refresh')}
           ruleText={data.documents[path.replace(/STUDIO_HOME\.md$/, 'STUDIO_HOME.rules.md')]}
           raw={data.documents[path]}
           initial={focus}

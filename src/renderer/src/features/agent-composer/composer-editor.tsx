@@ -1,3 +1,4 @@
+import { macKeyboard } from '@shared/keybindings'
 import { useLayoutEffect, useRef, useImperativeHandle, type HTMLAttributes, type Ref } from 'react'
 import { createRoot } from 'react-dom/client'
 import { EditorState, TextSelection } from '@tiptap/pm/state'
@@ -190,7 +191,11 @@ function mount(element: HTMLElement, props: () => Props, undo: ComposerUndo) {
       dispatchTransaction(tr) {
         const before = snapshot()
         view.updateState(view.state.apply(tr))
-        if (tr.docChanged && !composing) publish(before, kind)
+        if (tr.docChanged) {
+          // An IME preedit is not published yet, but it already occupies the placeholder's space.
+          if (composing) markEmpty()
+          else publish(before, kind)
+        }
         kind = 'typing'
       },
     },
@@ -200,8 +205,11 @@ function mount(element: HTMLElement, props: () => Props, undo: ComposerUndo) {
     end: bodyPosition(view.state.doc, view.state.selection.to),
   })
   const snapshot = (): Snapshot => ({ value: draft, ...range() })
+  const markEmpty = () => {
+    element.dataset.empty = String(!readDocument(view.state.doc).body)
+  }
   const flags = () => {
-    element.dataset.empty = String(!parts.body)
+    markEmpty()
     element.dataset.canUndo = String(undo.canUndo)
     element.dataset.canRedo = String(undo.canRedo)
   }
@@ -339,9 +347,11 @@ function mount(element: HTMLElement, props: () => Props, undo: ComposerUndo) {
       handle.isComposing
     )
       return
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+    const redoY =
+      !macKeyboard() && e.ctrlKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === 'y'
+    if (!e.altKey && (redoY || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z'))) {
       e.preventDefault()
-      travel(e.shiftKey)
+      travel(redoY || e.shiftKey)
       return
     }
     const { start, end } = range()

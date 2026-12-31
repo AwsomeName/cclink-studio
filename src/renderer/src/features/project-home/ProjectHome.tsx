@@ -1,4 +1,4 @@
-import { StageTimeline, useStageSelection } from './StageTimeline'
+import { usePlanCard, type PlanActions } from './PlanCard'
 import { ReportHome } from './ReportHome'
 import { HomeTabs, HomeBlocks } from './MarkdownHome'
 import { homeLayout } from './home-layout'
@@ -22,7 +22,8 @@ import {
 import logo from '../../../../../resources/icon.png'
 import './project-home.css'
 
-type Props = {
+type Props = PlanActions & {
+  recoveryOnly?: boolean
   ruleText?: string | null
   doc: Document
   raw: string
@@ -103,21 +104,20 @@ export function ProjectHome({
   saveDate,
   initial,
   ruleText,
+  recoveryOnly,
+  ...planActions
 }: Props) {
   const layout = useMemo(() => homeLayout(ruleText, d), [ruleText, d])
   const [selected, select] = useState<string | undefined>(initial)
   const focus = selected ?? layout.pages[0]?.key ?? '项目概览'
   const [pending, onlyPending] = useState(false)
   const [search, query] = useState('')
-  const selection = useStageSelection(d.plans)
-  const [expanded, setExpanded] = useState(false)
   const [drawer, show] = useState('')
   const [dateBase, setDateBase] = useState('')
   const [error, fail] = useState('')
   const [saving, busy] = useState(false)
   const [notice, notify] = useState('')
   const empty = <small>未登记</small>
-  const stage = selection.active
   const targetTab =
     focus === 'done' || focus === 'todo' || focus === 'risk'
       ? '研发进度'
@@ -233,68 +233,32 @@ export function ProjectHome({
       <IconChevronRight />
     </button>
   )
-  const plan = (
-    <Panel
-      title="开发计划"
-      action={
-        <div className="ph-line">
-          {d.plans.some((p) => p.jobs.length > 0) && (
-            <button
-              className="ph-expand"
-              aria-expanded={expanded}
-              onClick={() => setExpanded(!expanded)}
-            >
-              {expanded ? '收起' : '展开全部'}
-            </button>
-          )}
-          {tab === '项目概览' && next('未来规划', '全部规划')}
-        </div>
-      }
-    >
-      {stage ? (
-        <>
-          <StageTimeline selection={selection} expanded={expanded} />
-          <div className="ph-box" aria-live="polite">
-            <div className="ph-line">
-              <b>{stage.name}</b>
-              {stage.current && <span className="ph-label blue">当前阶段</span>}
-              <small>{stage.date}</small>
-              <span className="ph-grow" />
-              {stage.refs.map(link)}
-            </div>
-            {!expanded && stage.jobs.length > 0 && (
-              <div className="ph-line ph-jobs">
-                {stage.jobs.map((s, i) => (
-                  <span key={i}>{s}</span>
-                ))}
-              </div>
-            )}
-            <p>
-              <strong>验收　</strong>
-              {stage.acceptance}
-            </p>
-          </div>
-          <div className="ph-head ph-foot">
-            <small>{d.info.get('排期说明')}</small>
-            {saveDate && (
-              <button
-                className="ph-link"
-                onClick={() => {
-                  fail('')
-                  setDateBase(raw)
-                  show('date')
-                }}
-              >
-                调整日期
-              </button>
-            )}
-          </div>
-        </>
-      ) : (
-        empty
-      )}
-    </Panel>
-  )
+  const { plan, stage, selection, step, plans } = usePlanCard({
+    ...planActions,
+    doc: d,
+    raw,
+    origin,
+    link,
+    all: !recoveryOnly && tab === '项目概览' && next('未来规划', '全部规划'),
+    adjust: saveDate
+      ? () => {
+          fail('')
+          setDateBase(raw)
+          show('date')
+        }
+      : undefined,
+  })
+  // Only the unsaved plan can be recovered from an invalid/missing home. Never present
+  // the draft baseline as current metrics, reportable data or evidence.
+  if (recoveryOnly)
+    return (
+      <div className="ph2">
+        {plan}
+        <button className="ph-link" onClick={source}>
+          查看原文
+        </button>
+      </div>
+    )
   const releases = [...d.releases].reverse()
   const channels = [...new Map(d.releases.map((r) => [r.scope, r])).values()]
   function release(r: Document['releases'][number], i: number) {
@@ -557,13 +521,13 @@ export function ProjectHome({
         <div className="ph-stack">
           {plan}
           <Panel title="全部阶段">
-            {d.plans.length
-              ? d.plans.map((p, i) => (
-                  <button className="ph-row ph-pick" key={p.name} onClick={() => selection.step(i)}>
+            {plans.length
+              ? plans.map((p, i) => (
+                  <button className="ph-row ph-pick" key={p.name} onClick={() => step(i)}>
                     <small>{p.date}</small>
                     <span className="ph-grow">
                       {p.name}
-                      <small>{p.jobs.join(' · ')}</small>
+                      <small>{p.jobs.map((j) => (j.done ? '✓ ' : '') + j.text).join(' · ')}</small>
                     </span>
                     {p === stage ? '正在查看' : '查看验收'}
                   </button>

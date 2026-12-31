@@ -109,6 +109,11 @@ export function parseGitHubHttpsRepository(
   return { owner: match[1], name: match[2], url: `https://github.com/${match[1]}/${match[2]}.git` }
 }
 
+/** Display name of a Git remote. Credentials embedded in the address are dropped, never returned. */
+export function githubRemoteRepository(address: string): string | null {
+  return githubRepositoryName(address.trim().replace(/^(https:\/\/)[^/@]*@/i, '$1')) ?? null
+}
+
 /** Compare diary addresses only. This never authorizes a transport or rewrites a Git remote. */
 export function githubRepositoryName(value?: string) {
   if (!value) return

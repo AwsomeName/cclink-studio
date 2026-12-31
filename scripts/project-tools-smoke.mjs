@@ -170,7 +170,7 @@ try {
     await page.keyboard.press('Escape')
   }
   await info.click()
-  const settings = page.getByRole('region', { name: '当前项目信息' })
+  const settings = page.getByRole('region', { name: '当前项目配置' })
   await settings.getByText(/当前连接未提供 Git 接口/).waitFor()
   await selectCapability(page, '默认能力')
   const command = await page.evaluate(async () => {

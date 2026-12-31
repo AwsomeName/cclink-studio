@@ -43,6 +43,8 @@ export interface WorkspaceStateSnapshot {
   sections: Record<string, unknown>
   /** IPC-only fingerprints of split files, never persisted in the workspace index. */
   conversationFiles?: { versions: [string, string][]; reused: string[] }
+  /** IPC-only previous paths observed for a moved/renamed local project, never persisted. */
+  relocatedFromPaths?: string[]
 }
 
 export interface ConversationReadBatch {

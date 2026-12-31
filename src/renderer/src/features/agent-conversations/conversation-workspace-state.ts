@@ -500,12 +500,24 @@ export function mergeWorkspaceConversationSnapshot(
   state: AgentConversationCollection,
   incoming: AgentConversationCollection,
   workspaceRef: WorkspaceRef,
+  relocatedFromPaths?: string[],
 ): AgentConversationCollection {
   const targetWorkspaceKey = workspaceRefKey(workspaceRef)
-  const currentWorkspaceConversations = Object.values(state.conversations).filter(
-    (conversation) =>
-      !isInitialSeedConversation(conversation) &&
-      conversationWorkspaceKey(conversation) === targetWorkspaceKey,
+  const relocatedFrom = relocatedFromPaths?.length ? new Set(relocatedFromPaths) : null
+  const isRelocatedLiveConversation = (conversation: AgentConversationState): boolean => {
+    if (!relocatedFrom || conversation.activeRunId || conversation.loading) return false
+    const key = conversationWorkspaceKey(conversation)
+    return Boolean(key && key !== targetWorkspaceKey && relocatedFrom.has(key))
+  }
+  const currentWorkspaceConversations = Object.values(state.conversations).flatMap(
+    (conversation) => {
+      if (isInitialSeedConversation(conversation)) return []
+      if (conversationWorkspaceKey(conversation) === targetWorkspaceKey) return [conversation]
+      if (isRelocatedLiveConversation(conversation)) {
+        return [{ ...conversation, runtime: { ...conversation.runtime, workspaceRef } }]
+      }
+      return []
+    },
   )
   const mergedTargetConversations = { ...incoming.conversations }
 
@@ -544,9 +556,12 @@ export function mergeWorkspaceConversationSnapshot(
   }
 
   const otherConversations = Object.fromEntries(
-    Object.entries(state.conversations).filter(
-      ([, conversation]) => conversationWorkspaceKey(conversation) !== targetWorkspaceKey,
-    ),
+    Object.entries(state.conversations).filter(([, conversation]) => {
+      const key = conversationWorkspaceKey(conversation)
+      if (key === targetWorkspaceKey) return false
+      if (isRelocatedLiveConversation(conversation)) return false
+      return true
+    }),
   )
   // A live run and its queue use the id as their routing address. Never
   // replace one with a different workspace's restored record.

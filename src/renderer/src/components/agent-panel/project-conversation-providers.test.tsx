@@ -238,6 +238,27 @@ it.each(['cclink', 'codexhost'] as const)(
       expect(input.value).toBe('再检查窄屏')
       expect(ghost()).toBeNull()
       expect(host.querySelector('.agent-messages')?.textContent).not.toContain('再检查窄屏')
+      const mac = /Mac/.test(navigator.platform)
+      const press = (key: string, primary = false, shiftKey = false) =>
+        act(async () => {
+          input.element.dispatchEvent(
+            new KeyboardEvent('keydown', {
+              key,
+              metaKey: mac && primary,
+              ctrlKey: !mac && primary,
+              shiftKey,
+              bubbles: true,
+              cancelable: true,
+            }),
+          )
+        })
+      await press('Escape')
+      await press('z', true)
+      expect(input.value).toBe('')
+      expect(ghost()?.textContent).toContain('再检查窄屏')
+      await press('Z', true, true)
+      expect(input.value).toBe('再检查窄屏')
+      expect(ghost()).toBeNull()
     } finally {
       await act(async () => useSettingsStore.setState({ settings }))
     }

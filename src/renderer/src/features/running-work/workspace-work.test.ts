@@ -65,6 +65,27 @@ describe('workspace work projection', () => {
     })
     expect((await inspectWorkspaceWork('/a')).errors).toHaveLength(3)
   })
+
+  it('marks workspaceMissing and avoids misleading disk-owner errors when the project folder was renamed or deleted', async () => {
+    vi.stubGlobal('window', {
+      cclinkStudio: {
+        scheduledTasks: {
+          inspect: vi.fn().mockResolvedValue({
+            success: false,
+            error: { code: 'SCHEDULED_TASK_WORKSPACE_MISSING', message: '项目目录已不存在' },
+          }),
+        },
+        webAffairs: { getSnapshot: vi.fn().mockResolvedValue({ success: false }) },
+        terminal: { listSessions: vi.fn().mockResolvedValue([]) },
+      },
+    })
+    const work = await inspectWorkspaceWork('/renamed-away')
+    expect(work.workspaceMissing).toBe(true)
+    expect(work.errors).toEqual([])
+    expect(work.tasks).toEqual([])
+    expect(work.affairs).toEqual([])
+    expect(work.terminals).toEqual([])
+  })
 })
 
 it.each(['generic', 'image-research', 'article-publishing'] as const)(

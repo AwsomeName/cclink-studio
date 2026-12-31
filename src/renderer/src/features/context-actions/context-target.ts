@@ -47,10 +47,13 @@ export type ContextTarget =
       kind: 'project'
       workspaceKey: string
       path: string
+      /** Saved display name, when the surface already shows it. */
+      name?: string
     }
   | {
       kind: 'remote-workspace'
       workspaceKey: string
+      name?: string
     }
   | {
       kind: 'activity'

@@ -178,7 +178,10 @@ describe('fs-store workspace switching', () => {
           : useFsStore.getState().openRecentWorkspace('/alias')
       try {
         await vi.waitFor(() => expect(read).toHaveBeenCalledWith('/root/a'))
-        expect(useFsStore.getState().switchingPath).toBe(entry === 'picker' ? '/root' : '/alias')
+        // A recent project is usable as soon as it shows, while its folders still expand.
+        expect(useFsStore.getState().switchingPath).toBe(entry === 'picker' ? '/root' : null)
+        // A later switch owns the flag; this one finishing must not clear it.
+        if (entry === 'recent') useFsStore.setState({ switchingPath: '/alias' })
         expect(localStorageData.get('cclink-studio-recent-workspaces')).toContain('/root')
       } finally {
         gate.resolve([])
@@ -186,7 +189,7 @@ describe('fs-store workspace switching', () => {
       expect(await pending).toBe(true)
       expect(useFsStore.getState()).toMatchObject({
         workspacePath: '/root',
-        switchingPath: null,
+        switchingPath: entry === 'picker' ? null : '/alias',
         loading: false,
         picking: false,
       })

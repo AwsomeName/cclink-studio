@@ -374,6 +374,34 @@
   color: var(--text-secondary);
 }
 
+/* 单密钥身份栏，以及复用卡片内的密钥摘要 */
+.mc-compact-key {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-sidebar);
+}
+
+.mc-key-box {
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--bg-workbench);
+}
+
+.mc .mc-key-switch {
+  align-items: flex-end;
+}
+
+.mc .mc-key-switch > label {
+  flex: 1 1 220px;
+}
+
 /* 内联危险确认条 */
 .mc-confirm-bar {
   display: flex;
@@ -468,6 +496,45 @@
 .mc label {
   display: block;
   min-width: 0;
+}
+
+.mc .mc-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.mc .mc-check input {
+  flex-shrink: 0;
+  margin: 3px 0 0;
+  accent-color: var(--accent);
+}
+
+.mc .mc-check-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--bg-workbench) 45%, transparent);
+}
+
+.mc .mc-optional-toggle,
+.mc .mc-optional-toggle:hover:not(:disabled) {
+  min-height: auto;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-weight: 400;
+  white-space: normal;
+}
+
+.mc .mc-optional-toggle:hover:not(:disabled) {
+  color: var(--text-primary);
 }
 
 .mc select,

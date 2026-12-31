@@ -13,6 +13,8 @@ import {
 } from '../../stores'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { closeProjectView } from '../../features/workspace-open/close-project'
+import { useWorkspaceOpenStore } from '../../features/workspace-open/workspace-open-store'
+import { remoteProjectName } from '../../features/workspace-open/project-name'
 import { projectStripEntries } from '../../stores/open-projects-store'
 import type { ContextTarget } from '../../features/context-actions/context-target'
 import { localWorkspaceRef, remoteWorkspaceSubtitle, workspaceRefKey } from '@shared/workspace-ref'
@@ -121,6 +123,8 @@ export function ProjectStrip({
     () => projectStripEntries({ openWorkspaceRefs, pinnedWorkspaceKeys }, spaces),
     [openWorkspaceRefs, pinnedWorkspaceKeys, spaces],
   )
+  const remoteProjectNames = useOpenProjectsStore((state) => state.remoteProjectNames)
+  const projectNamesRevision = useOpenProjectsStore((state) => state.projectNamesRevision)
   const recentWorkspaceRefs = useOpenProjectsStore((state) => state.recentWorkspaceRefs)
   const switchingPath = useFsStore((state) => state.switchingPath)
   const workspaceLoading = useFsStore((state) => state.loading)
@@ -200,7 +204,12 @@ export function ProjectStrip({
     return () => {
       alive = false
     }
-  }, [openProjectPaths, settingsSnapshot?.revision, settingsSnapshot?.customSpace])
+  }, [
+    openProjectPaths,
+    projectNamesRevision,
+    settingsSnapshot?.revision,
+    settingsSnapshot?.customSpace,
+  ])
   const labels = useMemo(() => {
     const fallback = buildProjectLabels(openProjectPaths)
     for (const path of openProjectPaths)
@@ -225,6 +234,25 @@ export function ProjectStrip({
         : !openKeys.has(workspaceRefKey(ref)),
     )
   }, [openProjectPaths, openRemoteWorkspaceRefs, recentWorkspaceRefs, spaces])
+
+  // Closed projects keep their saved names. Reading an entry never initializes the folder.
+  const [historyNames, setHistoryNames] = useState<Record<string, string>>({})
+  useEffect(() => {
+    if (!historyOpen) return
+    let alive = true
+    for (const ref of historyWorkspaceRefs) {
+      if (ref.kind !== 'local') continue
+      void window.cclinkStudio.workspaceState
+        .inspectWorkspaceEntry(ref.path)
+        .then((entry) => {
+          if (alive && entry) setHistoryNames((names) => ({ ...names, [ref.path]: entry.name }))
+        })
+        .catch(() => {})
+    }
+    return () => {
+      alive = false
+    }
+  }, [historyOpen, historyWorkspaceRefs])
 
   // Opening continues in the background after the switch; the entry is already usable.
   const activeRole =
@@ -271,6 +299,13 @@ export function ProjectStrip({
       await openWorkspaceRef(localWorkspaceRef(path))
       return true
     } catch (error) {
+      const inspect = window.cclinkStudio?.workspaceState?.inspectWorkspaceEntry
+      const missing = inspect ? (await inspect(path).catch(() => undefined)) === null : false
+      if (missing) {
+        setHistoryOpen(false)
+        useWorkspaceOpenStore.getState().showRecovery(path)
+        return false
+      }
       showToast(error instanceof Error ? error.message : '项目切换失败，已保留当前现场', 'error')
       return false
     }
@@ -327,9 +362,12 @@ export function ProjectStrip({
 
   // The gap between buttons belongs to the list. At the pin boundary it
   // represents either the end of the pinned group or the start of the next.
-  const dropTarget = (x: number): DropTarget | null => {
+  // Anything right of the visible tabs, including the add button, means the end.
+  const dropTarget = (clientX: number): DropTarget | null => {
     const sourceKey = draggingKeyRef.current
-    if (!sourceKey || workspaceBusy) return null
+    const viewport = scrollRef.current?.getBoundingClientRect()
+    if (!sourceKey || workspaceBusy || !viewport || clientX < viewport.left) return null
+    const x = clientX >= viewport.right ? Infinity : clientX
     const pinned = pinnedWorkspaceKeys.includes(sourceKey)
     let previous: string | null = null
     for (const ref of stripEntries) {
@@ -353,15 +391,19 @@ export function ProjectStrip({
       if (key === sourceKey) return null
       return { key, placement: x < rect.left + rect.width / 2 ? 'before' : 'after' }
     }
-    return null
+    return previous && previous !== sourceKey && pinnedWorkspaceKeys.includes(previous) === pinned
+      ? { key: previous, placement: 'after' }
+      : null
   }
 
   const updateDropTarget = (event: React.DragEvent<HTMLDivElement>): void => {
+    if (!draggingKeyRef.current || workspaceBusy) return
     const target = dropTarget(event.clientX)
     setDragOver(target)
-    if (!target) return
-    event.preventDefault()
-    event.dataTransfer.dropEffect = 'move'
+    if (target) {
+      event.preventDefault()
+      event.dataTransfer.dropEffect = 'move'
+    }
     // Entering a gap can be the final movement before release. Show the
     // marker immediately, but only drive edge scrolling on dragover.
     if (event.type !== 'dragover') return
@@ -393,7 +435,23 @@ export function ProjectStrip({
   })
 
   return (
-    <div className="project-strip">
+    <div
+      className="project-strip"
+      onDragEnter={updateDropTarget}
+      onDragOver={updateDropTarget}
+      onDragLeave={(event) => {
+        const next = event.relatedTarget
+        if (!(next instanceof Node) || !event.currentTarget.contains(next)) setDragOver(null)
+      }}
+      onDrop={(event) => {
+        const sourceKey = draggingKeyRef.current
+        if (!sourceKey) return
+        event.preventDefault()
+        const target = dropTarget(event.clientX)
+        if (target) reorderProject(sourceKey, target.key, target.placement)
+        finishDrag()
+      }}
+    >
       <ProjectCloseDialog />
       <WorkCleanupDialog />
       <div className="project-strip-shell">
@@ -456,30 +514,10 @@ export function ProjectStrip({
             event.currentTarget.scrollLeft += event.deltaY
           }}
         >
-          <div
-            className="project-strip-list"
-            onDragEnter={updateDropTarget}
-            onDragOver={updateDropTarget}
-            onDragLeave={(event) => {
-              const next = event.relatedTarget
-              if (!(next instanceof Node) || !event.currentTarget.contains(next)) setDragOver(null)
-            }}
-            onDrop={(event) => {
-              const sourceKey = draggingKeyRef.current
-              if (!sourceKey) return
-              event.preventDefault()
-              const target = dropTarget(event.clientX)
-              if (target) reorderProject(sourceKey, target.key, target.placement)
-              finishDrag()
-            }}
-          >
+          <div className="project-strip-list">
             {stripEntries.map((ref) => {
               const key = workspaceRefKey(ref)!
               const pinned = pinnedWorkspaceKeys.includes(key)
-              const target: ContextTarget =
-                ref.kind === 'local'
-                  ? { kind: 'project', workspaceKey: key, path: ref.path }
-                  : { kind: 'remote-workspace', workspaceKey: key }
               const active = !inGlobalOverlay && !fixedSetup && key === activeWorkspaceKey
               const pending = !active && pendingKey === key
               const dropClass = dragOver?.key === key ? `drop-${dragOver.placement}` : ''
@@ -487,10 +525,15 @@ export function ProjectStrip({
               const path = ref.path
               const title = remote ? `${remoteWorkspaceSubtitle(ref)} · ${path}` : path
               const label = remote
-                ? ref.label || getProjectName(path)
+                ? remoteProjectName(ref, remoteProjectNames)
                 : active && settingsSnapshot
                   ? settingsSnapshot.settings.name
                   : labels.get(path)
+              // The tab may add its parent folder to tell duplicates apart. Rename only the name.
+              const name = remote || (active && settingsSnapshot) ? label : projectNames[path]
+              const target: ContextTarget = remote
+                ? { kind: 'remote-workspace', workspaceKey: key, name }
+                : { kind: 'project', workspaceKey: key, path, name }
               const button = (
                 <button
                   type="button"
@@ -625,7 +668,7 @@ export function ProjectStrip({
                         >
                           <IconProjects size={14} />
                           <span className="project-history-item-main">
-                            <span>{getProjectName(ref.path)}</span>
+                            <span>{historyNames[ref.path] ?? getProjectName(ref.path)}</span>
                             <span>{ref.path}</span>
                           </span>
                         </button>
@@ -640,7 +683,7 @@ export function ProjectStrip({
                         >
                           <RemoteHostIcon host={ref} size={14} />
                           <span className="project-history-item-main">
-                            <span>{ref.label || getProjectName(ref.path)}</span>
+                            <span>{remoteProjectName(ref, remoteProjectNames)}</span>
                             <span>{remoteWorkspaceSubtitle(ref)}</span>
                           </span>
                         </button>

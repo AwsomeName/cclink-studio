@@ -37,6 +37,37 @@ describe('registerWorkspaceStateIpc', () => {
     expect(previewWorkspaceDestination).not.toHaveBeenCalled()
   })
 
+  it('returns null for a persisted projectStrip path that is missing on disk even after it is unregistered, while still rejecting existing unauthorized paths', async () => {
+    const { mkdir, mkdtemp, rm } = await import('node:fs/promises')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const dir = await mkdtemp(join(tmpdir(), 'cclink-ipc-missing-'))
+    const missing = join(dir, 'renamed-away')
+    const existing = join(dir, 'still-here')
+    await mkdir(existing, { recursive: true })
+    try {
+      const sender = { id: 19 }
+      const inspectWorkspaceEntry = vi.fn()
+      registerWorkspaceStateIpc(
+        {
+          ...createService(),
+          inspectWorkspaceEntry,
+          isPersistedProjectStripPath: (path: string) => path === missing || path === existing,
+        } as never,
+        createGuard(sender) as never,
+        undefined,
+        { canActivateWorkspace: () => false } as never,
+      )
+      const inspect = mockIpcMain.handlers.get('workspaceState:inspectWorkspaceEntry')!
+      await expect(inspect({ sender }, missing)).resolves.toBeNull()
+      await expect(inspect({ sender }, existing)).rejects.toThrow('已授权')
+      expect(() => inspect({ sender }, '/unlisted-outside')).toThrow('已授权')
+      expect(inspectWorkspaceEntry).not.toHaveBeenCalled()
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
   it('guards relative diary settings and removal of linked tasks before writing', async () => {
     const id = '11111111-1111-4111-8111-111111111111'
     const source = {

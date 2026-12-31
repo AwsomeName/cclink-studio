@@ -6,7 +6,11 @@ import { CredentialService } from './credential-service'
 import { PlaintextCredentialStore } from './plaintext-credential-store'
 import { ModelConnections } from './model-connections'
 import { WebSearchService } from '../web-search/web-search-service'
-import { selectionOf, connectionActionSchema } from '../../shared/model-connections'
+import {
+  selectionOf,
+  connectionActionSchema,
+  type NewBinding,
+} from '../../shared/model-connections'
 import { WEB_SEARCH_OWN_CREDENTIAL_ID } from '../../shared/web-search/web-search-types'
 import { OPEN_CODE_KEY } from '../../shared/opencode'
 import { openClaudeConnection } from '../agent-core/backends/claude-connection'
@@ -583,4 +587,142 @@ it('rejects a damaged restored selection when the account has no binding for tha
   const selected = selectionOf(account(), 'claude')
   const damaged = JSON.parse(JSON.stringify({ ...selected, generation: undefined }))
   expect(() => registry.resolve('opencode', damaged)).toThrow('连接已变更')
+})
+
+const add = (
+  provider: 'deepseek' | 'openai' | 'opencode-go' | 'anthropic',
+  bindings?: NewBinding[],
+  key = 'new-key',
+  label = '新密钥',
+) =>
+  registry.action({
+    action: 'add',
+    provider,
+    label,
+    key,
+    version: get().version,
+    ...(bindings ? { bindings } : {}),
+  })
+const added = () => get().items.find((i) => i.label === '新密钥')!
+
+it('stores and enables a single-purpose key with one provider check', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json({ data: [{ id: 'gpt-5.4' }] })),
+  )
+  await add('openai', [{ consumer: 'opencode', preferred: true }])
+  expect(global.fetch).toHaveBeenCalledTimes(1)
+  await service()
+  expect(added().bindings).toEqual({
+    opencode: {
+      model: 'gpt-5.4',
+      effort: 'default',
+      preferred: true,
+      generation: expect.any(String),
+    },
+  })
+  expect(registry.preferred('opencode')?.id).toBe(added().id)
+  expect(registry.resolve('opencode', selectionOf(added(), 'opencode')).key).toBe('new-key')
+})
+
+it('keeps the previous add behaviour when no bindings are given', async () => {
+  await link()
+  const before = account()
+  await add('deepseek')
+  expect(added().bindings).toEqual({})
+  expect(account()).toEqual(before)
+})
+
+it('enables several DeepSeek consumers at once and takes over their existing key', async () => {
+  await link()
+  await add('deepseek', [
+    { consumer: 'claude', preferred: true },
+    { consumer: 'opencode', preferred: false },
+  ])
+  expect(added().bindings).toMatchObject({
+    claude: { model: 'deepseek-flash', preferred: true },
+    opencode: { model: 'deepseek-flash', preferred: false },
+  })
+  // Search was not requested, so it stays on the original key.
+  expect(Object.keys(account().bindings)).toEqual(['search'])
+})
+
+it('moves only the requested default across providers and keeps the old connection usable', async () => {
+  await link()
+  const old = selectionOf(account(), 'opencode')
+  vi.stubGlobal('fetch', async () => Response.json({ data: [{ id: 'gpt-5.4' }] }))
+  await add('openai', [{ consumer: 'opencode' }])
+  expect(registry.preferred('opencode')?.id).toBe(old.id)
+  await add('openai', [{ consumer: 'opencode', preferred: true }], 'third-key', '第三把')
+  expect(registry.preferred('opencode')?.id).toBe(get().items.find((i) => i.label === '第三把')!.id)
+  expect(added().bindings).toEqual({})
+  expect(registry.resolve('opencode', old).key).toBe('fixture-secret')
+  expect(registry.preferred('claude')?.id).toBe(old.id)
+})
+
+it('points search at the new key but requires a fresh verification', async () => {
+  await seed(WEB_SEARCH_OWN_CREDENTIAL_ID, 'search-fixture')
+  await service(true)
+  expect(web.getStatus().state).toBe('ready')
+  await add('deepseek', [{ consumer: 'search' }])
+  expect(added().bindings.search).toMatchObject({ model: 'search', preferred: true })
+  expect(get().items.filter((i) => i.bindings.search)).toHaveLength(1)
+  expect(web.getStatus()).toMatchObject({ enabled: false, state: 'disabled', monthlyLimit: 17 })
+})
+
+it('leaves stored credentials untouched when any requested binding is refused', async () => {
+  await link()
+  const before = await readFile(join(dir, 'credentials.json'), 'utf8')
+  const refused = async (message: string, ...args: Parameters<typeof add>) => {
+    await expect(add(...args)).rejects.toThrow(message)
+    expect(await readFile(join(dir, 'credentials.json'), 'utf8')).toBe(before)
+  }
+  vi.mocked(global.fetch).mockClear()
+  await refused('不支持目标用途', 'openai', [{ consumer: 'claude' }])
+  await refused('重复', 'deepseek', [{ consumer: 'opencode' }, { consumer: 'opencode' }])
+  const lease = registry.acquire('opencode', selectionOf(account(), 'opencode'))
+  await refused('正在使用', 'deepseek', [{ consumer: 'claude' }, { consumer: 'opencode' }])
+  lease.release()
+  const active = vi.spyOn(web, 'activeRequests', 'get').mockReturnValue(1)
+  await refused('联网搜索正在使用', 'deepseek', [{ consumer: 'search' }])
+  active.mockRestore()
+  expect(global.fetch).not.toHaveBeenCalled()
+  // The first binding is valid here. The second must still prevent a partial save.
+  await refused('不可用', 'deepseek', [
+    { consumer: 'claude' },
+    { consumer: 'opencode', model: 'missing-model' },
+  ])
+  vi.stubGlobal('fetch', async () => new Response(null, { status: 401 }))
+  await refused('拒绝', 'deepseek', [{ consumer: 'opencode' }])
+})
+
+it('refuses a takeover when work starts on the old key during verification', async () => {
+  await link()
+  const selected = selectionOf(account(), 'opencode')
+  let finish!: (response: Response) => void
+  vi.stubGlobal('fetch', () => new Promise<Response>((resolve) => (finish = resolve)))
+  const pending = add('deepseek', [{ consumer: 'opencode', preferred: true }])
+  const lease = registry.acquire('opencode', selected)
+  finish(Response.json({ data: [{ id: 'deepseek-flash' }] }))
+  await expect(pending).rejects.toThrow('正在使用')
+  expect(lease.key()).toBe('fixture-secret')
+  expect(added()).toBeUndefined()
+  lease.release()
+})
+
+it('validates the optional binding list at the IPC boundary', () => {
+  const base = {
+    action: 'add',
+    key: 'abc',
+    version: get().version,
+    provider: 'deepseek',
+    label: 't',
+  }
+  const ok = (bindings?: unknown) =>
+    connectionActionSchema.safeParse({ ...base, ...(bindings ? { bindings } : {}) }).success
+  expect(ok()).toBe(true)
+  expect(ok([{ consumer: 'opencode', preferred: true }])).toBe(true)
+  expect(ok([{ consumer: 'codex' }])).toBe(false)
+  expect(ok([{ consumer: 'opencode', generation: 'x' }])).toBe(false)
+  expect(ok(Array(4).fill({ consumer: 'opencode' }))).toBe(false)
 })

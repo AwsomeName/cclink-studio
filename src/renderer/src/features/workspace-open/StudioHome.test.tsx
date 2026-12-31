@@ -3,7 +3,14 @@ import * as React from 'react'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
-import { remoteWorkspaceRef, workspaceRefKey } from '@shared/workspace-ref'
+import * as sessionOpen from '../agent-conversations/agent-session-open'
+import { usePlanDrafts } from '../project-home/plan-draft'
+import type { HubOverview } from '@shared/project-hub'
+import { buildResearch } from '../project-hub/research-model'
+import { useEditorStore } from '../../stores/editor-store'
+import { HubDetails } from '../project-hub/HubDetails'
+import * as hubContext from '../project-hub/hub-context'
+import { localWorkspaceRef, remoteWorkspaceRef, workspaceRefKey } from '@shared/workspace-ref'
 import { useCclinkStore } from '../../stores/cclink-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useCodexHostSessionStore } from '../codexhost-workspace/codexhost-session-store'
@@ -18,10 +25,14 @@ const missing = {
   remoteError: { code: 'REMOTE_FILE_NOT_FOUND', message: '文件不存在' },
 }
 const original = useWorkspaceStore.getState()
+const originalFiles = useEditorStore.getState().files
 let root: ReturnType<typeof createRoot>
 afterEach(async () => {
   if (root) await act(async () => root.unmount())
   useWorkspaceStore.setState(original)
+  usePlanDrafts.setState({ drafts: [] })
+  useEditorStore.setState({ files: originalFiles })
+  document.body.replaceChildren()
   useCodexHostSessionStore.setState({ links: {}, fileRevisions: {} })
   useRemoteHomes.setState({ drafts: {} })
   vi.useRealTimers()
@@ -340,4 +351,499 @@ it('does not flag remote v2 relative evidence links as missing when remote stat 
   await show(host)
   expect(el.textContent).toContain('远程项目测试')
   expect(el.textContent).not.toContain('依据缺失或不可用')
+})
+
+const planSource = `---
+schema: studio-home/v2
+project: demo
+updated: 2026-12-23
+---
+# Demo
+简介
+## 项目概览
+## 未来规划
+### 待排期 · 检查 · 当前
+- 一
+- [ ] 二
+**验收** 完成
+### 待排期 · 发布
+- 三
+**验收** 下载
+`
+function setupPlan() {
+  vi.stubGlobal('React', React)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const el = document.createElement('div')
+  document.body.append(el)
+  root = createRoot(el)
+  const find = (name: string) =>
+    [...el.querySelectorAll('button')].find(
+      (b) => b.textContent === name || b.getAttribute('aria-label') === name,
+    )
+  const get = <T extends HTMLElement = HTMLButtonElement>(selector: string) =>
+    el.querySelector<T>(selector)!
+  const click = (name: string) => act(async () => find(name)!.click())
+  const write = (field: HTMLInputElement | HTMLTextAreaElement, text: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')!.set!.call(field, text)
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  const key = (field: HTMLElement, key: string, props: KeyboardEventInit = {}) =>
+    act(async () => {
+      field.focus()
+      field.dispatchEvent(
+        new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...props }),
+      )
+    })
+  return { el, find, get, click, write, key }
+}
+async function localPlan(initial = planSource) {
+  const ui = setupPlan()
+  let disk: string | null = initial
+  const read = vi.fn(async () =>
+    disk === null ? { status: 'missing' } : { status: 'read', text: disk.replace(/^\uFEFF/, '') },
+  )
+  const snapshot = vi.fn(async () => ({ content: disk, hash: 'hash:' + disk }))
+  const save = vi.fn(
+    async ({ content, expectedHash }: { content: string; expectedHash: string }) => {
+      expect(expectedHash).toBe('hash:' + disk)
+      disk = content
+      return { status: 'saved', snapshot: { content } }
+    },
+  )
+  let change: (path: string) => void
+  const onBriefChanged = (cb: typeof change) => {
+    change = cb
+    return () => {}
+  }
+  vi.stubGlobal('cclinkStudio', {
+    workspaceState: { homeFile: read, onBriefChanged },
+    fs: { readTextDocument: snapshot, saveTextDocument: save },
+  })
+  const show = (path = '/a') =>
+    act(async () => {
+      const workspace = localWorkspaceRef(path)
+      useWorkspaceStore.setState((s) => ({
+        activeWorkspaceRef: workspace,
+        generation: s.generation + 1,
+      }))
+      root.render(<StudioHome key={path} workspace={workspace} name="测试" electronics={false} />)
+    })
+  await show()
+  const job = (i = 0) => ui.el.querySelectorAll<HTMLButtonElement>('.task-item')[i]
+  const mouse = (i: number, detail = 1) =>
+    act(async () => {
+      job(i).dispatchEvent(new MouseEvent('click', { bubbles: true, detail }))
+      if (detail === 2) job(i).dispatchEvent(new MouseEvent('dblclick', { bubbles: true, detail }))
+    })
+  const field = (i = 0) => ui.el.querySelectorAll<HTMLInputElement>('.notepad-input')[i]
+  const add = () => ui.get<HTMLInputElement>('[aria-label="新增事项"]')
+  const external = (text: string | null) =>
+    act(async () => {
+      disk = text
+      change('/a')
+    })
+  return {
+    ...ui,
+    read,
+    save,
+    snapshot,
+    show,
+    mouse,
+    job,
+    field,
+    add,
+    external,
+    disk: () => disk,
+    setDisk: (text: string) => {
+      disk = text
+    },
+  }
+}
+it('delays a mouse toggle, verifies exact bytes and undoes a legacy line including BOM', async () => {
+  vi.useFakeTimers()
+  const source = '\uFEFF' + planSource.replaceAll('\n', '\r\n')
+  const t = await localPlan(source)
+  await t.mouse(0)
+  expect(t.save).not.toHaveBeenCalled()
+  await act(async () => vi.advanceTimersByTimeAsync(250))
+  expect(t.save).toHaveBeenCalledTimes(1)
+  expect(t.disk()).toBe(source.replace('- 一', '- [x] 一'))
+  expect(t.job().getAttribute('aria-checked')).toBe('true')
+  expect(t.get('.stage-progress').textContent).toBe('1/2')
+  await t.click('撤销')
+  expect(t.disk()).toBe(source)
+  await act(async () => t.job().click())
+  expect(t.save).toHaveBeenCalledTimes(3)
+  t.setDisk(source + '\n')
+  await t.click('撤销')
+  expect(t.save).toHaveBeenCalledTimes(3)
+  expect(t.el.textContent).toContain('未覆盖')
+})
+function pauseWrite(t: Awaited<ReturnType<typeof localPlan>>) {
+  const save = t.save.getMockImplementation()!
+  let finish!: () => void
+  t.save.mockImplementationOnce(async (input) => {
+    await new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    return save(input)
+  })
+  return () => finish()
+}
+
+it.each([false, true])(
+  'restores exact bytes before editing on a slow double click (write pending %s)',
+  async (pending) => {
+    vi.useFakeTimers()
+    const source = '\uFEFF' + planSource.replaceAll('\n', '\r\n')
+    const t = await localPlan(source)
+    const finish = pending ? pauseWrite(t) : undefined
+    await t.mouse(0)
+    await act(async () => vi.advanceTimersByTimeAsync(330))
+    expect(t.save).toHaveBeenCalledTimes(1)
+    if (!pending) expect(t.disk()).toBe(source.replace('- 一', '- [x] 一'))
+    await t.mouse(0, 2)
+    if (finish) {
+      expect(t.field()).toBeUndefined()
+      await act(async () => finish())
+    }
+    await act(async () => vi.advanceTimersByTimeAsync(500))
+    expect(t.disk()).toBe(source)
+    expect(t.save).toHaveBeenCalledTimes(2)
+    expect(t.job().getAttribute('aria-checked')).toBe('false')
+    expect(document.activeElement).toBe(t.field())
+    expect(usePlanDrafts.getState().drafts[0].base).toBe(source)
+    await t.write(t.add(), '补充')
+    await t.click('保存到 STUDIO_HOME.md')
+    expect(t.disk()).toBe(source.replace('- [ ] 二', '- [ ] 二\r\n- [ ] 补充'))
+  },
+)
+
+it.each(['external', 'hash', 'write'])(
+  'refuses to edit after a slow double click if restoration fails (%s)',
+  async (reason) => {
+    vi.useFakeTimers()
+    const t = await localPlan()
+    await t.mouse(0)
+    await act(async () => vi.advanceTimersByTimeAsync(330))
+    if (reason === 'external') t.setDisk(t.disk() + '外部变更\n')
+    if (reason === 'hash') t.save.mockResolvedValueOnce({ status: 'conflict' } as never)
+    if (reason === 'write') t.save.mockRejectedValueOnce(Error('只读文件'))
+    const latest = t.disk()
+    await t.mouse(0, 2)
+    await act(async () => vi.advanceTimersByTimeAsync(500))
+    expect(t.save).toHaveBeenCalledTimes(reason === 'external' ? 1 : 2)
+    expect(t.disk()).toBe(latest)
+    expect(t.field()).toBeUndefined()
+    expect(t.get('.plan-banner').textContent).toContain('还原')
+    expect(usePlanDrafts.getState().drafts).toHaveLength(0)
+  },
+)
+
+it.each([0, 330])(
+  'waits for A and edits B against the verified A version after %i ms',
+  async (delay) => {
+    vi.useFakeTimers()
+    const t = await localPlan()
+    const finish = pauseWrite(t)
+    await t.mouse(0)
+    await t.mouse(1)
+    await act(async () => vi.advanceTimersByTimeAsync(delay))
+    await t.mouse(1, 2)
+    expect(t.field()).toBeUndefined()
+    await act(async () => finish())
+    await act(async () => vi.advanceTimersByTimeAsync(500))
+    const afterA = planSource.replace('- 一', '- [x] 一')
+    expect(t.disk()).toBe(afterA)
+    expect(document.activeElement).toBe(t.field(1))
+    expect(usePlanDrafts.getState().drafts[0].base).toBe(afterA)
+    expect(t.job(1).getAttribute('aria-checked')).toBe('false')
+    expect(t.save).toHaveBeenCalledTimes(1)
+  },
+)
+
+it.each(['switch', 'unmount'])('abandons pending double-click editing on %s', async (reason) => {
+  vi.useFakeTimers()
+  const t = await localPlan()
+  const finish = pauseWrite(t)
+  await t.mouse(0)
+  await act(async () => vi.advanceTimersByTimeAsync(330))
+  await t.mouse(0, 2)
+  if (reason === 'switch') await t.show('/b')
+  else await act(async () => root.render(null))
+  await act(async () => finish())
+  expect(t.save).toHaveBeenCalledTimes(1)
+  expect(usePlanDrafts.getState().drafts).toHaveLength(0)
+})
+
+it('flushes an earlier click and serializes a second while the first write is pending', async () => {
+  vi.useFakeTimers()
+  const t = await localPlan()
+  const finish = pauseWrite(t)
+  await t.mouse(0)
+  await t.mouse(1)
+  expect(t.save).toHaveBeenCalledTimes(1)
+  await act(async () => vi.advanceTimersByTimeAsync(250))
+  expect(t.save).toHaveBeenCalledTimes(1)
+  expect(t.find('撤销')).toBeUndefined()
+  await act(async () => finish())
+  expect(t.save).toHaveBeenCalledTimes(2)
+  expect(t.disk()).toContain('- [x] 一\n- [x] 二')
+  expect(t.get('.stage-progress').textContent).toBe('2/2')
+})
+it('double click enters editing, handles composition, focus, list operations, both views and scoped save', async () => {
+  vi.useFakeTimers()
+  const t = await localPlan()
+  await t.mouse(1)
+  await t.mouse(1, 2)
+  await act(async () => vi.advanceTimersByTimeAsync(400))
+  expect(t.save).not.toHaveBeenCalled()
+  expect(document.activeElement).toBe(t.field(1))
+  expect(t.find('调整日期')).toBeUndefined()
+  await t.key(t.field(), 'Enter', { isComposing: true })
+  await t.key(t.field(), 'Escape', { keyCode: 229 })
+  expect(t.field(2)).toBeUndefined()
+  await t.key(t.field(), 'Enter')
+  expect(document.activeElement).toBe(t.field(1))
+  await t.key(t.field(1), 'Backspace', { isComposing: true })
+  expect(t.field(2).value).toBe('二')
+  await t.key(t.field(1), 'Backspace')
+  expect(document.activeElement).toBe(t.field())
+  await t.click('下移')
+  expect(t.field().value).toBe('二')
+  await t.click('删除此条')
+  expect(t.field().value).toBe('一')
+  expect(t.job(1).disabled).toBe(true)
+  await act(async () => t.job().click())
+  expect(t.save).not.toHaveBeenCalled()
+  await t.click('纯文本 (Markdown)')
+  const md = t.get<HTMLTextAreaElement>('.notepad-textarea')
+  expect(md.value).toBe('- [x] 一')
+  await t.write(md, md.value + '\n新增')
+  await t.click('清单视图')
+  expect(t.field(1).value).toBe('新增')
+  await t.write(t.add(), '未按回车')
+  await t.write(t.get<HTMLTextAreaElement>('.notepad-meta textarea'), '验收\n成功')
+  await t.write(t.get<HTMLInputElement>('.notepad-meta input'), '2027-02-01')
+  await t.key(t.get('.ph-nav button'), 's', { ctrlKey: true })
+  expect(t.save).not.toHaveBeenCalled()
+  await t.key(t.add(), 's', { metaKey: true })
+  expect(t.disk()).toContain(
+    '### 2027-02-01 · 检查 · 当前\n- [x] 一\n- [ ] 新增\n- [ ] 未按回车\n**验收** 验收 成功',
+  )
+  expect(t.save).toHaveBeenCalledTimes(1)
+  expect(t.find('调整日期')).toBeDefined()
+})
+it('guards refresh, cancellation and stage changes across tabs and protects drafts on a read failure', async () => {
+  const t = await localPlan()
+  await t.click('＋ 记一条新事项…')
+  expect(document.activeElement).toBe(t.add())
+  await t.write(t.add(), '草稿')
+  await t.click('全部规划')
+  expect(t.add().value).toBe('草稿')
+  await act(async () => t.get('.ph-time li:last-child > button').click())
+  await t.click('继续编辑')
+  await t.key(t.add(), 'Escape')
+  await t.click('继续编辑')
+  await t.click('刷新')
+  await t.click('继续编辑')
+  await t.click('刷新')
+  t.read.mockRejectedValueOnce(Error('offline'))
+  await t.click('放弃修改并刷新')
+  expect(t.el.textContent).toContain('刷新失败')
+  expect(t.add().value).toBe('草稿')
+  await t.click('项目概览')
+  await t.click('刷新')
+  await t.click('放弃修改并刷新')
+  expect(t.find('编辑')).toBeDefined()
+  expect(t.save).not.toHaveBeenCalled()
+})
+it.each(['hash', 'editor', 'changed', 'receipt'])(
+  'keeps drafts after a failed save (%s)',
+  async (reason) => {
+    const t = await localPlan()
+    await t.click('编辑')
+    await t.write(t.field(), '手稿')
+    if (reason === 'hash') t.save.mockResolvedValueOnce({ status: 'conflict' } as never)
+    if (reason === 'editor')
+      useEditorStore.setState({ files: { '/a/STUDIO_HOME.md': { dirty: true } as never } })
+    if (reason === 'changed') t.setDisk(planSource + '\n')
+    if (reason === 'receipt') t.read.mockResolvedValueOnce({ status: 'read', text: planSource })
+    await t.click('保存到 STUDIO_HOME.md')
+    expect(t.save).toHaveBeenCalledTimes(['hash', 'receipt'].includes(reason) ? 1 : 0)
+    expect(t.field().value).toBe('手稿')
+    expect(t.get('.plan-banner').textContent).toContain(
+      reason === 'editor' ? '编辑器' : reason === 'receipt' ? '核对' : '未覆盖',
+    )
+    expect(t.el.textContent).not.toContain('已保存并回读')
+    if (reason !== 'editor') expect(t.find('复制当前草稿')).toBeDefined()
+  },
+)
+it('keeps the base and unsent text across workspace switches, renames, parse errors and deletion', async () => {
+  const t = await localPlan()
+  vi.stubGlobal('navigator', {
+    clipboard: { writeText: vi.fn().mockRejectedValueOnce(Error()).mockResolvedValue(undefined) },
+  })
+  await t.click('编辑')
+  await t.write(t.add(), '重要草稿')
+  await t.show('/b')
+  expect(t.add()).toBeNull()
+  await t.show()
+  for (const text of [
+    planSource.replace('检查', '新名称'),
+    planSource.replace('**验收** 完成', ''),
+    null,
+  ]) {
+    await t.external(text)
+    expect(t.add().value).toBe('重要草稿')
+    expect(t.find('保存到 STUDIO_HOME.md')?.disabled).toBe(true)
+    expect(t.find('复制当前草稿')).toBeDefined()
+  }
+  await t.click('复制当前草稿')
+  expect(t.el.textContent).toContain('复制失败')
+  await t.click('复制当前草稿')
+  expect(navigator.clipboard.writeText).toHaveBeenCalledWith(expect.stringContaining('重要草稿'))
+  await t.external(planSource)
+  await t.key(t.add(), 's', { ctrlKey: true })
+  expect(t.disk()).toContain('- [ ] 重要草稿')
+})
+it('preserves adjustment and reorders stages without changing the current mark', async () => {
+  const t = await localPlan()
+  const create = document.createElement.bind(document)
+  vi.spyOn(document, 'createElement').mockImplementation((tag) => {
+    const node = create(tag)
+    if (node instanceof HTMLDialogElement)
+      Object.assign(node, { showModal: vi.fn(), close: vi.fn() })
+    return node
+  })
+  await act(async () => t.get('.ph-time li:last-child > button').click())
+  await t.click('调整日期')
+  await t.write(t.get<HTMLInputElement>('input[type=date]'), '2027-01-01')
+  await t.click('保存改期')
+  expect(t.disk()).toBe(planSource.replace('待排期 · 发布', '2027-01-01 · 发布'))
+  expect(t.get('.ph-time li:first-child button').getAttribute('aria-pressed')).toBe('true')
+})
+it('refreshes a remote plan without enabling local writes', async () => {
+  const t = await mount(cc)
+  t.write(planSource)
+  await t.show(host)
+  expect(t.el.textContent).toContain('远程只读')
+  expect(t.button('编辑')).toBeUndefined()
+  const task = t.el.querySelector<HTMLButtonElement>('.task-item')!
+  expect(task.disabled).toBe(true)
+  await act(async () => {
+    task.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+  })
+  expect(t.el.querySelector('.ph-notepad')).toBeNull()
+  t.write(planSource.replace('- 一', '- 远端更新'))
+  await act(async () => t.el.querySelector<HTMLButtonElement>('.plan-refresh')!.click())
+  expect(t.el.textContent).toContain('远端更新')
+  const open = vi
+    .spyOn(sessionOpen, 'handleAgentOpenSessionRequest')
+    .mockResolvedValue({ requestId: 'test', ok: true, focused: true })
+  await t.click('让远端 Agent 更新')
+  expect(open).toHaveBeenCalledWith(
+    expect.objectContaining({
+      send: false,
+      workspaceKey: workspaceRefKey(host),
+      workspaceKind: 'codexhost',
+      prompt: expect.stringContaining('未来规划'),
+    }),
+  )
+  expect(t.api.createSession).not.toHaveBeenCalled()
+  expect(t.workspaceState.homeFile).not.toHaveBeenCalled()
+  expect(t.remote.createFile).not.toHaveBeenCalled()
+})
+it('routes read-only Hub refresh to the snapshot action', async () => {
+  const t = setupPlan()
+  const load = vi.fn(async () => {})
+  vi.spyOn(hubContext, 'useHub').mockReturnValue({
+    focus: '项目概览',
+    load,
+  } as unknown as ReturnType<typeof hubContext.useHub>)
+  const source = 'projects/demo/STUDIO_HOME.md'
+  const data: HubOverview = {
+    documents: { [source]: planSource },
+    readAt: 1,
+    directory: '',
+    issues: [],
+    files: [source],
+    posts: [],
+    changes: [],
+    projects: [{ id: 'demo', repo: null, scope: '测试', state: 'unlinked' }],
+  }
+  const p = buildResearch(data).projects[0]
+  await act(async () =>
+    root.render(<HubDetails p={p} data={data} personalHidden={false} move={vi.fn()} />),
+  )
+  expect(t.el.textContent).toContain('Hub 快照只读')
+  expect(t.find('编辑')).toBeUndefined()
+  expect(t.find('复制 Markdown')).toBeDefined()
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal('navigator', { clipboard: { writeText } })
+  await t.click('复制 Markdown')
+  expect(writeText).toHaveBeenCalledWith(planSource.slice(planSource.indexOf('## 未来规划')))
+  expect(t.get('.task-item').disabled).toBe(true)
+  await t.click('刷新')
+  expect(load).toHaveBeenCalledWith('refresh')
+})
+
+it('blocks duplicate saves and never writes through a changed workspace generation', async () => {
+  const t = await localPlan()
+  await t.click('编辑')
+  await t.write(t.add(), 'A 项目')
+  const original = t.snapshot.getMockImplementation()!
+  let finish!: () => void
+  t.snapshot.mockImplementationOnce(async () => {
+    await new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    return original()
+  })
+  await t.key(t.add(), 's', { ctrlKey: true })
+  expect(t.find('保存到 STUDIO_HOME.md')!.disabled).toBe(true)
+  await t.key(t.add(), 's', { metaKey: true })
+  expect(t.snapshot).toHaveBeenCalledTimes(2)
+  await t.show('/b')
+  await t.click('编辑')
+  await t.write(t.add(), 'B 项目')
+  await act(async () => finish())
+  expect(t.save).not.toHaveBeenCalled()
+  expect(t.add().value).toBe('B 项目')
+  await t.show()
+  expect(t.add().value).toBe('A 项目')
+})
+it('preserves the second click even when the previous write finishes during the click delay', async () => {
+  vi.useFakeTimers()
+  const t = await localPlan()
+  await t.mouse(0)
+  await t.mouse(1)
+  expect(t.save).toHaveBeenCalledTimes(1)
+  await act(async () => vi.advanceTimersByTimeAsync(250))
+  expect(t.save).toHaveBeenCalledTimes(2)
+  expect(t.disk()).toContain('- [x] 一\n- [x] 二')
+  await t.click('撤销')
+  expect(t.disk()).toContain('- [x] 一\n- [ ] 二')
+})
+it('never acknowledges a failed checkbox write and keeps global save inside the editor', async () => {
+  const t = await localPlan()
+  t.save.mockRejectedValueOnce(Error('写入失败'))
+  await act(async () => t.job().click())
+  expect(t.job().getAttribute('aria-checked')).toBe('false')
+  expect(t.get('.plan-banner').textContent).toContain('写入失败')
+  expect(t.find('撤销')).toBeUndefined()
+  await t.click('编辑')
+  await t.write(t.add(), '编辑中')
+  const global = vi.fn()
+  window.addEventListener('keydown', global)
+  try {
+    await t.key(t.add(), 's', { ctrlKey: true })
+    expect(global).not.toHaveBeenCalled()
+    expect(t.disk()).toContain('编辑中')
+    await t.key(t.get('.ph-nav button'), 's', { ctrlKey: true })
+    expect(global).toHaveBeenCalledOnce()
+  } finally {
+    window.removeEventListener('keydown', global)
+  }
 })

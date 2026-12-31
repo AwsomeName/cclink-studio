@@ -304,41 +304,62 @@ function Directory({
               }}
             >
               {locked ? (
-                <IconLock size={12} />
+                <span className="cap-lock" aria-hidden="true">
+                  <IconLock size={12} />
+                </span>
               ) : sort ? (
                 <button
+                  type="button"
                   className="cap-grip"
                   aria-label={'调整' + label + '顺序'}
                   title="拖动或按上下键排序"
                 >
-                  ⠿
+                  <svg
+                    width="12"
+                    height="12"
+                    viewBox="0 0 12 12"
+                    fill="currentColor"
+                    aria-hidden="true"
+                  >
+                    <circle cx="4" cy="2.5" r="1" />
+                    <circle cx="8" cy="2.5" r="1" />
+                    <circle cx="4" cy="6" r="1" />
+                    <circle cx="8" cy="6" r="1" />
+                    <circle cx="4" cy="9.5" r="1" />
+                    <circle cx="8" cy="9.5" r="1" />
+                  </svg>
                 </button>
               ) : (
-                <span className="cap-gap" />
+                <span className="cap-gap" aria-hidden="true" />
               )}
               {tile(item, fixed)}
               {sort && (
                 <>
                   <button
+                    type="button"
+                    className="cap-move cap-move-up"
                     aria-label={'上移' + label}
                     title="上移"
                     disabled={!i}
                     onClick={() => step(-1)}
                   >
-                    ⌃
+                    <IconChevronDown size={12} />
                   </button>
                   <button
+                    type="button"
+                    className="cap-move cap-move-down"
                     aria-label={'下移' + label}
                     title="下移"
                     disabled={i === ids.length - 1}
                     onClick={() => step(1)}
                   >
-                    ⌄
+                    <IconChevronDown size={12} />
                   </button>
                 </>
               )}
               {!locked && (
                 <button
+                  type="button"
                   className="cap-pin"
                   aria-label={(fixed ? '移出常用：' : '固定到常用：') + label}
                   aria-pressed={fixed}
@@ -350,7 +371,7 @@ function Directory({
                     input.current?.focus()
                   }}
                 >
-                  <IconPin size={14} />
+                  <IconPin size={13} />
                 </button>
               )}
             </div>
@@ -494,6 +515,8 @@ function Directory({
               />
               {query && (
                 <button
+                  type="button"
+                  className="cap-search-clear"
                   aria-label="清空搜索"
                   onClick={() => {
                     search('')
@@ -505,6 +528,7 @@ function Directory({
               )}
             </label>
             <button
+              type="button"
               className="cap-new"
               disabled={!project}
               title={project ? '新建自定义能力' : '当前连接没有可用的远端 Agent，无法新建能力'}
@@ -567,6 +591,8 @@ function Directory({
           <footer>
             <span>常驻清单仅作用于当前工作空间</span>
             <button
+              type="button"
+              className="cap-reset"
               onClick={() => {
                 useUIStore.getState().setCapabilityLayout(defaultCapabilities())
                 search('')

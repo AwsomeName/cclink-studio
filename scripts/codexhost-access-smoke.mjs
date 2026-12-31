@@ -1,9 +1,11 @@
 // Two real Studio profiles. Only the CodexHost Web service and the clipboard are fixtures.
 // Set CCLINK_PAIR_MODULE to a local CodexHost web-server.mjs to run its --pair implementation
 // against the loopback fixture. No user's Host, login links, home or settings are used.
+import { composerValue } from './lib/agent-composer.mjs'
 import { _electron } from 'playwright-core'
 import electron from 'electron'
 import assert from 'node:assert/strict'
+import { watchPromptSuggestion } from './watch-prompt-suggestion.mjs'
 import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
@@ -120,7 +122,7 @@ const peer = createServer(async (req, res) => {
             text:
               'fixture-answer-' +
               n +
-              (params.input[0].text.includes('[[CCLINK_NEXT:')
+              (n === 1 && params.input[0].text.includes('[[CCLINK_NEXT:')
                 ? '\n[[CCLINK_NEXT:检查窄屏布局]]'
                 : ''),
           },
@@ -256,9 +258,12 @@ const apps = []
 const button = (p, name) => p.getByRole('button', { name, exact: true })
 async function launch(name) {
   const home = join(temp, name)
+  // Fixed spaces under HOME must be separate from Studio's protected userData tree.
+  const profile = join(temp, name + '-profile')
+  await mkdir(profile)
   await mkdir(join(home, 'documents'), { recursive: true })
   await writeFile(
-    join(home, 'settings.json'),
+    join(profile, 'settings.json'),
     JSON.stringify({
       componentSetupPageSeenVersion: 99,
       startupWorkspaceTarget: 'unfiled',
@@ -273,6 +278,7 @@ async function launch(name) {
  let fixture=''
  clipboard.readText=()=>fixture
  clipboard.writeText=value=>{fixture=value}
+ app.setPath('home',${JSON.stringify(home)})
  app.setPath('documents',${JSON.stringify(join(home, 'documents'))})
  app.setAppPath(${JSON.stringify(repo)})
  require(${JSON.stringify(entry)})`,
@@ -286,7 +292,7 @@ async function launch(name) {
       HOME: home,
       TMPDIR: home,
       PATH: '/usr/bin:/bin',
-      CCLINK_STUDIO_TEST_USER_DATA_PATH: home,
+      CCLINK_STUDIO_TEST_USER_DATA_PATH: profile,
     },
   })
   apps.push(app)
@@ -479,9 +485,11 @@ try {
   await panel.locator('.agent-prompt-suggestion').waitFor()
   assert.ok(!(await panel.innerText()).includes('CCLINK_NEXT'))
   await input.press('Enter')
-  assert.equal(await input.inputValue(), '检查窄屏布局')
+  assert.equal(await composerValue(input), '检查窄屏布局')
   assert.equal(turns.length, 1)
   console.log('PASS first snapshot suggestion adopted without sending or exposing metadata')
+  await input.fill('')
+  await panel.locator('.agent-prompt-suggestion').filter({ hasText: '检查窄屏布局' }).waitFor()
   await input.fill('fixture next')
   rejectSnapshot = true
   await send.click()
@@ -492,15 +500,17 @@ try {
   assert.equal(turns.length, 1)
   assert.ok(
     (await input.innerText()).includes('fixture next') ||
-      (await input.inputValue()) === 'fixture next',
+      (await composerValue(input)) === 'fixture next',
   )
   rejectSnapshot = false
   await panel.getByText('已连接', { exact: true }).first().waitFor({ timeout: 45000 })
   console.log('PASS preflight failure submits zero turns and retains the draft on reconnect')
   loseReceipt = true
+  const oldHintAppeared = await watchPromptSuggestion(panel, '检查窄屏布局')
   await send.click()
   await button(panel, '核对原会话').waitFor()
   assert.equal(turns.length, 2)
+  assert.equal(await oldHintAppeared(), false, 'previous Host suggestion flashed after send')
   await input.fill('later draft')
   assert.ok(await send.isDisabled())
   showReceipt = true
@@ -510,7 +520,7 @@ try {
   await panel.getByText('fixture-answer-2', { exact: true }).first().waitFor()
   assert.ok(
     (await input.innerText()).includes('later draft') ||
-      (await input.inputValue()) === 'later draft',
+      (await composerValue(input)) === 'later draft',
   )
   assert.equal(turns.length, 2)
   await send.click()

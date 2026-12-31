@@ -110,6 +110,7 @@ export function prepareWorkspaceRestore(
     tree,
     selection,
     versions: snapshot?.conversationFiles?.versions,
+    relocatedFromPaths: snapshot?.relocatedFromPaths,
   }
 }
 
@@ -124,7 +125,12 @@ export interface WorkspaceRestoreSink {
   hydrateFileTree?: (value: unknown) => void
   hydrateAgentConversations: (
     value: unknown,
-    options?: { workspaceRef?: WorkspaceRef; merge?: boolean; versions?: [string, string][] },
+    options?: {
+      workspaceRef?: WorkspaceRef
+      merge?: boolean
+      versions?: [string, string][]
+      relocatedFromPaths?: string[]
+    },
   ) => void
 }
 
@@ -134,7 +140,7 @@ export function applyWorkspaceRestore(
   plan: ReturnType<typeof prepareWorkspaceRestore>,
   sink: WorkspaceRestoreSink,
 ) {
-  const { ref, sections, agent, tabs, browser, drafts, tree, versions } = plan
+  const { ref, sections, agent, tabs, browser, drafts, tree, versions, relocatedFromPaths } = plan
   sink.beginRestore()
   try {
     sink.hydrateLayout(sections.layout)
@@ -148,6 +154,7 @@ export function applyWorkspaceRestore(
         workspaceRef: ref,
         merge: true,
         ...(versions ? { versions } : {}),
+        ...(relocatedFromPaths?.length ? { relocatedFromPaths } : {}),
       })
   } finally {
     sink.endRestore()

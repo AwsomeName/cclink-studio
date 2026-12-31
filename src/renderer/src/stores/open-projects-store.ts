@@ -13,6 +13,8 @@ export interface ProjectStripSnapshot {
   openedAt?: Record<string, number>
   closedAt?: Record<string, number>
   pinnedWorkspaceKeys?: string[]
+  /** Local display names keyed by remote workspace identity. Nothing is sent to the host. */
+  remoteProjectNames?: Record<string, string>
   workspaceOrder?: string[]
   openProjectPaths: string[]
   openRemoteWorkspaceRefs?: RemoteWorkspaceRef[]
@@ -31,6 +33,11 @@ interface OpenProjectsState {
   pinnedWorkspaceKeys: string[]
   openWorkspaceRefs: OpenableWorkspaceRef[]
   toggleWorkspacePinned: (key: string) => void
+  remoteProjectNames: Record<string, string>
+  setRemoteProjectName: (key: string, name: string | null) => void
+  /** Bumped after a local project's settings name changes, including a background project. */
+  projectNamesRevision: number
+  refreshProjectNames: () => void
   openProjectPaths: string[]
   openRemoteWorkspaceRefs: RemoteWorkspaceRef[]
   recentWorkspaceRefs: OpenableWorkspaceRef[]
@@ -189,6 +196,7 @@ function persistOpenProjects(): void {
     openRemoteWorkspaceRefs: remoteRefs,
     recentWorkspaceRefs: recentRefs,
     pinnedWorkspaceKeys,
+    remoteProjectNames,
     openedAt,
     closedAt,
   } = useOpenProjectsStore.getState()
@@ -201,6 +209,7 @@ function persistOpenProjects(): void {
     ...(Object.keys(closures).length ? { closedAt: closures } : {}),
     ...(Object.keys(recentTimes).length ? { openedAt: recentTimes } : {}),
     ...(pinnedWorkspaceKeys.length ? { pinnedWorkspaceKeys } : {}),
+    ...(Object.keys(remoteProjectNames).length ? { remoteProjectNames } : {}),
     version: 3,
     openProjectPaths: paths,
     ...(mixed ? { workspaceOrder: order } : {}),
@@ -214,6 +223,16 @@ function readProjectStripSnapshot(value: unknown): string[] {
   if (!value || typeof value !== 'object') return []
   const snapshot = value as Partial<ProjectStripSnapshot>
   return normalizeOpenProjectPaths(snapshot.openProjectPaths)
+}
+
+function readRemoteProjectNames(value: unknown): Record<string, string> {
+  const names = (value as Partial<ProjectStripSnapshot> | undefined)?.remoteProjectNames
+  if (!names || typeof names !== 'object' || Array.isArray(names)) return {}
+  return Object.fromEntries(
+    Object.entries(names).filter(
+      ([key, name]) => key && typeof name === 'string' && name.trim() && name.length <= 80,
+    ),
+  )
 }
 
 function normalizeRemoteWorkspaceRefs(refs: unknown): RemoteWorkspaceRef[] {
@@ -343,6 +362,15 @@ export const useOpenProjectsStore = create<OpenProjectsState>((set, get) => ({
     })
     persistOpenProjects()
   },
+  remoteProjectNames: {},
+  setRemoteProjectName: (key, name) => {
+    const { [key]: previous, ...rest } = get().remoteProjectNames
+    if ((previous ?? null) === name) return
+    set({ remoteProjectNames: name === null ? rest : { ...rest, [key]: name } })
+    persistOpenProjects()
+  },
+  projectNamesRevision: 0,
+  refreshProjectNames: () => set({ projectNamesRevision: get().projectNamesRevision + 1 }),
   openWorkspaceRefs: [],
   openProjectPaths: [],
   openRemoteWorkspaceRefs: [],
@@ -424,10 +452,15 @@ export const useOpenProjectsStore = create<OpenProjectsState>((set, get) => ({
     const order = workspaceKeys(get().openWorkspaceRefs).map((key) =>
       key === currentKey ? confirmedKey! : key,
     )
+    // The host may confirm a canonical id for the same project. Its chosen name follows it.
+    const { [currentKey!]: name, ...otherNames } = get().remoteProjectNames
     set({
       ...workspaceLists(get().openProjectPaths, openRemoteWorkspaceRefs, order),
       recentWorkspaceRefs,
       pinnedWorkspaceKeys,
+      ...(name && currentKey !== confirmedKey
+        ? { remoteProjectNames: { [confirmedKey!]: name, ...otherNames } }
+        : {}),
     })
     persistOpenProjects()
   },
@@ -621,6 +654,7 @@ export async function restoreOpenProjects(
       ),
     ),
     pinnedWorkspaceKeys,
+    remoteProjectNames: readRemoteProjectNames(strip),
     recentWorkspaceRefs,
   })
 

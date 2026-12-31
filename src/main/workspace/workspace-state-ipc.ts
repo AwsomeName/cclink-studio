@@ -19,8 +19,9 @@ import type { SettingsService } from '../settings/settings-service'
 import type { FileService } from '../fs/file-service'
 import type { WebContents } from 'electron'
 import { generateBrief } from './workspace-brief-ai'
-import { realpath } from 'node:fs/promises'
+import { lstat, realpath } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
+import { isMissingFileError } from './workspace-state-storage'
 import type { WorkspaceBriefSnapshot } from '../../shared/workspace-brief'
 import type {
   DefaultWorkspaceResult,
@@ -353,7 +354,22 @@ export function registerWorkspaceStateIpc(
     trustedRendererGuard,
     (event, path) => {
       if (!fileService) throw Error('文件服务未就绪')
-      assertWorkspaceAccess(event.sender.id, path)
+      if (!fileService.canActivateWorkspace(event.sender.id, path)) {
+        if (!workspaceStateService.isPersistedProjectStripPath?.(path)) {
+          assertWorkspaceAccess(event.sender.id, path)
+        }
+        return lstat(path).then(
+          () => {
+            assertWorkspaceAccess(event.sender.id, path)
+            return null
+          },
+          (error: unknown) => {
+            if (isMissingFileError(error)) return null
+            assertWorkspaceAccess(event.sender.id, path)
+            return null
+          },
+        )
+      }
       return workspaceStateService.inspectWorkspaceEntry(path, (root) =>
         assertWorkspaceAccess(event.sender.id, root),
       )

@@ -23,6 +23,15 @@ import { homeLayout } from '../project-home/home-layout'
 import { parseStudioHome, isLegacyHome } from './studio-home-document'
 import { hasV2Header, readProjectHome, type ProjectHome as HomeData } from '@shared/project-home-v2'
 import { useEditorStore } from '../../stores/editor-store'
+import { editStage } from '@shared/project-home-plan'
+import { PlanConflict } from '../project-home/PlanCard'
+import { usePlanDrafts } from '../project-home/plan-draft'
+import { handleAgentOpenSessionRequest } from '../agent-conversations/agent-session-open'
+import { revealAgentChatAndFocus } from '../agent-conversations/project-conversations'
+import {
+  useCodexHostSessionStore,
+  codexHostWorkspaceEntry,
+} from '../codexhost-workspace/codexhost-session-store'
 import { ProjectHome } from '../project-home/ProjectHome'
 import { HomeContents, HomeActions } from './HomeContents'
 import { NewHome } from './NewHome'
@@ -39,6 +48,16 @@ async function readHome(workspace: Ref, verify = false) {
     })
     if (result.status === 'missing') return null
     if (result.status !== 'read') throw Error()
+    // The bounded home reader consumes a UTF-8 BOM. Keep the editor's exact bytes as the
+    // baseline for edits and undo, without mixing evidence from a different revision.
+    if (hasV2Header(result.text)) {
+      const { content } = await window.cclinkStudio.fs.readTextDocument(
+        workspace.path + '/' + studioHomeFile,
+      )
+      if (content !== result.text && content !== '\uFEFF' + result.text)
+        throw Error('读取期间首页已变化')
+      return { ...result, text: content }
+    }
     return result
   }
   const text = await readRemoteHome(workspace, verify)
@@ -105,56 +124,77 @@ export function StudioHome({ progress, ...props }: Props & { progress?: boolean 
   const [legacy, setLegacy] = useState(false)
   const sequence = useRef(0)
   const justVerified = useRef(false)
-  const reload = useCallback(async () => {
-    const seq = ++sequence.current
-    setMessage((previous) => (previous === verifiedMessage ? '' : previous))
-    try {
-      const receipt = useRemoteHomes.getState().drafts[key]
-      const verifying = !!receipt?.pending && receipt.pending !== 'sending'
-      const ended =
-        verifying &&
-        receipt.sessionId &&
-        workspace.kind === 'remote' &&
-        (await creationEnded(workspace, receipt.sessionId))
-      if (sequence.current !== seq) return
-      const result = await readHome(workspace, !!verifying)
-      if (sequence.current !== seq) return
-      const text = result?.text ?? null
-      setSource(text)
-      setEvidence(result?.evidence)
-      setRuleText(result?.rules)
-      setFailure(null)
-      if (text === null) {
-        setLegacy(false)
-        setMessage('')
+  const reload = useCallback(
+    async (mode?: 'refresh' | { expected: string }) => {
+      const manual = mode === 'refresh'
+      const seq = ++sequence.current
+      setMessage((previous) => (previous === verifiedMessage ? '' : previous))
+      try {
+        const receipt = useRemoteHomes.getState().drafts[key]
+        const verifying = !!receipt?.pending && receipt.pending !== 'sending'
+        const ended =
+          verifying &&
+          receipt.sessionId &&
+          workspace.kind === 'remote' &&
+          (await creationEnded(workspace, receipt.sessionId))
+        if (sequence.current !== seq) {
+          if (manual) throw Error('首页正在重新读取，请重试')
+          return
+        }
+        const result = await readHome(workspace, !!verifying)
+        if (typeof mode === 'object' && result?.text !== mode.expected)
+          throw new PlanConflict('保存后回读不一致，请重新核对 STUDIO_HOME.md')
+        if (sequence.current !== seq) {
+          if (manual) throw Error('首页正在重新读取，请重试')
+          return
+        }
+        const text = result?.text ?? null
+        if (manual && (!text || !readProjectHome(text).home)) throw Error('未读到有效的 v2 首页。')
+        setSource(text)
+        setEvidence(result?.evidence)
+        setRuleText(result?.rules)
+        setFailure(null)
+        if (text === null) {
+          setLegacy(false)
+          setMessage('')
+        }
+        if (
+          workspace.kind !== 'remote' ||
+          !verifying ||
+          useRemoteHomes.getState().drafts[key] !== receipt
+        )
+          return
+        if (text === receipt.text) {
+          justVerified.current = true
+          putDraft(key)
+          setMessage(verifiedMessage)
+          refreshRemoteTree(workspace)
+        } else if (text !== null || ended) {
+          putDraft(key, {
+            text: receipt.text,
+            sessionId: receipt.sessionId,
+            error:
+              text === null
+                ? '远程会话已结束，尚未创建首页。请查看会话，草稿已保留。'
+                : '远端文件与确认稿不同，已保留草稿。',
+          })
+        } else if (!receipt.sessionId && receipt.pending === 'verify')
+          putDraft(key, { ...receipt, pending: 'uncertain' })
+      } catch (error) {
+        if (typeof mode === 'object')
+          throw error instanceof PlanConflict
+            ? error
+            : new PlanConflict('保存后回读失败，请重新核对 STUDIO_HOME.md')
+        if (manual)
+          throw new Error(
+            '刷新失败，已保留原内容。' + (error instanceof Error ? error.message : ''),
+          )
+        if (sequence.current === seq)
+          setFailure(error instanceof HomeTransportError ? error : 'unreadable')
       }
-      if (
-        workspace.kind !== 'remote' ||
-        !verifying ||
-        useRemoteHomes.getState().drafts[key] !== receipt
-      )
-        return
-      if (text === receipt.text) {
-        justVerified.current = true
-        putDraft(key)
-        setMessage(verifiedMessage)
-        refreshRemoteTree(workspace)
-      } else if (text !== null || ended) {
-        putDraft(key, {
-          text: receipt.text,
-          sessionId: receipt.sessionId,
-          error:
-            text === null
-              ? '远程会话已结束，尚未创建首页。请查看会话，草稿已保留。'
-              : '远端文件与确认稿不同，已保留草稿。',
-        })
-      } else if (!receipt.sessionId && receipt.pending === 'verify')
-        putDraft(key, { ...receipt, pending: 'uncertain' })
-    } catch (error) {
-      if (sequence.current === seq)
-        setFailure(error instanceof HomeTransportError ? error : 'unreadable')
-    }
-  }, [workspace, key])
+    },
+    [workspace, key],
+  )
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined
     const stop =
@@ -192,6 +232,16 @@ export function StudioHome({ progress, ...props }: Props & { progress?: boolean 
         : undefined,
     [source, evidence],
   )
+  const recoveryBase = usePlanDrafts((s) =>
+    workspace.kind === 'local' && !v2?.home
+      ? s.drafts.find((d) => d.workspace === workspace.path)?.base
+      : undefined,
+  )
+  const recovery = useMemo(
+    () => (recoveryBase ? readProjectHome(recoveryBase).home : undefined),
+    [recoveryBase],
+  )
+  const home = v2?.home ?? recovery
   const { doc, dynamic } = useMemo(() => {
     if (typeof source !== 'string' || v2) return {}
     if (progress || (ruleText == null && isLegacyHome(source)))
@@ -227,40 +277,77 @@ export function StudioHome({ progress, ...props }: Props & { progress?: boolean 
           ))}
       </main>
     )
-  async function saveDate(stage: HomeData['plans'][number], date: string) {
-    if (workspace.kind !== 'local' || !source || failed) throw Error('请先重新读取首页')
-    const path = workspace.path + '/' + studioHomeFile
-    const generation = useWorkspaceStore.getState().generation
-    const snapshot = await window.cclinkStudio.fs.readTextDocument(path)
-    const file = useEditorStore.getState().files[path]
+  const generation = useWorkspaceStore.getState().generation
+  function checkWorkspace() {
     const current = useWorkspaceStore.getState()
     if (
+      current.committing ||
       current.generation !== generation ||
-      workspaceRefKey(current.activeWorkspaceRef) !== workspaceRefKey(workspace)
+      workspaceRefKey(current.activeWorkspaceRef) !== workspaceRefKey(workspace) ||
+      current.activeWorkspaceRef.kind === 'global' ||
+      current.activeWorkspaceRef.path !== workspace.path
     )
       throw Error('项目已切换')
+  }
+  async function savePlan(base: string, content: string) {
+    if (workspace.kind !== 'local' || failed || !v2?.home) throw Error('请先重新读取首页')
+    checkWorkspace()
+    const path = workspace.path + '/' + studioHomeFile
+    const snapshot = await window.cclinkStudio.fs.readTextDocument(path).catch(() => {
+      throw new PlanConflict('无法核对首页原文，请检查文件或权限后刷新。')
+    })
+    checkWorkspace()
+    const file = useEditorStore.getState().files[path]
     if (file?.dirty || file?.saving || file?.loading || file?.externalContent !== undefined)
       throw Error('请先在编辑器保存或解决冲突')
-    if (snapshot.content !== source) throw Error('首页已变化，请刷新后重试')
-    const lines = source.split('\n')
-    const line = stage.line - 1
-    if (lines[line]?.replace(/\r$/, '').replace(/^\uFEFF/, '') !== stage.heading)
-      throw Error('计划已变化，请重新选择')
-    lines[line] = lines[line].replace(stage.date, date)
-    const content = lines.join('\n')
-    if (!readProjectHome(content).home) throw Error('日期或首页格式无效')
+    if (snapshot.content !== base) throw new PlanConflict('首页已变化，未覆盖。请刷新后重试')
+    if (readProjectHome(content).home?.meta.project !== v2.home.meta.project)
+      throw Error('日期或首页格式无效')
     const saved = await window.cclinkStudio.fs.saveTextDocument({
       filePath: path,
       expectedHash: snapshot.hash,
       content,
     })
-    if (saved.status === 'conflict') throw Error('首页已变化，未覆盖。请刷新后重试')
-    const receipt = await readHome(workspace)
-    if (receipt?.text !== content) throw Error('保存后内容发生变化，请重新核对')
+    checkWorkspace()
+    if (saved.status === 'conflict') throw new PlanConflict('首页已变化，未覆盖。请刷新后重试')
+    if (saved.snapshot.content !== content)
+      throw new PlanConflict('保存后回读不一致，请重新核对 STUDIO_HOME.md')
+    // Use the verified read itself to update the view. A second, unchecked read can race the watcher.
+    await reload({ expected: content })
+    checkWorkspace()
     if (file) await useEditorStore.getState().checkExternalChange(path)
-    await reload()
+    checkWorkspace()
   }
-  if (progress && (source == null || (!v2 && !doc?.stages.length)))
+  async function saveDate(stage: HomeData['plans'][number], date: string) {
+    if (!source) throw Error('请先重新读取首页')
+    await savePlan(source, editStage(source, stage, { ...stage, date }))
+  }
+  async function askRemote() {
+    if (workspace.kind !== 'remote' || workspace.transport !== 'codexhost') return
+    checkWorkspace()
+    const selected = codexHostWorkspaceEntry(
+      useCodexHostSessionStore.getState(),
+      workspace,
+    )?.selectedSessionId
+    const result = await handleAgentOpenSessionRequest({
+      workspaceKind: 'codexhost',
+      workspaceKey: workspaceRefKey(workspace)!,
+      requestId: crypto.randomUUID(),
+      sourceConversationId: selected ?? '',
+      focus: true,
+      send: false,
+      title: '更新开发计划',
+      prompt:
+        '请更新当前项目 STUDIO_HOME.md 中的「未来规划」，保留其他栏目和研发进度不变。具体修改如下：',
+    })
+    if (!result.ok) throw Error(result.message ?? '填写远端会话草稿失败')
+    checkWorkspace()
+    if (!result.focused) {
+      useCodexHostSessionStore.getState().select(workspace, null)
+      revealAgentChatAndFocus()
+    }
+  }
+  if (!recovery && progress && (source == null || (!v2 && !doc?.stages.length)))
     return (
       <main className="studio-home">
         {retry}
@@ -271,17 +358,31 @@ export function StudioHome({ progress, ...props }: Props & { progress?: boolean 
         <button onClick={() => void reload()}>刷新进度</button>
       </main>
     )
-  if (v2 && !legacy && !drafting && !remoteDraft) {
+  if ((v2 || recovery) && !legacy && !drafting && !remoteDraft) {
     return (
       <main className="studio-home ph-host">
         {retry}
         {props.settingsError && <p role="alert">{props.settingsError}</p>}
-        {v2.home ? (
+        {home ? (
           <ProjectHome
-            key={v2.home.meta.project}
-            doc={v2.home}
+            key={home.meta.project}
+            doc={home}
+            savePlan={workspace.kind === 'local' ? savePlan : undefined}
+            refresh={() => reload('refresh')}
+            recoveryOnly={!!recovery}
+            unavailable={
+              workspace.kind === 'local' && (failed || recovery)
+                ? '首页已删除、读取失败或格式无效，当前显示上次读取的内容。请核对原文。'
+                : undefined
+            }
+            readOnlySource={workspace.kind === 'remote' ? '远程只读' : undefined}
+            askRemote={
+              workspace.kind === 'remote' && workspace.transport === 'codexhost'
+                ? askRemote
+                : undefined
+            }
             ruleText={ruleText}
-            initial={progress ? '研发进度' : undefined}
+            initial={recovery ? '未来规划' : progress ? '研发进度' : undefined}
             raw={source ?? ''}
             open={open}
             origin={workspace.path}
@@ -293,11 +394,12 @@ export function StudioHome({ progress, ...props }: Props & { progress?: boolean 
                 </button>
               )
             }
-            saveDate={workspace.kind === 'local' ? saveDate : undefined}
+            saveDate={workspace.kind === 'local' && !recovery ? saveDate : undefined}
           />
         ) : (
           <div role="alert">
-            首页读取失败 · {v2.error} <button onClick={() => open(studioHomeFile)}>查看原文</button>
+            首页读取失败 · {v2?.error}{' '}
+            <button onClick={() => open(studioHomeFile)}>查看原文</button>
             <button onClick={() => void reload()}>重新读取</button>
           </div>
         )}

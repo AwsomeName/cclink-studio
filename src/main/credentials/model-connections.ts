@@ -13,6 +13,7 @@ import {
   type GoUsage,
   type ModelConnection,
   type ModelSelection,
+  type NewBinding,
 } from '../../shared/model-connections'
 import { OPEN_CODE_KEY, type OpenCodeSettings } from '../../shared/opencode'
 import { WEB_SEARCH_OWN_CREDENTIAL_ID as SEARCH } from '../../shared/web-search/web-search-types'
@@ -440,6 +441,17 @@ export class ModelConnections {
     const consumer = 'consumer' in input ? input.consumer : undefined
     if (consumer && !providerConsumers[target.provider].includes(consumer))
       throw Error('此密钥不支持目标用途')
+    const requested = input.action === 'add' ? (input.bindings ?? []) : []
+    if (requested.some((b) => !providerConsumers[target.provider].includes(b.consumer)))
+      throw Error('此密钥不支持目标用途')
+    if (new Set(requested.map((b) => b.consumer)).size !== requested.length)
+      throw Error('同一用途不能重复关联')
+    // A consumer has one account per provider, so taking it over must not cut off running work.
+    const checkOwner = (c: Consumer) => {
+      const old = items.find((i) => i.provider === target.provider && i.bindings[c])
+      if (old && this.held.has(old.id + '/' + c)) throw Error('原密钥正在使用，请先停止任务')
+      return old
+    }
     const check = () => {
       const inUse = (c: Consumer) => this.held.has(target.id + '/' + c)
       if (
@@ -449,6 +461,11 @@ export class ModelConnections {
           : consumers.some(inUse) || (this.search?.activeRequests && target.bindings.search))
       )
         throw Error('密钥正在使用，请等待任务完成后再修改')
+      for (const { consumer: c } of requested) {
+        checkOwner(c)
+        if (c === 'search' && this.search?.activeRequests)
+          throw Error('联网搜索正在使用密钥，请稍后再试')
+      }
       if (this.status().version !== input.version) throw Error('连接已更新，请重新核对')
     }
     check()
@@ -487,40 +504,46 @@ export class ModelConnections {
     let resetSearch =
       !!target.bindings.search && (input.action === 'replace' || input.action === 'remove')
     if (input.action === 'rename') target.label = input.label
+    const assign = (b: NewBinding) => {
+      const c = b.consumer
+      const old = checkOwner(c)
+      if (c === 'search') resetSearch = true
+      const model = c === 'search' ? 'search' : (b.model ?? verifiedModels[0])
+      const effort = b.effort ?? 'default'
+      if (
+        !model ||
+        (c !== 'search' && !verifiedModels.includes(model)) ||
+        !optionsFor(target.provider, c).includes(effort)
+      )
+        throw Error('模型或推理选项不可用，请重新选择')
+      const preferred = b.preferred || c === 'search'
+      if (preferred) for (const i of items) if (i.bindings[c]) i.bindings[c]!.preferred = false
+      if (old && old !== target) delete old.bindings[c]
+      target.bindings[c] = {
+        model,
+        effort,
+        generation: target.bindings[c]?.generation ?? randomUUID(),
+        preferred,
+      }
+    }
     if (input.action === 'add') {
       const first = firstWindowsBinding(items, verifiedModels, randomUUID())
-      if (first && providerConsumers[target.provider].includes('opencode'))
-        target.bindings.opencode = first
       items.push(target)
+      // An explicit list, even an empty one, is the user's choice and replaces the Windows default.
+      if (input.bindings)
+        for (const b of requested)
+          assign(b.consumer === 'opencode' ? { ...b, model: b.model ?? first?.model } : b)
+      else if (first && providerConsumers[target.provider].includes('opencode'))
+        target.bindings.opencode = first
     }
     if (input.action === 'remove') items.splice(items.indexOf(target), 1)
-    if (input.action === 'bind' || input.action === 'unlink') {
-      if (input.action === 'unlink' && !target.bindings[input.consumer])
-        throw Error('该功能未关联这把密钥')
+    if (input.action === 'bind') assign(input)
+    if (input.action === 'unlink') {
       const c = input.consumer
-      const old = items.find((i) => i.provider === target.provider && i.bindings[c])
-      if (old && this.held.has(old.id + '/' + c)) throw Error('原密钥正在使用，请先停止任务')
+      if (!target.bindings[c]) throw Error('该功能未关联这把密钥')
+      checkOwner(c)
       if (c === 'search') resetSearch = true
-      if (input.action === 'unlink') delete target.bindings[c]
-      else {
-        const model = c === 'search' ? 'search' : (input.model ?? verifiedModels[0])
-        const effort = input.effort ?? 'default'
-        if (
-          !model ||
-          (c !== 'search' && !verifiedModels.includes(model)) ||
-          !optionsFor(target.provider, c).includes(effort)
-        )
-          throw Error('模型或推理选项不可用，请重新选择')
-        const preferred = input.preferred || c === 'search'
-        if (preferred) for (const i of items) if (i.bindings[c]) i.bindings[c]!.preferred = false
-        if (old && old !== target) delete old.bindings[c]
-        target.bindings[c] = {
-          model,
-          effort,
-          generation: target.bindings[c]?.generation ?? randomUUID(),
-          preferred,
-        }
-      }
+      delete target.bindings[c]
     }
     await this.commit(resetSearch, () =>
       this.credentials.updateConnections(

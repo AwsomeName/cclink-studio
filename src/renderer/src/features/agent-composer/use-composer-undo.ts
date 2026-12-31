@@ -10,8 +10,16 @@ export interface Snapshot extends BodyRange {
 export class ComposerUndo {
   private past: Snapshot[] = []
   private future: Snapshot[] = []
-  private last?: { kind: ComposerEditType; at: number; after: Snapshot }
+  private last?: { kind: ComposerEditType; at: number; after: Snapshot; forward: boolean }
   current?: Snapshot
+  private trim(added: Snapshot[]) {
+    let chars = 0
+    for (const stack of [this.past, this.future])
+      for (const item of stack) chars += item.value.length
+    while (this.past.length + this.future.length > 100 || chars > 2_000_000) {
+      chars -= added.shift()!.value.length
+    }
+  }
   record(before: Snapshot, after: Snapshot, kind: ComposerEditType, at = Date.now()) {
     if (this.current?.value === after.value || before.value === after.value) return
     const last = this.last
@@ -20,22 +28,27 @@ export class ComposerUndo {
       last.kind !== kind ||
       !['typing', 'delete'].includes(kind) ||
       at - last.at > 800 ||
+      (kind === 'delete' &&
+        last.after.start === before.start &&
+        last.forward !== (before.start === after.start)) ||
       last.after.value !== before.value ||
       last.after.start !== before.start ||
       last.after.end !== before.end ||
       before.start !== before.end
     ) {
       this.past.push(before)
-      if (this.past.length > 80) this.past.shift()
     }
     this.future = []
-    this.last = { kind, at, after }
+    this.trim(this.past)
+    this.last = { kind, at, after, forward: before.start === after.start }
     this.current = after
   }
   travel(now: Snapshot, redo: boolean) {
     const target = (redo ? this.future : this.past).pop()
     if (!target) return
-    ;(redo ? this.past : this.future).push(now)
+    const added = redo ? this.past : this.future
+    added.push(now)
+    this.trim(added)
     this.last = undefined
     this.current = target
     return target

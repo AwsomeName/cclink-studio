@@ -97,7 +97,25 @@ try {
     assert.equal(await from.getAttribute('draggable'), 'true')
     await from.hover()
     await page.mouse.down()
-    const box = await to.boundingBox()
+    // The strip may be narrower than its tabs. Hold at its edge until the target
+    // leaves the auto-scroll zone or the strip cannot scroll further.
+    const view = await page.locator('.project-strip-scroll').boundingBox()
+    const ratio = placement === 'after' ? 0.75 : placement === 'gap' ? 0 : 0.25
+    const zone = 32
+    let box = await to.boundingBox()
+    for (let i = 0, still = 0; i < 80 && still < 3; i++) {
+      const x = box.x + box.width * ratio
+      if (x > view.x + zone && x < view.x + view.width - zone) break
+      const edge = x <= view.x + zone ? view.x + 6 : view.x + view.width - 6
+      await page.mouse.move(edge + (i % 2), view.y + view.height / 2, { steps: 2 })
+      const next = await to.boundingBox()
+      still = next.x === box.x ? still + 1 : 0
+      box = next
+    }
+    // Leaving the edge may still scroll. Measure again from the middle.
+    await page.mouse.move(view.x + view.width / 2, view.y + view.height / 2)
+    await page.waitForTimeout(100)
+    box = await to.boundingBox()
     const y = box.y + box.height / 2
     if (placement === 'gap') {
       // Move directly into the gap without first hovering over the insertion line.
@@ -128,6 +146,22 @@ try {
   await drag(f, a)
   await verify(d, a, f, e, c, b)
   await drag(b, f, 'before', true)
+  await verify(d, a, f, e, c, b)
+  // Overshooting the last tab and releasing on the add button still means the end.
+  const dragPastEnd = async (source) => {
+    await item(source).hover()
+    await page.mouse.down()
+    const add = await page.locator('.project-strip-add').boundingBox()
+    await page.mouse.move(add.x + add.width / 2, add.y + add.height / 2, { steps: 15 })
+    await page.mouse.up()
+    await page.locator(selector + '.dragging').waitFor({ state: 'hidden' })
+  }
+  await dragPastEnd(c)
+  await verify(d, a, f, e, b, c)
+  await dragPastEnd(b)
+  await verify(d, a, f, e, c, b)
+  // A pinned tab cannot leave its group.
+  await dragPastEnd(d)
   await verify(d, a, f, e, c, b)
   await session.close()
   page = await launch()

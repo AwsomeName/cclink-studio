@@ -345,7 +345,7 @@ const SETTINGS_SEARCH_INDEX: SettingHit[] = [
     sectionId: 'agent-capabilities',
     label: '下一句建议',
     description: '在空输入框显示 Codex 或 Claude 给出的下一句建议。',
-    keywords: ['输入', '预测', '提示', '补全', 'suggestion', 'tab'],
+    keywords: ['输入', '预测', '提示', '补全', 'suggestion', 'tab', 'enter', '回车'],
   },
   {
     sectionId: 'agent-capabilities',

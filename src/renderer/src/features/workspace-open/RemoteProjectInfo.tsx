@@ -1,14 +1,12 @@
 import { DailyReportCard } from '../daily-report/DailyReport'
-import {
-  workspaceRefLabel,
-  workspaceRefSourceLabel,
-  type RemoteWorkspaceRef,
-} from '@shared/workspace-ref'
+import { workspaceRefSourceLabel, type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import {
   formatGitUpstream,
   getGitBranchLabel,
 } from '../../components/status-bar/git-status-view-model'
 import { useRemoteGitAccess } from '../project-sync/use-remote-git-access'
+import { useRemoteProjectName } from './project-name'
+import { GithubRepositoryValue } from './GithubRepositoryValue'
 import { useAppPageStore } from '../../stores/app-page-store'
 import type { WorkspaceRemoteStatus } from '../../stores/workspace-store'
 
@@ -52,6 +50,7 @@ export function RemoteProjectInfo({ workspaceRef }: { workspaceRef: RemoteWorksp
     inspect,
     run,
   } = useRemoteGitAccess(workspaceRef)
+  const name = useRemoteProjectName(workspaceRef)
   const badge = statusPill(status)
   const canManage =
     status === null ||
@@ -159,11 +158,11 @@ export function RemoteProjectInfo({ workspaceRef }: { workspaceRef: RemoteWorksp
   ]
 
   return (
-    <section className="workspace-settings-form" aria-label="当前项目信息">
+    <section className="workspace-settings-form" aria-label="当前项目配置">
       <header className="workspace-settings-header">
         <div>
           <div className="workspace-settings-title-row">
-            <h2>项目信息 · {workspaceRefLabel(workspaceRef)}</h2>
+            <h2>项目配置 · {name}</h2>
             <span className="workspace-settings-badge remote">
               {workspaceRef.transport === 'codexhost' ? 'CodexHost 远程' : 'CCLink 托管远程'}
             </span>
@@ -195,6 +194,13 @@ export function RemoteProjectInfo({ workspaceRef }: { workspaceRef: RemoteWorksp
           </dd>
           <dt>远端路径</dt>
           <dd className="workspace-settings-mono">{workspaceRef.path}</dd>
+          <dt>GitHub</dt>
+          <dd>
+            <GithubRepositoryValue
+              repository={snapshot?.githubRepository}
+              loading={gitReadable && loading}
+            />
+          </dd>
           {gitReadable ? (
             <>
               <dt>Git 状态</dt>

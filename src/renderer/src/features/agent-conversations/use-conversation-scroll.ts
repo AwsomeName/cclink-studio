@@ -61,6 +61,10 @@ export interface ConversationScrollPosition {
   anchor?: { id: string; offset: number; index: number }
 }
 
+export function savedConversationScroll(key: string): ConversationScrollPosition | undefined {
+  return scrollPositions.get(key)
+}
+
 // The same conversation can start with just the recent turns. A pixel position
 // from that window would point to a much older reply once history is prepended.
 function readingAnchor(list: HTMLDivElement) {

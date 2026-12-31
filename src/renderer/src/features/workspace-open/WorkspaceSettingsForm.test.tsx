@@ -41,6 +41,7 @@ const mockState = vi.hoisted(() => ({
     openOperationDialog: vi.fn(),
   },
   openSettings: vi.fn(),
+  openBrowser: vi.fn(async () => ({})),
   clone: vi.fn(),
   pick: vi.fn(),
   refreshFixedSpaces: vi.fn(),
@@ -70,6 +71,13 @@ vi.mock('../../stores/workspace-store', () => ({
 
 vi.mock('../../stores/app-page-store', () => ({
   useAppPageStore: { getState: () => ({ openSettings: mockState.openSettings }) },
+}))
+vi.mock('../../stores/tab-store', () => ({
+  currentTabWorkspace: () => 'target',
+  useTabStore: { getState: () => ({ tabs: [] }), subscribe: () => () => {} },
+}))
+vi.mock('../web-resources/open-default-browser-tab', () => ({
+  openDefaultBrowserTab: mockState.openBrowser,
 }))
 vi.mock('./local-workspace-open', () => ({ cloneAndOpenWorkspace: mockState.clone }))
 vi.mock('./fixed-spaces-store', () => ({
@@ -224,6 +232,21 @@ describe('WorkspaceSettingsForm', () => {
     expect(mockState.workspace.refreshRemoteStatus).toHaveBeenCalledTimes(1)
   })
 
+  it('shows the GitHub address of the local project and never one from another project', async () => {
+    local()
+    mockState.git.workspacePath = '/demo'
+    mockState.git.snapshot = { availability: 'available', githubRepository: 'org/demo' }
+    await render()
+    expect(button('https://github.com/org/demo')).toBeTruthy()
+    mockState.git.snapshot = { availability: 'available', githubRepository: null }
+    await render()
+    expect(node.textContent).toContain('未关联 GitHub 仓库')
+    mockState.git.snapshot = { availability: 'available', githubRepository: 'org/other' }
+    mockState.git.workspacePath = '/work/other'
+    await render()
+    expect(node.textContent).not.toContain('org/other')
+  })
+
   it('renders read-only project info and capability boundaries for CodexHost remote projects', async () => {
     const ref = remoteWorkspaceRef(
       {
@@ -252,6 +275,7 @@ describe('WorkspaceSettingsForm', () => {
     mockState.git.remoteRef = ref
     mockState.git.snapshot = {
       availability: 'available',
+      githubRepository: 'org/demo',
       branch: 'main',
       headOid: '4a771b8abcdef',
       changeCount: 12,
@@ -266,8 +290,13 @@ describe('WorkspaceSettingsForm', () => {
 
     await act(async () => root.render(<WorkspaceSettingsForm />))
 
-    expect(node.textContent).toContain('项目信息 · cclink-studio')
+    expect(node.textContent).toContain('项目配置 · cclink-studio')
     expect(node.textContent).toContain('CodexHost 远程')
+    await act(async () => button('https://github.com/org/demo').click())
+    expect(mockState.openBrowser).toHaveBeenCalledWith('target', {
+      initialUrl: 'https://github.com/org/demo',
+      title: 'org/demo · GitHub',
+    })
     expect(node.textContent).toContain('当前能力边界')
     expect(node.textContent).toContain('远程只读')
     expect(node.textContent).not.toContain('打开 Git 同步')

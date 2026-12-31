@@ -1,9 +1,14 @@
-import { describe, expect, it } from 'vitest'
+// @vitest-environment jsdom
+import { composerHandles, type ComposerEditorHandle } from './composer-handle'
+import { act, createElement, type KeyboardEvent } from 'react'
+import { createRoot } from 'react-dom/client'
+import { describe, expect, it, vi } from 'vitest'
 import type { AgentMessage } from '../../types'
 import {
   canStartComposerHistory,
   collectComposerHistory,
   navigateComposerHistory,
+  useComposerHistory,
   type ComposerHistoryNavigation,
 } from './use-composer-history'
 
@@ -39,6 +44,45 @@ describe('composer history', () => {
     result = navigateComposerHistory(entries, navigation, result.value, 'newer')!
     expect(result.value).toBe('正在写的草稿')
     expect(result.navigation).toEqual({ index: null, draft: '' })
+  })
+
+  it('leaves browsing when undo restores the preceding history entry', () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    const root = createRoot(document.createElement('div'))
+    const messages = [message('user', '第一条'), message('user', '第二条')]
+    const onValueChange = vi.fn()
+    let navigate: ReturnType<typeof useComposerHistory>
+    function Composer({ value }: { value: string }) {
+      navigate = useComposerHistory({ conversationId: 'a', messages, value, onValueChange })
+      return null
+    }
+    const show = (value: string) => act(() => root.render(createElement(Composer, { value })))
+    const element = document.createElement('div')
+    element.className = 'agent-input'
+    composerHandles.set(element, {
+      selectionStart: 0,
+      selectionEnd: 0,
+      recall: vi.fn(),
+    } as unknown as ComposerEditorHandle)
+    const press = (key: string) =>
+      navigate({
+        key,
+        preventDefault: vi.fn(),
+        currentTarget: element,
+      } as unknown as KeyboardEvent<HTMLDivElement>)
+    try {
+      show('草稿')
+      press('ArrowUp')
+      show('第二条')
+      press('ArrowUp')
+      show('第一条')
+      show('第二条') // Undo, without ArrowDown.
+      expect(press('ArrowDown')).toBe(false)
+      expect(onValueChange.mock.calls).toEqual([['第二条'], ['第一条']])
+    } finally {
+      act(() => root.unmount())
+      vi.unstubAllGlobals()
+    }
   })
 
   it('stays at the oldest entry when pressing up again', () => {

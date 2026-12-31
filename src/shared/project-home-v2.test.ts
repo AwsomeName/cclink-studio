@@ -67,3 +67,24 @@ describe('project homepage v2', () => {
     }
   })
 })
+
+it('reads checkboxes only in plans without changing verification or risk', () => {
+  const before = parseProjectHome(raw)
+  const first = before.plans[0].jobs[0]
+  const lines = raw.split('\n')
+  lines.splice(
+    first.line - 1,
+    1,
+    ...['[x] a', '[X] b', '[ ] c', 'd', '[x]无空格', '[链接](a.md)'].map((v) => '  - ' + v),
+  )
+  const after = parseProjectHome(lines.join('\n'))
+  expect(after.plans[0].jobs.slice(0, 6)).toEqual(
+    ['a', 'b', 'c', 'd', '[x]无空格', '[链接](a.md)'].map((text, i) => ({
+      text,
+      done: i < 2,
+      line: first.line + i,
+    })),
+  )
+  expect(after.work).toEqual(before.work)
+  expect(after.plans.map((p) => p.current)).toEqual(before.plans.map((p) => p.current))
+})

@@ -38,7 +38,8 @@ import {
   IconBranch,
 } from '../common/Icons'
 import { Toast, useToastStore } from '../common/Toast'
-import { workspaceRefKey, workspaceRefLabel } from '../../../../shared/workspace-ref'
+import { useRemoteProjectName } from '../../features/workspace-open/project-name'
+import { workspaceRefKey } from '../../../../shared/workspace-ref'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
 import './update-status.css'
 import { UpdatePanel } from '../update/UpdatePanel'
@@ -65,6 +66,7 @@ export function StatusBar(): React.ReactElement {
   const bar = useStatusBarLayout()
   const activeTab = useTabStore((s) => s.tabs.find((t) => t.id === s.activeTabId))
   const activeWorkspaceRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
+  const activeWorkspaceName = useRemoteProjectName(activeWorkspaceRef)
   const projectSettings = useWorkspaceStore((s) => s.settingsSnapshot)
   const { root: workspacePath, refresh, git, remoteLabel } = useProjectTools()
   const remoteStatus = useWorkspaceStore((s) => s.remoteStatus)
@@ -236,7 +238,7 @@ export function StatusBar(): React.ReactElement {
                 : activeWorkspaceRef.kind === 'local' &&
                     projectSettings?.workspacePath === activeWorkspaceRef.path
                   ? projectSettings.settings.name
-                  : workspaceRefLabel(activeWorkspaceRef)}
+                  : activeWorkspaceName}
             </span>
           </span>
 

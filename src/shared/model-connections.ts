@@ -103,6 +103,16 @@ const key = z
 const version = z.string().length(64)
 const existing = { id: connectionId, version }
 const usage = { ...existing, consumer: z.enum(consumers) }
+/** 随新密钥一起启用的用途。省略时仅保存密钥，由用户之后再关联。 */
+const newBinding = z
+  .object({
+    consumer: z.enum(consumers),
+    preferred: z.boolean().optional(),
+    model: modelId.optional(),
+    effort: effortSchema.optional(),
+  })
+  .strict()
+export type NewBinding = z.infer<typeof newBinding>
 export const connectionActionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('status') }).strict(),
   z
@@ -112,6 +122,7 @@ export const connectionActionSchema = z.discriminatedUnion('action', [
       provider: z.enum(modelProviders),
       label: storedConnection.shape.label,
       key,
+      bindings: z.array(newBinding).max(consumers.length).optional(),
     })
     .strict(),
   z

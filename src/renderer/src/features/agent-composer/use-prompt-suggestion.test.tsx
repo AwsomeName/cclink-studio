@@ -30,12 +30,14 @@ function Composer({
   source: SuggestionSource
   state?: PromptSuggestionState
 }) {
-  const { text, dismiss, requestManualSuggestion, waiting, notice } = usePromptSuggestion(
-    source,
-    state,
-  )
+  const { text, dismiss, requestManualSuggestion, waiting, notice, recordAccepted } =
+    usePromptSuggestion(source, state)
   return (
-    <button onClick={() => dismiss('user')} onDoubleClick={requestManualSuggestion}>
+    <button
+      onClick={() => dismiss()}
+      onContextMenu={recordAccepted}
+      onDoubleClick={requestManualSuggestion}
+    >
       {text ?? notice ?? (waiting ? 'pending' : '')}
     </button>
   )
@@ -63,7 +65,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('keeps a late result only for the observed turn and distinguishes hidden from interrupted', () => {
+it('keeps the preview across reversible edits and isolates other workspaces', () => {
   show({ ...turn, completed: false })
   show({ ...turn, workspaceKey: '/b' })
   deliver()
@@ -72,10 +74,32 @@ it('keeps a late result only for the observed turn and distinguishes hidden from
   expect(host.textContent).toBe('')
   show(turn)
   expect(host.textContent).toBe('继续检查')
-  show(turn, { interrupted: true })
+  show(turn, { hidden: true })
+  expect(host.textContent).toBe('')
   show(turn)
+  expect(host.textContent).toBe('继续检查')
+})
+
+it('caches a late result under a draft and keeps it after acceptance and deletion', () => {
+  const log = vi.spyOn(console, 'info')
+  show({ ...turn, completed: false })
+  show(turn, { hidden: true })
   deliver()
   expect(host.textContent).toBe('')
+  show(turn)
+  expect(host.textContent).toBe('继续检查')
+  act(() => {
+    host.querySelector('button')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
+  })
+  expect(log).toHaveBeenCalledWith(
+    '[AgentSuggestion]',
+    expect.objectContaining({ event: 'accepted' }),
+  )
+  log.mockRestore()
+  show(turn, { hidden: true })
+  expect(localStorage.getItem('cclink.composer.suggestions.v1')).toContain('继续检查')
+  show(turn)
+  expect(host.textContent).toBe('继续检查')
 })
 
 it('does not permanently dismiss when hidden during running (e.g. approval, question, directSending)', () => {
@@ -134,7 +158,8 @@ it('keeps registerPromptSuggestionTurn idempotent and never resets a dismissed s
       runtime: 'claude-local',
     }),
   )
-  show({ ...turn, completed: false }, { interrupted: true })
+  show(turn)
+  act(() => host.querySelector('button')!.click())
   act(() =>
     registerPromptSuggestionTurn({
       workspaceKey: '/a',
@@ -213,7 +238,7 @@ it('reopens a dismissed turn explicitly, ignores automatic and stale results, ca
   expect(host.textContent).toBe('pending')
   expect(agent.requestPromptSuggestion).toHaveBeenCalledTimes(1)
   expect(localStorage.getItem('cclink.composer.suggestions.v1')).toBeNull()
-  show(manual, { interrupted: true })
+  show(manual, { hidden: true })
   expect(agent.cancelPromptSuggestion).toHaveBeenCalledWith(
     agent.requestPromptSuggestion.mock.calls[0][0].requestId,
   )
@@ -270,7 +295,7 @@ it.each(['timeout', 'unavailable', 'empty', 'filtered', 'disabled', 'cancelled']
     await act(async () => agent.replies[0]({ status }))
     expect(host.textContent).toBe(
       status === 'timeout' || status === 'unavailable'
-        ? '建议生成失败，按 Tab 重试'
+        ? '建议生成失败，按 Enter 重试'
         : status === 'empty' || status === 'filtered'
           ? '暂无合适建议'
           : '',

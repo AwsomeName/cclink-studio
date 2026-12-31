@@ -373,7 +373,12 @@ interface AgentState {
   removeMountedSkill: (skill: AgentMountedSkill, conversationId?: string) => Promise<boolean>
   hydrateFromWorkspaceState: (
     value: unknown,
-    options?: { workspaceRef?: WorkspaceRef; merge?: boolean; versions?: [string, string][] },
+    options?: {
+      workspaceRef?: WorkspaceRef
+      merge?: boolean
+      versions?: [string, string][]
+      relocatedFromPaths?: string[]
+    },
   ) => void
 }
 
@@ -3207,7 +3212,12 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     if (!next) return
     const live = useAgentStore.getState()
     if (options?.merge && workspaceRef) {
-      next = mergeWorkspaceConversationSnapshot(live, next, workspaceRef)
+      next = mergeWorkspaceConversationSnapshot(
+        live,
+        next,
+        workspaceRef,
+        options.relocatedFromPaths,
+      )
     }
     const active = next.conversations[next.activeConversationId]
     if (!active) return

@@ -31,6 +31,7 @@ try {
   git('init', '-q', '-b', 'fixture-git')
   git('config', 'user.name', 'Git Smoke')
   git('config', 'user.email', 'smoke@example.invalid')
+  git('remote', 'add', 'origin', 'https://smoke:hidden@github.com/example/demo.git')
   const write = (text) => writeFile(join(path, 'README.md'), text + '\n')
   await write('initial')
   git('add', 'README.md')
@@ -112,9 +113,14 @@ try {
   await page.keyboard.press('Escape')
   await page.locator('.project-sidebar-footer button').click()
   await page
-    .getByRole('region', { name: '当前项目信息' })
+    .getByRole('region', { name: '当前项目配置' })
     .getByText('fixture-git', { exact: true })
     .waitFor()
+  await page
+    .getByRole('region', { name: '当前项目配置' })
+    .getByRole('button', { name: 'https://github.com/example/demo', exact: true })
+    .waitFor()
+  await page.screenshot({ path: process.env.SMOKE_SHOT || join(directory, 'config.png') })
   for (const [root, reason] of [
     [join(path, 'nested'), '非仓库根目录'],
     [join(directory, 'unversioned'), '未建仓'],

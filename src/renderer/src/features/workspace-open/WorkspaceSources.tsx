@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { WorkspaceEntry } from '@shared/ipc/workspace-state'
-import { remoteWorkspaceSubtitle, workspaceRefKey, workspaceRefLabel } from '@shared/workspace-ref'
+import { remoteWorkspaceSubtitle, workspaceRefKey } from '@shared/workspace-ref'
 import {
   IconClock,
   IconFolder,
@@ -17,6 +17,7 @@ import { RemoteHostIcon } from '../../components/common/RemoteHostIcon'
 import { useEscapeDismiss } from '../../components/common/dismissable-layer'
 import { useFsStore } from '../../stores/fs-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
+import { remoteProjectName } from './project-name'
 import { useOpenProjectsStore } from '../../stores/open-projects-store'
 import { getWorkspaceStateOwnerKey } from '../../utils/workspace-state'
 import { saveRecentWorkspaceFallback } from '../../utils/workspace-paths'
@@ -50,17 +51,23 @@ export function WorkspaceSources({
 }: {
   onBusy: (value: boolean) => void
 }): React.ReactElement {
-  const { show, close } = useWorkspaceOpenStore()
+  const { show, close, initialRecoveryPath } = useWorkspaceOpenStore()
   const refs = useOpenProjectsStore((s) => s.recentWorkspaceRefs)
+  const remoteNames = useOpenProjectsStore((s) => s.remoteProjectNames)
   const times = useOpenProjectsStore((s) => s.openedAt)
   const active = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const [details, setDetails] = useState<Record<string, WorkspaceEntry | null>>({})
   const [search, setSearch] = useState<string | null>(null)
-  const [recovery, setRecovery] = useState<Recovery | null>(null)
+  const [recovery, setRecovery] = useState<Recovery | null>(() =>
+    initialRecoveryPath ? { path: initialRecoveryPath } : null,
+  )
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const pending = useRef<{ generation: number; requestId: string } | null>(null)
   const api = window.cclinkStudio.workspaceState
+  useEffect(() => {
+    if (initialRecoveryPath) setRecovery({ path: initialRecoveryPath })
+  }, [initialRecoveryPath])
   useEffect(() => {
     let alive = true
     for (const ref of refs) {
@@ -158,7 +165,11 @@ export function WorkspaceSources({
         (await api.inspectWorkspaceEntry(path)) !== null)
     )
       throw Error('项目位置或身份已变化，请返回重新选择。')
-    const { assertCurrent } = await request.open(candidate)
+    const alreadyActive = active.kind === 'local' && active.path === candidate
+    let assertCurrent: () => void = request.assertPending
+    if (!alreadyActive) {
+      assertCurrent = (await request.open(candidate)).assertCurrent
+    }
     if (matched && expected) {
       if ((await api.inspectWorkspaceEntry(candidate))?.projectId !== expected)
         throw Error('项目身份已变化，保留原记录。')
@@ -225,7 +236,7 @@ export function WorkspaceSources({
     .map((ref) => {
       const data = ref.kind === 'local' ? details[ref.path] : undefined
       const key = workspaceRefKey(ref)!
-      const title = data?.name || workspaceRefLabel(ref)
+      const title = data?.name || remoteProjectName(ref, remoteNames)
       const path =
         ref.kind === 'local'
           ? ref.path

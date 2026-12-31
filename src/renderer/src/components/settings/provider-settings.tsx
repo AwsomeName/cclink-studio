@@ -8,6 +8,7 @@ import {
   type ModelConnection,
   type ModelProvider,
   type ModelSelection,
+  type NewBinding,
   modelProviders,
   providerConsumers,
   consumerNames,
@@ -62,6 +63,17 @@ const billing = {
   anthropic: 'Anthropic API',
   'opencode-go': 'Go 订阅',
 }
+const keyHints = {
+  deepseek: 'sk-…',
+  openai: 'sk-proj-…',
+  anthropic: 'sk-ant-…',
+  'opencode-go': '',
+}
+const useHints = {
+  claude: '用于内置 Claude Code 对话，不改变 Studio 默认 Agent',
+  opencode: '用于本机 OpenCode 对话，验证后自动选中兼容模型',
+  search: '默认不勾选；勾选后仅指定搜索密钥来源，仍需在联网搜索页启用',
+}
 const uses = (c: ModelConnection) => providerConsumers[c.provider].filter((f) => c.bindings[f])
 const agentProviders = (f: Consumer) =>
   modelProviders.filter((p) => providerConsumers[p].includes(f))
@@ -94,14 +106,18 @@ export function ProviderSettings({
   const [editor, setEditor] = useState<'add' | 'replace' | 'rename'>()
   const [name, setName] = useState('')
   const [secret, setSecret] = useState('')
-  const [pending, setPending] = useState<{ c: ModelConnection; f: Consumer }>()
+  const [showName, setShowName] = useState(false)
+  // Undefined means untouched, so defaults keep following the current connections.
+  const [defaultChoice, setDefaultChoice] = useState<boolean>()
+  const [takeOver, setTakeOver] = useState(false)
+  const [checks, setChecks] = useState<Partial<Record<Consumer, boolean>>>({})
+  // Only the search page still confirms before linking: it resets search verification.
+  const [pending, setPending] = useState<ModelConnection>()
   const [confirmAction, setConfirmAction] = useState<
     | { kind: 'remove'; item: ModelConnection }
     | { kind: 'unlink'; item: ModelConnection; consumer: Consumer }
     | null
   >(null)
-  const [makeDefault, setDefault] = useState(false)
-  const [chosen, setChosen] = useState('')
   const mounted = useRef(true)
   const component = useOpenCode()
   const editingKeys = section === 'provider-keys'
@@ -115,12 +131,48 @@ export function ProviderSettings({
     : (selected ??
       (editingKeys ? 'deepseek' : (preferred(feature)?.provider ?? agentProviders(agent)[0])))
   const accounts = all.filter((c) => c.provider === provider)
-  const linked = accounts.find((c) => c.bindings[feature])
+  const owner = (f: Consumer) => accounts.find((c) => c.bindings[f])
+  const linked = owner(feature)
   const item = editingKeys ? (accounts.find((c) => c.id === selectedId) ?? accounts[0]) : linked
   const quota = item && state?.quotas[item.id]
   const blocked =
     quota && Object.values(quota).some((w) => w.status === 'rate-limited' || w.percent >= 100)
   const binding = item?.bindings[feature]
+  const adding = editor === 'add' || (!editingKeys && !web && !!state && !accounts.length)
+  const form = adding ? 'add' : editor
+  const dirty = Boolean(editor || pending || secret || name)
+  // Agent pages and single-purpose providers have one obvious target. DeepSeek keys can pick several.
+  const target = web
+    ? undefined
+    : !editingKeys
+      ? agent
+      : providerConsumers[provider].length === 1
+        ? providerConsumers[provider][0]
+        : undefined
+  const targetOwner = target && owner(target)
+  const makeDefault = defaultChoice ?? !preferred(target ?? feature)
+  // Replacing the key behind the default connection keeps that consumer usable by default.
+  const inheritsDefault = (f: Consumer) =>
+    f === 'search' || !preferred(f) || !!owner(f)?.bindings[f]?.preferred
+  const checked = (f: Consumer) => checks[f] ?? (f !== 'search' && !owner(f))
+  const newBindings: NewBinding[] = target
+    ? targetOwner
+      ? takeOver
+        ? [{ consumer: target, preferred: inheritsDefault(target) }]
+        : []
+      : [{ consumer: target, preferred: makeDefault }]
+    : web
+      ? []
+      : providerConsumers[provider]
+          .filter(checked)
+          .map((f) => ({ consumer: f, preferred: inheritsDefault(f) }))
+  const defaultName = () => {
+    const base = providerNames[provider]
+    if (!accounts.length) return base + ' 主账户'
+    let n = accounts.length + 1
+    while (accounts.some((c) => c.label === base + ' ' + n)) n++
+    return base + ' ' + n
+  }
   const invalidModel = binding && item && !web && !item.models.includes(binding.model)
   useEffect(() => {
     mounted.current = true
@@ -141,35 +193,32 @@ export function ProviderSettings({
     }
   }, [])
   useEffect(() => {
-    window.clearTimeout(copyTimer.current)
-    setCopiedId('')
-    setSecret('')
-    setEditor(undefined)
-    setPending(undefined)
-    setConfirmAction(null)
-    setError('')
-    setNotice('')
-  }, [section])
-  useEffect(() => {
-    onDirty(Boolean(editor || pending))
+    onDirty(dirty)
     return () => onDirty(false)
-  }, [editor, pending, onDirty])
+  }, [dirty, onDirty])
   const clean = () => {
     window.clearTimeout(copyTimer.current)
     setCopiedId('')
     setSecret('')
+    setName('')
+    setShowName(false)
+    setDefaultChoice(undefined)
+    setTakeOver(false)
+    setChecks({})
     setEditor(undefined)
     setPending(undefined)
     setConfirmAction(null)
     setError('')
     setNotice('')
   }
+  // Never carry a typed key over to another provider or Agent.
+  useEffect(clean, [section, provider, agent])
   const run = async (input: ConnectionAction, message = '') => {
     if (busy) return
     setRunning(input.action)
     setCopiedId('')
     onBusy(true)
-    setSecret('')
+    if (input.action !== 'open') setSecret('')
     setError('')
     setNotice('')
     try {
@@ -210,18 +259,14 @@ export function ProviderSettings({
     }
   }
   const change = (p: ModelProvider, id = '') => {
-    if ((editor || pending) && !window.confirm('放弃未提交的输入？')) return
+    if (dirty && !window.confirm('放弃未提交的输入？')) return
     clean()
     onSelect(agent, p)
     setSelectedId(id)
   }
   const edit = (kind: NonNullable<typeof editor>) => {
     clean()
-    setName(
-      kind === 'add'
-        ? providerNames[provider] + (accounts.length ? ' ' + (accounts.length + 1) : ' 主账户')
-        : (item?.label ?? ''),
-    )
+    setName(kind === 'add' ? (editingKeys || web ? defaultName() : '') : (item?.label ?? ''))
     setEditor(kind)
   }
   const open = (page: 'usage' | 'keys') => void run({ action: 'open', provider, page })
@@ -229,11 +274,9 @@ export function ProviderSettings({
     uses(c)
       .map((f) => consumerNames[f] + (f !== 'search' && c.bindings[f]?.preferred ? '（默认）' : ''))
       .join('、') || '暂无关联'
-  const begin = (c: ModelConnection, f: Consumer) => {
+  const begin = (c: ModelConnection) => {
     clean()
-    setPending({ c, f })
-    setDefault(false)
-    setChosen('')
+    setPending(c)
   }
   const connect = (
     c: ModelConnection,
@@ -241,14 +284,48 @@ export function ProviderSettings({
     preferredNow: boolean,
     model?: string,
     effort?: ModelSelection['effort'],
+    message = '已保存，已有会话不受影响。',
   ) => {
     void run(
       { action: 'bind', id: c.id, consumer: f, version, model, preferred: preferredNow, effort },
-      f === 'search' ? '搜索密钥已关联，请验证并启用。' : '已保存，已有会话不受影响。',
+      f === 'search' ? '搜索密钥已关联，请到联网搜索页验证并启用。' : message,
+    )
+  }
+  const enable = (c: ModelConnection, f: Consumer, preferredNow = inheritsDefault(f)) =>
+    connect(
+      c,
+      f,
+      preferredNow,
+      undefined,
+      undefined,
+      `${consumerNames[f]} 已启用「${c.label}」，仅对新会话生效。`,
+    )
+  const addKey = () => {
+    const names = newBindings.map((b) => consumerNames[b.consumer]).join('、')
+    void run(
+      {
+        action: 'add',
+        provider,
+        label: name.trim() || defaultName(),
+        key: secret,
+        version,
+        // The search page only stores the key, as before.
+        ...(web ? {} : { bindings: newBindings }),
+      },
+      names
+        ? `已验证并启用 ${names}。` +
+            (newBindings.some((b) => b.consumer === 'search')
+              ? '联网搜索仍需到联网搜索页验证并启用。'
+              : '')
+        : web && isWindowsPlatform() && !preferred('opencode')
+          ? '已验证并保存，已设为 OpenCode 默认连接，可以开始对话。'
+          : web
+            ? '已验证并保存，请选择用途。'
+            : '已验证并保存，现有功能继续使用原密钥。',
     )
   }
   const linkAction = (c: ModelConnection, f: Consumer) => {
-    const old = accounts.find((a) => a.bindings[f])
+    const old = owner(f)
     return old?.id === c.id ? (
       <div className="mc-inline">
         <button
@@ -273,8 +350,8 @@ export function ProviderSettings({
         </button>
       </div>
     ) : (
-      <button type="button" className="mc-btn-sm" onClick={() => begin(c, f)}>
-        {old ? '改用此密钥' : '关联使用'}
+      <button type="button" className="mc-btn-sm" onClick={() => enable(c, f)}>
+        {old ? '改用此密钥' : '一键启用'}
       </button>
     )
   }
@@ -284,7 +361,7 @@ export function ProviderSettings({
         <h1>{editingKeys ? '服务商与密钥' : web ? '联网搜索' : 'Agent 与模型'}</h1>
         <small>
           {editingKeys
-            ? '在本机保存一次，按需授权给不同功能。'
+            ? '在本机保存一次，单用途自动启用，多用途同屏按需勾选。'
             : web
               ? '按服务配置凭证。默认策略对所有项目生效，任务可以临时指定。'
               : '管理可用连接和新会话偏好。Studio 默认 Agent ' +
@@ -332,40 +409,177 @@ export function ProviderSettings({
       </p>
     </div>
   )
+  const accountOptions = accounts.map((c) => (
+    <option key={c.id} value={c.id}>
+      {c.label} · {impact(c)}
+    </option>
+  ))
   const accountPicker = (
     <div className="mc-card">
       <label>
-        {web ? '共用已保存的 DeepSeek 密钥' : '使用已保存的密钥'}
+        共用已保存的 DeepSeek 密钥
         <select
           value={linked?.id ?? ''}
           onChange={(e) => {
             const next = accounts.find((a) => a.id === e.target.value)
-            if (next) begin(next, feature)
+            if (next) begin(next)
           }}
         >
           {!linked && <option value="">请选择已保存的账户</option>}
-          {accounts.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.label} · {impact(c)}
-            </option>
-          ))}
+          {accountOptions}
         </select>
       </label>
-      {!web &&
-        (!accounts.length ? (
-          <button onClick={() => navigate('provider-keys', undefined, provider)}>
-            添加 {providerNames[provider]} 密钥 →
-          </button>
-        ) : (
-          !linked && (
-            <button className="mc-primary" onClick={() => begin(accounts[0], feature)}>
-              关联「{accounts[0].label}」
-            </button>
-          )
-        ))}
     </div>
   )
-  const prior = pending && accounts.find((c) => c.bindings[pending.f])
+  const keyActions = (
+    <div className="mc-inline">
+      <button type="button" className="mc-btn-sm" onClick={() => edit('add')}>
+        ＋ 添加密钥
+      </button>
+      <button
+        type="button"
+        className="mc-btn-ghost mc-btn-sm"
+        onClick={() => navigate('provider-keys', undefined, provider)}
+      >
+        管理密钥 ↗
+      </button>
+    </div>
+  )
+  const currentKey =
+    linked &&
+    (accounts.length === 1 ? (
+      <div className="mc-compact-key">
+        <div className="mc-key-identity">
+          <span className="mc-dot-ok" aria-hidden="true" />
+          <strong>{linked.label}</strong>
+          <span className="mc-key-mask" aria-label={linked.label + ' 密钥已隐藏'}>
+            ••••••••
+          </span>
+          <span className="mc-key-origin">
+            {binding?.preferred ? consumerNames[agent] + ' 新会话默认' : '可选连接'}
+          </span>
+        </div>
+        {keyActions}
+      </div>
+    ) : (
+      <div className="mc-card mc-row mc-key-switch">
+        <label>
+          当前使用的密钥（共 {accounts.length} 把）
+          <select
+            value={linked.id}
+            onChange={(e) => {
+              const next = accounts.find((a) => a.id === e.target.value)
+              if (next) enable(next, agent, !!binding?.preferred)
+            }}
+          >
+            {accountOptions}
+          </select>
+        </label>
+        {keyActions}
+      </div>
+    ))
+  const defaultCheck = target && (
+    <label className="mc-check">
+      <input
+        type="checkbox"
+        checked={makeDefault}
+        onChange={(e) => setDefaultChoice(e.target.checked)}
+      />
+      <span>
+        设为 {consumerNames[target]} 新会话默认连接
+        <small>
+          {preferred(target)
+            ? `当前默认：${preferred(target)!.label}（不勾选则保留原默认）`
+            : '当前尚无默认连接，推荐勾选'}
+        </small>
+      </span>
+    </label>
+  )
+  const reuse = accounts.find((c) => c.id === selectedId) ?? accounts[0]
+  const reuseCard = reuse && (
+    <div className="mc-card" role="region" aria-label="使用已保存的密钥">
+      <div className="mc-row">
+        <div>
+          <h3>直接使用已保存的 {providerNames[provider]} 密钥</h3>
+          <small>无需重新粘贴，不影响其他功能的现有设置。</small>
+        </div>
+        <button type="button" className="mc-btn-ghost mc-btn-sm" onClick={() => edit('add')}>
+          改用新密钥
+        </button>
+      </div>
+      {accounts.length > 1 ? (
+        <label>
+          选择已有密钥
+          <select value={reuse.id} onChange={(e) => setSelectedId(e.target.value)}>
+            {accountOptions}
+          </select>
+        </label>
+      ) : (
+        <div className="mc-key-identity mc-key-box">
+          <strong>{reuse.label}</strong>
+          <span className="mc-key-mask" aria-label={reuse.label + ' 密钥已隐藏'}>
+            ••••••••
+          </span>
+          <span className="mc-key-origin">当前用于：{impact(reuse)}</span>
+        </div>
+      )}
+      {defaultCheck}
+      <small>
+        会话和工具结果将发送至 {providerDomains[provider]}，模型调用按 {billing[provider]}{' '}
+        计费，不会扩大现有工具权限，也不会自动开启联网搜索。
+      </small>
+      <div className="mc-inline">
+        <button
+          type="button"
+          className="mc-primary"
+          onClick={() => enable(reuse, agent, makeDefault)}
+        >
+          {running === 'bind' ? '正在验证可用模型…' : `直接使用「${reuse.label}」`}
+        </button>
+      </div>
+    </div>
+  )
+  const usageFields = target ? (
+    targetOwner ? (
+      <label className="mc-check">
+        <input type="checkbox" checked={takeOver} onChange={(e) => setTakeOver(e.target.checked)} />
+        <span>
+          保存后立即让 {consumerNames[target]} 改用这把密钥
+          <small>
+            不勾选则仅保存备用，当前继续使用「{targetOwner.label}」
+            {inheritsDefault(target) && '；改用后作为新会话默认连接'}
+          </small>
+        </span>
+      </label>
+    ) : (
+      defaultCheck
+    )
+  ) : (
+    <div role="group" aria-label="同时启用以下功能">
+      <b>同时启用以下功能（可多选，后续随时可调）</b>
+      <div className="mc-check-grid">
+        {providerConsumers[provider].map((f) => (
+          <label key={f} className="mc-check">
+            <input
+              type="checkbox"
+              checked={checked(f)}
+              onChange={(e) => setChecks({ ...checks, [f]: e.target.checked })}
+            />
+            <span>
+              <strong>{consumerNames[f]}</strong>
+              <small>
+                {useHints[f]}
+                {owner(f) &&
+                  `。当前使用「${owner(f)!.label}」，勾选后改用此密钥` +
+                    (f === 'search' ? '，需重新验证搜索' : '')}
+              </small>
+            </span>
+          </label>
+        ))}
+      </div>
+    </div>
+  )
+  const prior = pending && owner('search')
   return (
     <section className="mc api-connections">
       {header}
@@ -405,8 +619,7 @@ export function ProviderSettings({
                     ref={f === agent ? revealSettingsItem : undefined}
                     aria-pressed={f === agent}
                     onClick={() => {
-                      if ((pending || externalDirty) && !window.confirm('放弃未提交的输入？'))
-                        return
+                      if ((dirty || externalDirty) && !window.confirm('放弃未提交的输入？')) return
                       clean()
                       onSelect(f)
                     }}
@@ -452,6 +665,9 @@ export function ProviderSettings({
               <div className="mc-inline">
                 {agentProviders(agent).map((p) => (
                   <button key={p} aria-pressed={p === provider} onClick={() => change(p)}>
+                    {all.some((c) => c.provider === p && c.bindings[agent]) && (
+                      <span className="mc-dot-ok" aria-hidden="true" />
+                    )}
                     {providerNames[p]}
                     {preferred(agent)?.provider === p ? ' · 默认' : ''}
                   </button>
@@ -524,20 +740,12 @@ export function ProviderSettings({
               </button>
             </div>
           )}
-          {editor && (
+          {form && (
             <form
               className="mc-card"
               onSubmit={(e) => {
                 e.preventDefault()
-                if (editor === 'add')
-                  void run(
-                    { action: 'add', provider, label: name.trim(), key: secret, version },
-                    isWindowsPlatform() &&
-                      !preferred('opencode') &&
-                      providerConsumers[provider].includes('opencode')
-                      ? '已验证并保存，已设为 OpenCode 默认连接，可以开始对话。'
-                      : '已验证并保存，请选择用途。',
-                  )
+                if (form === 'add') addKey()
                 if (editor === 'rename' && item)
                   void run(
                     { action: 'rename', id: item.id, label: name.trim(), version },
@@ -550,11 +758,37 @@ export function ProviderSettings({
                   )
               }}
             >
-              <h3>
-                {editor === 'add' ? '添加' : editor === 'rename' ? '重命名' : '替换'}{' '}
-                {providerNames[provider]} 密钥
-              </h3>
-              {editor !== 'replace' && (
+              <div className="mc-row">
+                <div>
+                  <h3>
+                    {form === 'add'
+                      ? editingKeys || web || linked
+                        ? '添加'
+                        : '配置'
+                      : form === 'rename'
+                        ? '重命名'
+                        : '替换'}{' '}
+                    {providerNames[provider]} 密钥
+                  </h3>
+                  {form === 'add' && target && (
+                    <small>
+                      {targetOwner
+                        ? '默认仅保存备用，不影响当前使用的密钥。'
+                        : `保存即自动启用 ${consumerNames[target]}，无需再去关联。`}
+                    </small>
+                  )}
+                </div>
+                {!editingKeys && !web && (
+                  <button
+                    type="button"
+                    className="mc-btn-ghost mc-btn-sm"
+                    onClick={() => open('keys')}
+                  >
+                    获取密钥 ↗
+                  </button>
+                )}
+              </div>
+              {(form === 'rename' || (form === 'add' && (editingKeys || web))) && (
                 <label>
                   本机名称
                   <input
@@ -565,86 +799,88 @@ export function ProviderSettings({
                   />
                 </label>
               )}
-              {editor !== 'rename' && (
+              {form !== 'rename' && (
                 <>
                   <label>
-                    {provider === 'opencode-go' ? '订阅覆盖的个人 Key' : 'API Key'}
+                    {provider === 'opencode-go' ? '订阅个人 Key' : 'API Key'}
                     <input
                       type="password"
                       value={secret}
                       onChange={(e) => setSecret(e.target.value)}
                       autoComplete="off"
                       spellCheck={false}
+                      placeholder={keyHints[provider]}
                       maxLength={2048}
                       required
                     />
                   </label>
+                  {form === 'add' && !editingKeys && !web && (
+                    <div>
+                      <button
+                        type="button"
+                        className="mc-optional-toggle"
+                        aria-expanded={showName}
+                        onClick={() => setShowName(!showName)}
+                      >
+                        {showName ? '▾' : '▸'} 自定义密钥名称（默认：{defaultName()}）
+                      </button>
+                      {showName && (
+                        <input
+                          aria-label="密钥名称"
+                          value={name}
+                          placeholder={defaultName()}
+                          onChange={(e) => setName(e.target.value)}
+                          maxLength={36}
+                        />
+                      )}
+                    </div>
+                  )}
+                  {form === 'add' && !web && usageFields}
                   <small>
                     仅向 {providerDomains[provider]}{' '}
                     验证，不发送对话。密钥明文保存在本机，不随项目同步。
+                    {form === 'add' &&
+                      !editingKeys &&
+                      provider === 'deepseek' &&
+                      `仅用于${consumerNames[agent]}，不会自动开启联网搜索或影响${consumerNames[agent === 'claude' ? 'opencode' : 'claude']}。`}
                   </small>
                 </>
               )}
-              {editor === 'replace' && item && (
+              {form === 'replace' && item && (
                 <p className="mc-warn">
                   影响 {impact(item)}。旧会话保留历史，搜索需重新验证。只改一个用途请另加密钥。
                 </p>
               )}
               <div className="mc-inline">
                 <button type="submit" className="mc-primary">
-                  {editor === 'add'
-                    ? '验证并保存'
-                    : editor === 'rename'
-                      ? '保存名称'
-                      : '验证并替换'}
+                  {running === 'add'
+                    ? '正在验证…'
+                    : form === 'add'
+                      ? newBindings.length
+                        ? '验证并启用'
+                        : '验证并保存'
+                      : form === 'rename'
+                        ? '保存名称'
+                        : '验证并替换'}
                 </button>
-                <button type="button" onClick={clean}>
-                  取消
-                </button>
+                {editor && (
+                  <button type="button" onClick={clean}>
+                    取消
+                  </button>
+                )}
               </div>
             </form>
           )}
           {pending && (
             <div className="mc-card" role="region" aria-label="确认关联">
-              <h3>关联{consumerNames[pending.f]}</h3>
+              <h3>关联联网搜索</h3>
               <p>
                 {prior ? prior.label + ' → ' : ''}
-                {pending.c.label} · {billing[provider]} · {providerDomains[provider]}
+                {pending.label} · {billing[provider]} · {providerDomains[provider]}
               </p>
-              {pending.f !== 'search' ? (
-                <>
-                  <label>
-                    新会话模型
-                    <select value={chosen} onChange={(e) => setChosen(e.target.value)}>
-                      <option value="">验证后选择首个兼容模型</option>
-                      {pending.c.models.map((m) => (
-                        <option key={m}>{m}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={makeDefault}
-                      onChange={(e) => setDefault(e.target.checked)}
-                    />{' '}
-                    设为新会话默认连接
-                  </label>
-                  {prior?.bindings[pending.f]?.preferred && !makeDefault && (
-                    <small>换绑后将清除原默认连接，新会话需手动选择。</small>
-                  )}
-                  <small>
-                    会话和工具结果将发送至所选服务商。模型调用另行计费，不会扩大现有工具权限。
-                  </small>
-                </>
-              ) : (
-                <small>选择账户后需验证并启用搜索。验证可能按次计费。</small>
-              )}
+              <small>选择账户后需验证并启用搜索。验证可能按次计费。</small>
               <div className="mc-inline">
-                <button
-                  className="mc-primary"
-                  onClick={() => connect(pending.c, pending.f, makeDefault, chosen || undefined)}
-                >
+                <button className="mc-primary" onClick={() => connect(pending, 'search', true)}>
                   确认关联
                 </button>
                 <button onClick={clean}>取消</button>
@@ -746,7 +982,7 @@ export function ProviderSettings({
                   <div>
                     {providerConsumers[provider].map((f) => {
                       const b = item.bindings[f],
-                        current = accounts.find((c) => c.bindings[f])
+                        current = owner(f)
                       return (
                         <div key={f} className="mc-row mc-use">
                           <div>
@@ -765,7 +1001,7 @@ export function ProviderSettings({
                                   : b.model + (b.preferred ? ' · 新会话默认' : ' · 可选连接')
                                 : current
                                   ? '当前使用「' + current.label + '」'
-                                  : '未授权使用此密钥'}
+                                  : '未启用'}
                             </small>
                           </div>
                           {linkAction(item, f)}
@@ -821,17 +1057,18 @@ export function ProviderSettings({
               <div className="mc-empty-card">
                 <h3>还没有 {providerNames[provider]} 密钥</h3>
                 <small>
-                  保存后可关联 {providerConsumers[provider].map((f) => consumerNames[f]).join('、')}
-                  。
+                  {target
+                    ? `填入密钥并验证通过后，将自动启用 ${consumerNames[target]}。`
+                    : '填入密钥时可直接勾选要启用的功能（默认不开启联网搜索）。'}
                 </small>
                 <button type="button" className="mc-primary" onClick={() => edit('add')}>
                   添加 {providerNames[provider]} 密钥
                 </button>
               </div>
             ))}
-          {!editingKeys && !pending && !editor && (
+          {!editingKeys && !pending && !form && (
             <>
-              {!web && accountPicker}
+              {!web && (currentKey ?? reuseCard)}
               {web ? (
                 <WebSearchConnectionForm
                   key={linked?.rev + ':' + binding?.generation}
@@ -892,7 +1129,7 @@ export function ProviderSettings({
                         )
                       ) : (
                         accounts.length > 0 && (
-                          <button type="button" onClick={() => begin(accounts[0], feature)}>
+                          <button type="button" onClick={() => begin(accounts[0])}>
                             关联「{accounts[0].label}」
                           </button>
                         )

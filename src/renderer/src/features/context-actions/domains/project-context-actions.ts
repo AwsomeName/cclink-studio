@@ -15,6 +15,7 @@ import { useAgentStore } from '../../../stores/agent-store'
 import { getRunningProjectCounts } from '../../agent-conversations/project-activity'
 import { showWorkspaceHome } from '../../workspace-open/workspace-home-navigation'
 import { openWorkspaceRef } from '../../workspace-open/workspace-open-controller'
+import { useWorkspaceOpenStore } from '../../workspace-open/workspace-open-store'
 import {
   useFixedSpacesStore,
   openBoundCompany,
@@ -22,6 +23,7 @@ import {
   openFixedSpace,
   openPersonalSpace,
 } from '../../workspace-open/fixed-spaces-store'
+import { renameLocalProject, renameRemoteProject } from '../../workspace-open/project-name'
 import type { Command } from '../../../stores/command-store'
 import { useFsStore } from '../../../stores/fs-store'
 import { useOpenProjectsStore } from '../../../stores/open-projects-store'
@@ -32,6 +34,13 @@ import type { MenuContribution } from '../menu-contribution-registry'
 
 function projectPath(context?: CommandContext): string | null {
   return context?.target?.kind === 'project' ? context.target.path : null
+}
+
+function projectNameFromContext(context?: CommandContext): string {
+  const target = context?.target
+  if (target?.kind !== 'project' && target?.kind !== 'remote-workspace') return ''
+  if (target.name) return target.name
+  return target.kind === 'project' ? (target.path.split('/').filter(Boolean).pop() ?? '') : ''
 }
 
 function pinnableWorkspaceKey(context?: CommandContext): string | null {
@@ -69,6 +78,12 @@ async function activateProjectForMenu(
   if (role === 'settings') return openSettingsWorkbench()
   const success = await useFsStore.getState().openRecentWorkspace(path)
   if (!success) {
+    const inspect = window.cclinkStudio?.workspaceState?.inspectWorkspaceEntry
+    const missing = inspect ? (await inspect(path).catch(() => undefined)) === null : false
+    if (missing) {
+      useWorkspaceOpenStore.getState().showRecovery(path)
+      return false
+    }
     const reason = useFsStore.getState().error
     useToastStore.getState().show(reason || '项目切换失败，已保留当前现场', 'error')
   }
@@ -134,10 +149,26 @@ export function createProjectContextCommands(): Command[] {
       },
     },
     {
+      id: 'project.rename',
+      label: '重命名',
+      contextOnly: true,
+      category: '项目',
+      // Fixed spaces keep their product names.
+      visible: (context) => !isFixedProject(pinnableWorkspaceKey(context)),
+      action: async (context) => {
+        const target = context?.target
+        const name = context?.inputValue ?? ''
+        if (target?.kind === 'remote-workspace') renameRemoteProject(target.workspaceKey, name)
+        else if (target?.kind === 'project' && !isFixedProject(target.path))
+          await renameLocalProject(target.path, name)
+        else throw Error('项目目标已失效')
+      },
+    },
+    {
       id: 'project.settings',
       label: '项目设置',
       contextLabel: (context) =>
-        context.target?.kind === 'remote-workspace' ? '项目信息' : '项目设置',
+        context.target?.kind === 'remote-workspace' ? '项目配置' : '项目设置',
       // Fixed system spaces (hub, hosts, settings) do not use ordinary project settings.
       visible: (context) => {
         const path = projectPath(context)
@@ -222,7 +253,7 @@ export function createProjectContextCommands(): Command[] {
           work.terminals.length ||
           work.errors.length
         ) {
-          const name = path.split('/').filter(Boolean).pop() ?? path
+          const name = projectNameFromContext(context)
           const choice = await askProjectClose(name, running, work)
           if (!choice || !stillOpen() || isFixedProject(path)) return
           if (choice !== 'view' && !(await requestWorkCleanup(path, choice === 'disable-tasks')))
@@ -255,6 +286,15 @@ export const projectMenuContributions: MenuContribution[] = [
     order: 10,
     commandId: 'project.activate',
     icon: '✓',
+  },
+  {
+    id: 'project.rename',
+    targetKinds: ['project', 'remote-workspace'],
+    group: '20-edit',
+    order: 5,
+    commandId: 'project.rename',
+    icon: '✎',
+    inlineInput: { ariaLabel: '项目名称', initialValue: projectNameFromContext },
   },
   {
     id: 'workspace.pin',

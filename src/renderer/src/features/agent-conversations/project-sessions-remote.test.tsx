@@ -941,6 +941,27 @@ it.runIf(import.meta.env.VITE_SESSION_LAYOUT_CHROME === '1')(
         expect(measure[0]).toBeGreaterThanOrEqual(60)
         expect(measure[1]).toBeGreaterThan(0)
       }
+      await click('.session-group-caret')
+      await page.evaluate((html) => {
+        document.body.innerHTML = html
+      }, bySelector('#project-sessions').outerHTML)
+      for (const width of [269, 250, 240, 205]) {
+        const rootRow = await page.locator('#project-sessions').evaluate((dock, width) => {
+          dock.style.width = width + 'px'
+          dock.style.height = '500px'
+          const row = dock.querySelector('.session-group > .dock-session-row')!
+          return {
+            height: row.getBoundingClientRect().height,
+            titleWidth: row.querySelector('.dock-session-title')!.getBoundingClientRect().width,
+            summaryWidth: row.querySelector('.session-group-summary')!.getBoundingClientRect()
+              .width,
+          }
+        }, width)
+        expect(rootRow.height).toBeLessThanOrEqual(32)
+        expect(rootRow.titleWidth).toBeGreaterThanOrEqual(60)
+        expect(rootRow.summaryWidth).toBeGreaterThan(0)
+      }
+      await click('.session-group-caret')
       await click('.session-node-branch .session-group-caret')
       act(() =>
         root.render(

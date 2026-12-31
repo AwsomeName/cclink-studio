@@ -640,7 +640,7 @@ async function activateResolvedLocalWorkspace({
   get: FsStateGetter
   set: FsStateSetter
   entryPolicy: 'picker' | 'recent'
-}): Promise<WorkspaceTreeProjection | null> {
+}): Promise<(WorkspaceTreeProjection & { relocatedFromPaths?: string[] }) | null> {
   const transition = await prepareWorkspaceRuntimeTransition(localWorkspaceRef(path), {
     generation,
   })
@@ -659,7 +659,7 @@ async function activateResolvedLocalWorkspace({
     console.warn(`[FsStore] 打开${source}失败：工作台运行时切换未能应用`, { path })
     return null
   }
-  return prepared
+  return { ...prepared, relocatedFromPaths: transition.snapshot?.relocatedFromPaths }
 }
 
 export const useFsStore = create<FsState>((set, get) => ({
@@ -820,7 +820,15 @@ export const useFsStore = create<FsState>((set, get) => ({
       pickerOutcome = 'succeeded'
       restoredPath = prepared.path
       useOpenProjectsStore.getState().addProject(path)
-      const recentWorkspacePaths = get().recentWorkspacePaths
+      for (const previousPath of prepared.relocatedFromPaths ?? []) {
+        if (previousPath !== path) {
+          useOpenProjectsStore.getState().replaceMovedWorkspace(previousPath, path)
+        }
+      }
+      const recentWorkspacePaths = prepared.relocatedFromPaths?.length
+        ? get().recentWorkspacePaths.filter((p) => !prepared.relocatedFromPaths!.includes(p))
+        : get().recentWorkspacePaths
+      if (recentWorkspacePaths !== get().recentWorkspacePaths) set({ recentWorkspacePaths })
       saveRecentWorkspaceFallback(recentWorkspacePaths)
       const r = await window.cclinkStudio.settings.set({
         recentWorkspacePaths,
@@ -869,6 +877,7 @@ export const useFsStore = create<FsState>((set, get) => ({
     let restoredPath: string | null = null
     let outcome: 'succeeded' | 'failed' | 'cancelled' = 'cancelled'
     let outcomeDetail: string | undefined
+    let released = false
     const switchId = beginWorkspaceSwitchTrace('切换本地项目', path)
     set({ switchingPath: path, error: null, operationError: null })
     try {
@@ -911,9 +920,27 @@ export const useFsStore = create<FsState>((set, get) => ({
       })
       if (!prepared) return false
       restoredPath = prepared.path
-      traceSwitchSyncStep('加入项目条', () =>
-        useOpenProjectsStore.getState().addProject(resolvedPath),
-      )
+      traceSwitchSyncStep('加入项目条', () => {
+        useOpenProjectsStore.getState().addProject(resolvedPath)
+        for (const previousPath of prepared.relocatedFromPaths ?? []) {
+          if (previousPath !== resolvedPath) {
+            useOpenProjectsStore.getState().replaceMovedWorkspace(previousPath, resolvedPath)
+          }
+        }
+        if (prepared.relocatedFromPaths?.length) {
+          const filtered = get().recentWorkspacePaths.filter(
+            (p) => !prepared.relocatedFromPaths!.includes(p),
+          )
+          if (filtered.length !== get().recentWorkspacePaths.length) {
+            set({ recentWorkspacePaths: filtered })
+            saveRecentWorkspaceFallback(filtered)
+          }
+        }
+      })
+      // The project is on screen. Expanding folders and saving the recent list must not keep
+      // the window in its switching state; tree reads stop by themselves on another switch.
+      released = true
+      if (get().switchingPath === path) set({ loading: false, switchingPath: null })
       await Promise.all([
         traceSwitchStep('展开目标项目目录', () => finishPreparedWorkspaceTree(prepared, get, set)),
         traceSwitchStep('保存最近项目', () =>
@@ -929,7 +956,9 @@ export const useFsStore = create<FsState>((set, get) => ({
       set({ error: describeError(err) })
       return false
     } finally {
-      if (get().switchingPath === path) set({ loading: false, switchingPath: null })
+      if (!released && get().switchingPath === path) {
+        set({ loading: false, switchingPath: null })
+      }
       await finishWorkspaceSwitchTrace(switchId, restoredPath, outcome, outcomeDetail)
     }
   },

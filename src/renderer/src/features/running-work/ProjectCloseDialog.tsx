@@ -82,6 +82,11 @@ export function ProjectCloseDialog(): React.ReactElement | null {
             仅关闭视图会保留后台工作。清理时可选择会话，终端保持运行。
           </p>
         )}
+        {work.workspaceMissing && (
+          <p className="project-close-warn">
+            原项目目录已不存在或已移动，无法检查定时任务或网页事务，可直接关闭视图。
+          </p>
+        )}
         {work.errors.length > 0 && (
           <p className="project-close-warn">{work.errors.join('；')}，尚未确认全部工作状态。</p>
         )}
@@ -91,9 +96,11 @@ export function ProjectCloseDialog(): React.ReactElement | null {
             <button disabled={busy} onClick={() => finish(null)}>
               取消
             </button>
-            <button disabled={busy} onClick={() => finish('cleanup')}>
-              关闭并停止后台工作…
-            </button>
+            {!work.workspaceMissing && (
+              <button disabled={busy} onClick={() => finish('cleanup')}>
+                关闭并停止后台工作…
+              </button>
+            )}
             {canDisable && (
               <button
                 disabled={busy}

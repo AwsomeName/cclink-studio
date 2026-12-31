@@ -51,7 +51,7 @@ import { captureWorkspaceLayout, persistCapturedWorkspaceLayout } from '../store
 import { cancelActivePanelResize } from './panel-layout-drag-lifecycle'
 import { backgroundTabRevision, flushPendingWorkbenchTabWrites } from './workbench-tab-model'
 import { flushPendingWorkbenchBrowserWrites } from './workbench-browser-state'
-import { persistEditorDrafts } from '../stores/editor-store'
+import { persistEditorDrafts, useEditorStore } from '../stores/editor-store'
 import { flushMarkdownAutosaves } from '../features/markdown/markdown-autosave'
 import { useToastStore } from '../components/common/Toast'
 import {
@@ -60,14 +60,67 @@ import {
   WorkspaceSwitchStepTimeoutError,
 } from './workspace-switch-trace'
 
-async function protectEditorDraftsBeforeSwitch(label: string): Promise<void> {
+async function isOutgoingLocalWorkspaceMissing(): Promise<boolean> {
+  const active = useWorkspaceStore.getState().activeWorkspaceRef
+  if (active.kind !== 'local') return false
+  const inspect = window.cclinkStudio?.workspaceState?.inspectWorkspaceEntry
+  if (!inspect) return false
+  try {
+    return (await inspect(active.path)) === null
+  } catch {
+    return false
+  }
+}
+
+let abandonedMissingDrafts:
+  | {
+      generation: number
+      files: ReturnType<typeof useEditorStore.getState>['files']
+    }
+  | undefined
+
+async function protectEditorDraftsBeforeSwitch(label: string, generation: number): Promise<void> {
   await traceSwitchStep(`保存 Markdown 自动保存（${label}）`, () => flushMarkdownAutosaves())
+  const currentFiles = useEditorStore.getState().files
+  if (
+    abandonedMissingDrafts &&
+    abandonedMissingDrafts.generation === generation &&
+    abandonedMissingDrafts.files === currentFiles
+  ) {
+    return
+  }
   try {
     await traceSwitchStep(`保存编辑器草稿（${label}）`, () =>
       persistEditorDrafts({ switching: true }),
     )
   } catch (error) {
     if (error instanceof WorkspaceSwitchStepTimeoutError) throw error
+    if (await isOutgoingLocalWorkspaceMissing()) {
+      const filesAfter = useEditorStore.getState().files
+      const hasUnsaved = Object.entries(filesAfter).some(
+        ([key, file]) => key.startsWith('virtual:') || file.dirty,
+      )
+      if (!hasUnsaved) return
+      const showMessageBox = window.cclinkStudio?.dialog?.showMessageBox
+      if (showMessageBox) {
+        const { response } = await showMessageBox({
+          type: 'warning',
+          title: '原项目目录已不存在',
+          message:
+            '原项目目录已不存在或已移动，无法将未保存草稿写回原目录。是否放弃未保存草稿并继续切换？',
+          buttons: ['留在当前项目', '放弃并继续'],
+          defaultId: 0,
+          cancelId: 0,
+        })
+        if (response === 1) {
+          abandonedMissingDrafts = { generation, files: useEditorStore.getState().files }
+          return
+        }
+        throw new Error('已取消切换，保留当前草稿')
+      }
+      abandonedMissingDrafts = { generation, files: filesAfter }
+      return
+    }
     const reason = error instanceof Error ? error.message : String(error)
     const message = `草稿未能保存，已保留当前工作空间。请重试保留草稿或先保存文件：${reason}`
     useToastStore.getState().show(message, 'error')
@@ -313,7 +366,7 @@ export async function prepareWorkspaceRuntimeTransition(
     // Markdown 滚动位置在组件内防抖；项目切换前必须先采样 DOM，
     // 再由统一 WorkspaceState 所有者持久化出站快照。
     traceSwitchSyncStep('采样 Markdown 视图状态', () => flushMountedMarkdownViewStates())
-    await protectEditorDraftsBeforeSwitch('切换前')
+    await protectEditorDraftsBeforeSwitch('切换前', generation)
     // Optional view snapshots may degrade; editor content is guarded separately above.
     if (!isWorkspaceRuntimeTransitionCurrent(generation))
       throw new Error('工作空间已发生变化，请重试')
@@ -404,7 +457,7 @@ export async function applyWorkspaceRuntimeTransition(
     await protectBriefDraft(outgoingKey, defer)
     if (!isWorkspaceRuntimeTransitionCurrent(transition.generation)) return false
     const target = { workspaceKey: transition.key, ownerKey: getWorkspaceStateOwnerKey() }
-    await protectEditorDraftsBeforeSwitch('提交前')
+    await protectEditorDraftsBeforeSwitch('提交前', transition.generation)
     // A late Agent open must survive the incoming snapshot and its immediate write-back.
     while (
       transition.backgroundRevision !== undefined &&
@@ -460,16 +513,21 @@ export async function applyWorkspaceRuntimeTransition(
       throw Error('目标标签与其他窗口的页面冲突，已保留原窗口')
   }
   const committingConversationIds = new Set(plan.agent.conversationIdMap.values())
+  const relocatedFrom = plan.relocatedFromPaths?.length ? new Set(plan.relocatedFromPaths) : null
   if (committingConversationIds.size) {
     const live = useAgentStore.getState().conversations
     for (const id of committingConversationIds) {
       const old = live[id]
-      if (
-        old &&
-        !isInitialSeedConversation(old) &&
-        conversationWorkspaceKey(old) !== transition.key
-      )
+      const oldKey = old ? conversationWorkspaceKey(old) : null
+      if (old && !isInitialSeedConversation(old) && oldKey !== transition.key) {
+        if (relocatedFrom && oldKey && relocatedFrom.has(oldKey)) {
+          if (old.activeRunId || old.loading) {
+            throw Error('原目录位置仍有正在运行的会话，请先停止该会话后再打开移动后的项目')
+          }
+          continue
+        }
         throw Error('会话编号与其他工作空间冲突，已保留原记录')
+      }
     }
   }
   // UI selection metadata never crosses the strict activation IPC boundary.

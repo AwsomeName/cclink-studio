@@ -5,6 +5,7 @@
 .ph2 {
   --ph-line: color-mix(in srgb, var(--text-secondary) 24%, transparent);
   --ph-surface: color-mix(in srgb, var(--bg-workbench) 94%, var(--text-primary));
+  --ph-green: color-mix(in srgb, #14bb8a 74%, var(--text-primary));
   --ph-blue: color-mix(in srgb, var(--accent) 64%, var(--text-primary));
   container-type: inline-size;
   color: var(--text-primary);
@@ -195,7 +196,7 @@
     font-size: 21px;
   }
   & .green {
-    color: color-mix(in srgb, #14bb8a 74%, var(--text-primary));
+    color: var(--ph-green);
   }
   & .red {
     color: color-mix(in srgb, #ff5858 68%, var(--text-primary));
@@ -234,15 +235,7 @@
   & .ph-box p {
     font-size: 13px;
   }
-  & .ph-jobs {
-    margin: 10px 0 6px;
-    font-size: 13px;
-  }
-  & .ph-jobs span:before {
-    content: '•';
-    color: var(--ph-blue);
-    margin-right: 7px;
-  }
+  & .plan-secondary,
   & .ph-expand {
     color: var(--text-secondary);
     font-size: 12px;
@@ -257,12 +250,13 @@
     scrollbar-width: thin;
   }
   & .ph-time > li {
-    flex: 1 0 152px;
+    flex: 1 0 185px;
+    border-radius: 8px;
     min-width: 0;
   }
-  & .ph-time button {
+  & .ph-time li > button {
     width: 100%;
-    padding: 0;
+    padding: 8px 0 6px;
     flex-direction: column;
     align-items: stretch;
     justify-content: flex-start;
@@ -329,29 +323,104 @@
   & .ph-tasks:empty {
     display: none;
   }
-  & [aria-pressed='true'] .ph-tasks {
+  & .ph-time li.is-selected {
     background: color-mix(in srgb, var(--accent) 7%, transparent);
-    color: var(--text-primary);
+    & .ph-tasks {
+      color: var(--text-primary);
+    }
   }
-  & .ph-tasks > span {
-    position: relative;
-    padding-left: 9px;
-    text-wrap: balance;
+  & .ph-stage-title {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 0 4px;
   }
-  & .ph-tasks > span:before {
-    content: '·';
-    position: absolute;
-    left: 0;
+  & .stage-progress {
+    font-size: 11px;
+    padding: 0 6px;
+    border-radius: 99px;
+    background: color-mix(in srgb, currentColor 12%, transparent);
+    font-variant-numeric: tabular-nums;
+  }
+  & .task-item {
+    width: 100%;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 5px 7px;
+    border: 1px solid transparent;
+    user-select: none;
+    &:enabled:hover {
+      border-color: var(--ph-line);
+    }
+    &:disabled {
+      cursor: default;
+      background: transparent;
+      color: inherit;
+    }
+  }
+  & .task-checkbox {
+    flex: none;
+    width: 15px;
+    height: 15px;
+    display: grid;
+    place-items: center;
+    border-radius: 4px;
+    border: 1.5px solid color-mix(in srgb, var(--text-secondary) 70%, transparent);
+  }
+  & .task-item .task-checkbox {
+    margin-top: 3px;
+  }
+  & .is-selected .task-checkbox,
+  & .task-item:enabled:hover .task-checkbox {
+    border-color: var(--ph-blue);
+  }
+  & .is-done .task-checkbox {
+    background: var(--ph-green);
+    border-color: var(--ph-green);
+    color: var(--bg-workbench);
+    &::before {
+      content: '';
+      display: block;
+      width: 8px;
+      height: 4px;
+      border: solid currentColor;
+      border-width: 0 0 2px 2px;
+      transform: translateY(-1px) rotate(-45deg);
+    }
+  }
+  & .task-text {
+    flex: 1;
+    min-width: 0;
+  }
+  & .is-done .task-text,
+  & .is-done .notepad-input {
+    text-decoration: line-through;
     color: var(--text-secondary);
   }
-  & [aria-pressed='true'] .ph-tasks > span:before {
-    color: var(--ph-blue);
+  & .task-quick-add {
+    padding: 4px 7px;
+    border: 1px dashed transparent;
+    font-size: 12px;
+    color: var(--text-secondary);
+    justify-content: flex-start;
+    &:hover {
+      color: var(--ph-blue);
+      border-color: var(--ph-blue);
+    }
   }
-  & .ph-time[data-expanded='false'] .ph-tasks > span {
+  & .ph-time[data-expanded='false'] .task-text {
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     overflow: hidden;
+  }
+  & .ph-jobs {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
   & .ph-box[aria-live] > p {
     margin-top: 6px;
@@ -516,5 +585,206 @@
     display: block;
     color: var(--ph-blue);
     font-size: 12px;
+  }
+}
+
+.ph2 .ph-plan {
+  & .plan-actions {
+    gap: 6px;
+  }
+  & .ph-btn,
+  & .plan-refresh,
+  & .plan-secondary,
+  & .ph-expand {
+    padding: 4px 9px;
+    font-size: 12.5px;
+  }
+  & .plan-refresh {
+    color: var(--text-secondary);
+  }
+  & .plan-edit::before {
+    content: '✎';
+  }
+  & .ph-btn.primary {
+    background: color-mix(in srgb, var(--accent) 82%, #000);
+    color: white;
+    &:enabled:hover {
+      background: var(--accent);
+    }
+  }
+  & button:disabled:not(.task-item) {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  & .spin {
+    animation: plan-spin 650ms linear infinite;
+  }
+  & .plan-banner {
+    --tone: #e39d26;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 12px;
+    margin-bottom: 12px;
+    border-radius: 7px;
+    font-size: 12.5px;
+    border: 1px solid color-mix(in srgb, var(--tone) 38%, transparent);
+    background: color-mix(in srgb, var(--tone) 10%, var(--bg-workbench));
+    &.error {
+      --tone: #ff5858;
+    }
+    &.info {
+      --tone: var(--ph-blue);
+    }
+  }
+  & .ph-box {
+    border: 1px solid var(--ph-line);
+  }
+  & .ph-notepad {
+    margin: 0;
+    min-width: 0;
+    border-color: var(--ph-blue);
+    padding: 14px 16px;
+  }
+  & .notepad-header {
+    padding-bottom: 10px;
+    margin-bottom: 10px;
+    border-bottom: 1px solid var(--ph-line);
+  }
+  & .notepad-tabs {
+    display: inline-flex;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 6px;
+    border: 1px solid var(--ph-line);
+    background: var(--ph-surface);
+    & button {
+      font-size: 12px;
+      padding: 3px 9px;
+      color: var(--text-secondary);
+    }
+    & [aria-pressed='true'] {
+      color: var(--ph-blue);
+      background: color-mix(in srgb, var(--accent) 24%, var(--bg-workbench));
+    }
+  }
+  & .notepad-list {
+    display: grid;
+    gap: 6px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  & .notepad-row,
+  & .notepad-add-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 6px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    & input {
+      flex: 1;
+      background: transparent;
+      border: 0;
+      outline: none;
+      padding: 3px 2px;
+      font: inherit;
+      font-size: 13.5px;
+    }
+    &:focus-within {
+      border-color: var(--ph-blue);
+    }
+  }
+  & .notepad-row {
+    background: var(--ph-surface);
+  }
+  & .notepad-add-row {
+    border: 1px dashed var(--ph-line);
+    color: var(--text-secondary);
+    & input {
+      color: var(--text-primary);
+    }
+  }
+  & .notepad-tools {
+    display: inline-flex;
+    opacity: 0.45;
+    & button {
+      width: 24px;
+      height: 24px;
+      color: var(--text-secondary);
+    }
+    & button:last-child:hover {
+      color: #f55;
+    }
+  }
+  & .notepad-row:is(:focus-within, :hover) .notepad-tools {
+    opacity: 1;
+  }
+  & .notepad-meta,
+  & .notepad-footer {
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid var(--ph-line);
+  }
+  & .notepad-meta {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    & label {
+      flex: 1 1 180px;
+      color: var(--text-secondary);
+      font-size: 12px;
+      min-width: 0;
+    }
+    & label:last-child {
+      flex: 0 1 155px;
+    }
+  }
+  & textarea,
+  & .notepad-meta input {
+    display: block;
+    box-sizing: border-box;
+    min-width: 0;
+    width: 100%;
+    border: 1px solid var(--ph-line);
+    border-radius: 6px;
+    background: var(--ph-surface);
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 13px;
+    padding: 6px 9px;
+    resize: vertical;
+    margin-top: 4px;
+    &:focus {
+      outline: 1px solid var(--ph-blue);
+    }
+  }
+  & .notepad-textarea {
+    min-height: 158px;
+    padding: 10px 12px;
+    font-family: ui-monospace, monospace;
+  }
+  & .plan-toast {
+    position: fixed;
+    bottom: 30px;
+    right: 24px;
+    z-index: 60;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 14px;
+    max-width: 85%;
+    border-radius: 8px;
+    background: var(--bg-sidebar);
+    border: 1px solid var(--ph-line);
+    box-shadow: 0 8px 24px #0004;
+    color: var(--text-active);
+    font-size: 13px;
+  }
+}
+@keyframes plan-spin {
+  to {
+    transform: rotate(360deg);
   }
 }

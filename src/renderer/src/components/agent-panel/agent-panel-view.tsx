@@ -87,6 +87,7 @@ import {
   resolveCompactContextUsageTone,
   type AgentComposerToolbarProps,
 } from '../../features/agent-composer/AgentComposerToolbar'
+import { useProgressiveTimelineStart } from '../../features/agent-conversations/use-progressive-timeline'
 import { useConversationScroll } from '../../features/agent-conversations/use-conversation-scroll'
 import { useCompletionViewed } from '../../features/agent-conversations/use-completion-viewed'
 import {
@@ -250,7 +251,6 @@ export interface AgentPanelComposerEnhancements {
 export interface AgentPanelComposerModel {
   suggestionSource?: SuggestionSource
   suggestionHidden?: boolean
-  suggestionInterrupted?: boolean
   pastedText?: ComposerPastedTextAttachments
   commandTarget?: {
     host?: string
@@ -870,6 +870,7 @@ export function MessageTimeline({
   // turn history for both, without copying remote messages into the local Agent store.
   const turn: AgentMessage[] = []
   let previousMessage: Extract<AgentPanelTimelineItem, { kind: 'message' }> | undefined
+  const start = useProgressiveTimelineStart(`${surface}:${timelineKey}`, items)
   const { drafts, editAnswer } = useQuestionDrafts(timelineKey)
   const visibleQuestions = () =>
     new Set(items.filter((item) => item.kind === 'question').map((item) => item.id))
@@ -883,7 +884,7 @@ export function MessageTimeline({
       onPointerDown={onPointerDown}
       onTouchStart={onTouchStart}
     >
-      {items.map((item) => {
+      {items.map((item, index) => {
         if (item.kind === 'message') {
           if (
             item.message.role === 'user' ||
@@ -893,6 +894,7 @@ export function MessageTimeline({
             turn.length = 0
           previousMessage = item
           turn.push(item.message)
+          if (index < start) return null
           const documents =
             onOpenFilePath &&
             !item.message.isStreaming &&
@@ -922,6 +924,7 @@ export function MessageTimeline({
             </Fragment>
           )
         }
+        if (index < start) return null
         if (item.kind === 'question') {
           return (
             <QuestionCard
@@ -1262,6 +1265,7 @@ export function ComposerFrame({
       picker.onActiveIndexChange(Math.max(0, picker.items.length - 1))
   }, [picker])
   const composingRef = useRef(false)
+  const [composing, setComposing] = useState(false)
   const mountedItems = model.enhancements?.mountedResources?.items ?? []
   const isDraftAttachment = (item: (typeof mountedItems)[number]) =>
     isTransientMount(item) || Boolean(item.ref.selectedText?.trim())
@@ -1275,15 +1279,19 @@ export function ComposerFrame({
   const toolbarMenu = useComposerMenu(model.toolbar.menuRequest)
   const {
     text: suggestion,
+    awaitingAutomatic,
+    recordAccepted,
     dismiss,
     waiting,
     notice,
     requestManualSuggestion,
     cancelManualSuggestion,
   } = usePromptSuggestion(model.suggestionSource, {
-    hidden: Boolean(model.suggestionHidden || model.disabled || model.uploadProgress),
-    interrupted: Boolean(
-      model.suggestionInterrupted ||
+    hidden: Boolean(
+      model.suggestionHidden ||
+      model.disabled ||
+      model.uploadProgress ||
+      composing ||
       model.pastedText ||
       model.value ||
       voice.active ||
@@ -1300,16 +1308,10 @@ export function ComposerFrame({
   const acceptSuggestion = useCallback(() => {
     const node = textareaRef.current
     if (!suggestion || !node || node.value || composingRef.current) return
-    dismiss('accepted')
-    model.onChange(suggestion)
+    recordAccepted()
     node.focus()
-    queueMicrotask(() => {
-      const current = textareaRef.current
-      if (current && current.value === suggestion) {
-        current.setSelectionRange(current.value.length, current.value.length)
-      }
-    })
-  }, [suggestion, dismiss, model])
+    node.replaceRange(0, 0, suggestion)
+  }, [suggestion, recordAccepted])
   const submit = useCallback(() => {
     if (model.disabled || !model.canSubmit) return
     followLatest()
@@ -1370,29 +1372,29 @@ export function ComposerFrame({
           event.preventDefault()
           return
         }
-        if (event.key === 'Tab') {
+        if (event.key === 'Tab' && (picker || suggestion || event.repeat)) {
           event.preventDefault()
           event.stopPropagation()
-          const node = textareaRef.current
-          if (!node || picker || event.repeat || waiting || node.value || !node.isFocused()) return
-          if (suggestion) acceptSuggestion()
-          else if (!toolbarMenu.openMenu) requestManualSuggestion()
+          if (!picker && !event.repeat) acceptSuggestion()
           return
         }
-        if (event.key === 'Escape' && suggestionStatus) {
+        if (event.key === 'Escape' && !model.value && !model.pastedText) {
+          if (suggestionStatus || suggestion) {
+            event.preventDefault()
+            event.stopPropagation()
+            if (suggestionStatus) cancelManualSuggestion()
+            else dismiss()
+            return
+          }
+          // A pending prediction has no visible UI to close. Keep Escape available to the host.
+          if (awaitingAutomatic) dismiss()
+        }
+        if (suggestion && event.key === 'Enter') {
           event.preventDefault()
           event.stopPropagation()
-          cancelManualSuggestion()
+          acceptSuggestion()
           return
         }
-        if (suggestion && ['Enter', 'Escape'].includes(event.key)) {
-          event.preventDefault()
-          event.stopPropagation()
-          if (event.key === 'Escape') dismiss()
-          else if (!event.repeat) acceptSuggestion()
-          return
-        }
-        if (event.key === 'Escape') dismiss()
       }
       const handledBeforeSubmit = model.onKeyDownBeforeSubmit?.(event) ?? false
       const decision = resolveAgentComposerKeyDecision({
@@ -1405,7 +1407,17 @@ export function ComposerFrame({
       })
       if (decision !== 'submit' && decision !== 'block-submit') return
       event.preventDefault()
-      if (decision === 'submit') submit()
+      if (decision === 'submit') return submit()
+      const node = textareaRef.current
+      if (
+        !event.altKey &&
+        !picker &&
+        !toolbarMenu.openMenu &&
+        !waiting &&
+        node?.isFocused() &&
+        !node.value
+      )
+        requestManualSuggestion()
     },
     [
       model,
@@ -1418,6 +1430,7 @@ export function ComposerFrame({
       dismiss,
       acceptSuggestion,
       waiting,
+      awaitingAutomatic,
       suggestionStatus,
       toolbarMenu.openMenu,
       requestManualSuggestion,
@@ -1599,18 +1612,20 @@ export function ComposerFrame({
               onFocus={focusRenderer}
               onCompositionStart={() => {
                 composingRef.current = true
-                dismiss('composition')
+                setComposing(true)
+                cancelManualSuggestion()
               }}
               onCompositionEnd={() => {
                 composingRef.current = false
+                setComposing(false)
               }}
               onChange={(event) => {
-                dismiss()
+                cancelManualSuggestion()
                 ;(model.onDraftChange ?? model.onChange)(event)
               }}
               onKeyDown={handleKeyDown}
               onPaste={(event) => {
-                dismiss('paste')
+                cancelManualSuggestion()
                 model.onPaste?.(event)
               }}
               onDragOver={model.onDragOver}
@@ -1620,11 +1635,11 @@ export function ComposerFrame({
               }}
               placeholder={suggestion || suggestionStatus ? '' : model.placeholder}
               aria-description={
-                (suggestion
+                suggestion
                   ? '建议：' + suggestion + '。按 Tab 或 Enter 采纳，Esc 忽略。'
                   : suggestionStatus
                     ? suggestionStatus + '。'
-                    : '') + '按 Shift+Tab 反向移焦。'
+                    : undefined
               }
             />
             {suggestionStatus && (

@@ -975,4 +975,320 @@ describe('workspace-open-controller', () => {
     clearDiaryRepositoryDraft(localRef.path)
     expect(getDiaryRepositoryDraft(localRef.path)).toBeUndefined()
   })
+
+  it('migrates live conversations and replaces the old tab when opening a renamed folder in the same session', async () => {
+    const oldPath = '/workspace/old-name'
+    const newPath = '/workspace/new-name'
+    const api = window.cclinkStudio.workspaceState
+    const conv = {
+      id: 'conv-renamed',
+      title: '历史研究会话',
+      createdAt: 100,
+      updatedAt: 200,
+      surface: 'assistant-panel',
+      runtime: {
+        location: 'local',
+        transport: 'local',
+        backend: 'codex',
+        workspaceRef: localWorkspaceRef(oldPath),
+      },
+      messages: [
+        {
+          id: 'm1',
+          role: 'user',
+          content: [{ type: 'text', text: '分析基因表达' }],
+          rawText: '分析基因表达',
+          timestamp: 150,
+        },
+      ],
+    }
+    vi.mocked(api.get).mockImplementation(async (workspaceKey, ownerKey) => {
+      if (workspaceKey === oldPath) {
+        return {
+          version: 1,
+          workspaceId: 'old',
+          ownerKey: ownerKey ?? null,
+          workspaceKey: oldPath,
+          workspacePath: oldPath,
+          updatedAt: 200,
+          sections: {
+            agentConversations: {
+              schemaVersion: 2,
+              conversations: { 'conv-renamed': conv },
+              conversationOrder: ['conv-renamed'],
+              activeConversationId: 'conv-renamed',
+            },
+          },
+        }
+      }
+      if (workspaceKey === newPath) {
+        return {
+          version: 1,
+          workspaceId: 'new',
+          ownerKey: ownerKey ?? null,
+          workspaceKey: newPath,
+          workspacePath: newPath,
+          updatedAt: 200,
+          relocatedFromPaths: [oldPath],
+          sections: {
+            agentConversations: {
+              schemaVersion: 2,
+              conversations: {
+                'conv-renamed': {
+                  ...conv,
+                  runtime: { ...conv.runtime, workspaceRef: localWorkspaceRef(newPath) },
+                },
+              },
+              conversationOrder: ['conv-renamed'],
+              activeConversationId: 'conv-renamed',
+            },
+          },
+        }
+      }
+      return {
+        version: 1,
+        workspaceId: workspaceKey ?? 'global',
+        ownerKey: ownerKey ?? null,
+        workspaceKey: workspaceKey ?? null,
+        workspacePath: workspaceKey ?? null,
+        updatedAt: 1,
+        sections: {},
+      }
+    })
+
+    await openWorkspaceRef(localWorkspaceRef(oldPath))
+    expect(useAgentStore.getState().conversations['conv-renamed']?.runtime.workspaceRef).toEqual(
+      localWorkspaceRef(oldPath),
+    )
+
+    // Opening the renamed folder must NOT throw cross-workspace ID conflict and must keep the conversation
+    await openWorkspaceRef(localWorkspaceRef(newPath))
+    expect(useWorkspaceStore.getState().activeWorkspaceRef).toEqual(localWorkspaceRef(newPath))
+    expect(useAgentStore.getState().conversations['conv-renamed']?.runtime.workspaceRef).toEqual(
+      localWorkspaceRef(newPath),
+    )
+    expect(useOpenProjectsStore.getState().openProjectPaths).toContain(newPath)
+    expect(useOpenProjectsStore.getState().openProjectPaths).not.toContain(oldPath)
+  })
+
+  it('closes an active missing project even when its immediate neighbor also fails to open', async () => {
+    const missingActive = localWorkspaceRef('/workspace/renamed-active')
+    const missingNeighbor = localWorkspaceRef('/workspace/renamed-neighbor')
+    const healthy = localWorkspaceRef('/workspace/healthy')
+    const api = window.cclinkStudio.workspaceState
+    await openWorkspaceRef(healthy)
+    await openWorkspaceRef(missingNeighbor)
+    await openWorkspaceRef(missingActive)
+
+    vi.mocked(api.resolveLocalWorkspace).mockImplementation(async (path: string) =>
+      path === healthy.path
+        ? { valid: true, workspacePath: path }
+        : { valid: false, workspacePath: null, error: 'ENOENT: no such file or directory' },
+    )
+    api.inspectWorkspaceEntry = vi.fn(async (path: string) =>
+      path === healthy.path
+        ? { name: 'healthy', type: 'general' as const, displayPath: path, projectId: 'p-h' }
+        : null,
+    )
+
+    await closeProjectView(missingActive)
+    expect(useWorkspaceStore.getState().activeWorkspaceRef).toEqual(healthy)
+    expect(useOpenProjectsStore.getState().openProjectPaths).not.toContain(missingActive.path)
+  })
+
+  it('stops immediately on user cancel during close without cascading prompts across neighbors', async () => {
+    const p1 = localWorkspaceRef('/workspace/p1')
+    const p2 = localWorkspaceRef('/workspace/p2')
+    const p3 = localWorkspaceRef('/workspace/p3')
+    await openWorkspaceRef(p1)
+    await openWorkspaceRef(p2)
+    await openWorkspaceRef(p3)
+
+    // Simulate dirty brief draft on p3 where the user cancels the first confirmation
+    const { setBriefDraft } = await import('./workspace-brief-draft')
+    setBriefDraft(p3.path, {
+      value: { version: 1, summary: 'draft', facts: [] },
+      expectedGitMode: 'non-git',
+      revision: null,
+      tracked: false,
+      dirty: true,
+    })
+    const previousConfirm = window.confirm
+    const confirmSpy = vi.fn(() => false)
+    window.confirm = confirmSpy
+    try {
+      await expect(closeProjectView(p3)).rejects.toThrow('已取消切换')
+      // protectBriefDraft asks "save?" (false) then "abandon?" (false) -> 2 confirms for 1 attempt, never 6+
+      expect(confirmSpy).toHaveBeenCalledTimes(2)
+      expect(useWorkspaceStore.getState().activeWorkspaceRef).toEqual(p3)
+      expect(useOpenProjectsStore.getState().openProjectPaths).toContain(p3.path)
+    } finally {
+      setBriefDraft(p3.path, null)
+      window.confirm = previousConfirm
+    }
+  })
+
+  it('falls back to global when closing the only missing project and personal space is unavailable', async () => {
+    const onlyMissing = localWorkspaceRef('/workspace/only-missing')
+    const api = window.cclinkStudio.workspaceState
+    await openWorkspaceRef(onlyMissing)
+
+    vi.mocked(api.ensurePersonalSpace).mockRejectedValueOnce(new Error('personal unavailable'))
+    vi.mocked(api.resolveLocalWorkspace).mockResolvedValue({
+      valid: false,
+      workspacePath: null,
+      error: 'ENOENT: no such file or directory',
+    })
+    api.inspectWorkspaceEntry = vi.fn(async () => null)
+
+    await closeProjectView(onlyMissing)
+    expect(useWorkspaceStore.getState().activeWorkspaceRef.kind).toBe('global')
+    expect(useOpenProjectsStore.getState().openProjectPaths).toEqual([])
+  })
+
+  it('preserves newer in-memory messages, unsent drafts, and memory-only conversations after rename, while blocking if a relocated session is still running', async () => {
+    const oldPath = '/workspace/mem-old'
+    const newPath = '/workspace/mem-new'
+    const api = window.cclinkStudio.workspaceState
+    const diskConv = {
+      id: 'conv-sync',
+      title: '同步会话',
+      createdAt: 100,
+      updatedAt: 200,
+      surface: 'assistant-panel',
+      runtime: {
+        location: 'local',
+        transport: 'local',
+        backend: 'codex',
+        workspaceRef: localWorkspaceRef(oldPath),
+      },
+      messages: [
+        {
+          id: 'm1',
+          role: 'user',
+          content: [{ type: 'text', text: '旧消息' }],
+          rawText: '旧消息',
+          timestamp: 150,
+        },
+      ],
+    }
+    vi.mocked(api.get).mockImplementation(async (workspaceKey, ownerKey) => {
+      if (workspaceKey === oldPath) {
+        return {
+          version: 1,
+          workspaceId: 'old',
+          ownerKey: ownerKey ?? null,
+          workspaceKey: oldPath,
+          workspacePath: oldPath,
+          updatedAt: 200,
+          sections: {
+            agentConversations: {
+              schemaVersion: 2,
+              conversations: { 'conv-sync': diskConv },
+              conversationOrder: ['conv-sync'],
+              activeConversationId: 'conv-sync',
+            },
+          },
+        }
+      }
+      if (workspaceKey === newPath) {
+        return {
+          version: 1,
+          workspaceId: 'new',
+          ownerKey: ownerKey ?? null,
+          workspaceKey: newPath,
+          workspacePath: newPath,
+          updatedAt: 200,
+          relocatedFromPaths: [oldPath],
+          sections: {
+            agentConversations: {
+              schemaVersion: 2,
+              conversations: {
+                'conv-sync': {
+                  ...diskConv,
+                  runtime: { ...diskConv.runtime, workspaceRef: localWorkspaceRef(newPath) },
+                },
+              },
+              conversationOrder: ['conv-sync'],
+              activeConversationId: 'conv-sync',
+            },
+          },
+        }
+      }
+      return {
+        version: 1,
+        workspaceId: workspaceKey ?? 'global',
+        ownerKey: ownerKey ?? null,
+        workspaceKey: workspaceKey ?? null,
+        workspacePath: workspaceKey ?? null,
+        updatedAt: 1,
+        sections: {},
+      }
+    })
+
+    await openWorkspaceRef(localWorkspaceRef(oldPath))
+
+    // Mutate in-memory conversation after rename (newer updatedAt + unsent draft) AND create a memory-only chat
+    useAgentStore.setState((state) => {
+      const existing = state.conversations['conv-sync']!
+      return {
+        conversations: {
+          ...state.conversations,
+          'conv-sync': {
+            ...existing,
+            updatedAt: 300,
+            input: '未发送草稿',
+            messages: [
+              ...existing.messages,
+              {
+                id: 'm2',
+                role: 'user',
+                content: [{ type: 'text', text: '改名后新消息' }],
+                rawText: '改名后新消息',
+                timestamp: 300,
+              },
+            ],
+          },
+          'conv-mem-only': {
+            ...existing,
+            id: 'conv-mem-only',
+            title: '仅在内存的会话',
+            createdAt: 250,
+            updatedAt: 260,
+          },
+        },
+        conversationOrder: [...state.conversationOrder, 'conv-mem-only'],
+      }
+    })
+
+    // First verify that an actively running relocated session produces a clear actionable error
+    useAgentStore.setState((state) => ({
+      conversations: {
+        ...state.conversations,
+        'conv-sync': {
+          ...state.conversations['conv-sync']!,
+          activeRunId: 'run-live',
+          loading: true,
+        },
+      },
+    }))
+    await expect(openWorkspaceRef(localWorkspaceRef(newPath))).rejects.toThrow(
+      '原目录位置仍有正在运行的会话，请先停止该会话后再打开移动后的项目',
+    )
+
+    // Once stopped, opening newPath preserves both the newer messages/draft and the memory-only conversation
+    useAgentStore.setState((state) => ({
+      conversations: {
+        ...state.conversations,
+        'conv-sync': { ...state.conversations['conv-sync']!, activeRunId: null, loading: false },
+      },
+    }))
+    await openWorkspaceRef(localWorkspaceRef(newPath))
+    const after = useAgentStore.getState().conversations
+    expect(after['conv-sync']?.runtime.workspaceRef).toEqual(localWorkspaceRef(newPath))
+    expect(after['conv-sync']?.updatedAt).toBe(300)
+    expect(after['conv-sync']?.input).toBe('未发送草稿')
+    expect(after['conv-sync']?.messages).toHaveLength(2)
+    expect(after['conv-mem-only']?.runtime.workspaceRef).toEqual(localWorkspaceRef(newPath))
+  })
 })

@@ -78,7 +78,16 @@ try {
       await btn.click()
       const text = await ui.evaluate((node) =>
         [...node.querySelectorAll(':scope > .ph-layout,:scope > .ph-stack,:scope > .ph-grid')]
-          .map((e) => e.innerText)
+          .map((e) => {
+            const copy = e.cloneNode(true)
+            // Compare document data, independent of source-specific controls and notices.
+            copy
+              .querySelectorAll(
+                '.ph-plan > .ph-head:first-child,.plan-banner,.task-quick-add,.plan-toast',
+              )
+              .forEach((n) => n.remove())
+            return copy.textContent
+          })
           .join(''),
       )
       assert(text.length > 20)
@@ -95,9 +104,9 @@ try {
   }
   await capture(process.env.HOME_SHOT)
   const timeline = ui.locator('.ph-time')
-  const stages = timeline.locator('button')
+  const stages = timeline.locator('li > button')
   const checkPlan = async (editable) => {
-    const tasks = timeline.locator('.ph-tasks > span')
+    const tasks = timeline.locator('.task-text')
     const original = await tasks.allTextContents()
     assert(original.length > 0)
     assert(
@@ -130,10 +139,10 @@ try {
     assert(tracks.every((t, i) => i === 0 || Math.abs(tracks[i - 1].right - t.left) < 1))
     await ui.locator('.ph-expand').click()
     await timeline.locator('[aria-current=step]').click()
-    const active = timeline.locator('[aria-pressed=true]')
+    const active = timeline.locator('li.is-selected')
     assert.deepEqual(
       await ui.locator('.ph-jobs span').allTextContents(),
-      await active.locator('.ph-tasks > span').allTextContents(),
+      await active.locator('.task-text').allTextContents(),
     )
     assert.equal(await ui.getByRole('button', { name: '调整日期' }).count(), editable ? 1 : 0)
     if (editable) await capture(process.env.HOME_PLAN_SHOT)
@@ -141,6 +150,63 @@ try {
     return original
   }
   const jobs = await checkPlan(true)
+  const countsBefore = await ui.locator('[data-count] b').allTextContents()
+  const task = timeline.locator('li.is-selected .task-item').first()
+  const title = await task.innerText()
+  // Send the second native click with the system's double-click count, after
+  // the 210 ms single-click write has already had time to run.
+  await task.click()
+  await p.waitForTimeout(330)
+  await p.mouse.down({ clickCount: 2 })
+  await p.mouse.up({ clickCount: 2 })
+  await ui.locator('.ph-notepad').waitFor()
+  assert.equal(await task.getAttribute('aria-checked'), 'false')
+  assert.equal(await readFile(file, 'utf8'), raw)
+  await click('取消')
+  await ui.locator('.ph-notepad').waitFor({ state: 'detached' })
+  console.log('Plan: 330ms double click entered editing with unchanged bytes')
+  await task.click()
+  await click('撤销')
+  await ui.getByText('已撤销刚才的勾选').waitFor()
+  assert.equal(await readFile(file, 'utf8'), raw)
+  await task.click()
+  await ui.getByRole('button', { name: '撤销' }).waitFor()
+  assert.equal(await task.getAttribute('aria-checked'), 'true')
+  assert.equal(await readFile(file, 'utf8'), raw.replace('- ' + title, '- [x] ' + title))
+  assert.deepEqual(await ui.locator('[data-count] b').allTextContents(), countsBefore)
+  await task.press('Space')
+  await ui.getByText(/已恢复待办.*并保存/).waitFor()
+  assert.equal(await task.getAttribute('aria-checked'), 'false')
+  await task.press('Enter')
+  await ui.getByText(/已完成「.*并保存/).waitFor()
+  assert.equal(await task.getAttribute('aria-checked'), 'true')
+  await task.dblclick()
+  const input = ui.getByLabel('新增事项', { exact: true })
+  await input.fill('隔离计划 $&')
+  await click('纯文本 (Markdown)')
+  assert((await ui.locator('.notepad-textarea').inputValue()).includes('- [x] ' + title))
+  await click('清单视图')
+  await input.press(process.platform === 'darwin' ? 'Meta+s' : 'Control+s')
+  await ui.getByText('已保存并回读 STUDIO_HOME.md').waitFor()
+  const edited = await readFile(file, 'utf8')
+  assert(edited.includes('- [ ] 隔离计划 $&'))
+  assert(edited.includes('- [x] ' + title))
+  await ui.locator('.plan-edit').click()
+  await input.fill('不可覆盖')
+  await ui.locator('.plan-refresh').click()
+  await click('继续编辑')
+  assert.equal(await input.inputValue(), '不可覆盖')
+  await writeFile(file, raw)
+  await ui.getByRole('button', { name: '复制当前草稿' }).waitFor()
+  assert.equal(await input.inputValue(), '不可覆盖')
+  assert(await ui.getByRole('button', { name: '保存到 STUDIO_HOME.md' }).isDisabled())
+  await click('刷新最新内容')
+  await input.waitFor({ state: 'detached' })
+  assert.equal(await readFile(file, 'utf8'), raw)
+  assert.deepEqual(await ui.locator('[data-count] b').allTextContents(), countsBefore)
+  console.log(
+    'Plan: toggle, exact undo, double click, notepad, shortcut, dirty refresh and conflict passed',
+  )
   const side = ui.locator('aside .ph-card h2').first()
   assert.equal(await side.innerText(), '项目资料')
   await writeFile(
@@ -222,6 +288,11 @@ try {
   const reported = await collect()
   assert.deepEqual(reported, local)
   assert.deepEqual(await checkPlan(false), jobs)
+  await ui.getByText('Hub 快照只读', { exact: true }).waitFor()
+  assert.equal(await ui.locator('.plan-edit').count(), 0)
+  assert(await timeline.locator('.task-item').first().isDisabled())
+  await ui.locator('.plan-refresh').click()
+  await p.getByText('已刷新本机目录', { exact: true }).first().waitFor()
   assert.deepEqual(await ui.locator('[data-count] b').allTextContents(), counts)
   assert.equal(await ui.getByText('编辑原文').count(), 0)
   await click('查看原文')

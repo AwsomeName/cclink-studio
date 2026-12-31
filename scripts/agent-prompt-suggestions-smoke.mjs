@@ -303,9 +303,10 @@ try {
       const { useAppPageStore } = await import('/src/stores/app-page-store.ts')
       useAppPageStore.getState().showWorkbench()
     })
-    const start = async () => {
+    const start = async (whileRunning) => {
       const run = await page.evaluate(() => window.suggestionSmoke.begin())
       await page.waitForFunction(() => window.suggestionSmoke.current().runStatus === 'running')
+      if (whileRunning) await whileRunning()
       await page.evaluate((run) => window.suggestionSmoke.complete(run), run)
       return run
     }
@@ -321,15 +322,18 @@ try {
         'setting write failed',
       )
     // Renderer input and the fixture driver travel over independent IPC channels.
-    const waitForPrediction = async (field, expected) => {
+    const waitForFixtureCount = async (field, expected) => {
       const deadline = Date.now() + 5000
       do {
         const counts = await launch.fixture('scenario:counts')
         if (counts[field] >= expected) return counts
         await page.evaluate(() => new Promise(requestAnimationFrame))
       } while (Date.now() < deadline)
-      throw new Error('Missing manual prediction event: ' + field)
+      throw new Error('Missing suggestion fixture event: ' + field)
     }
+    const modifier = process.platform === 'darwin' ? 'Meta' : 'Control'
+    const undo = () => input.press(modifier + '+z')
+    const redo = () => input.press(modifier + '+Shift+z')
     for (const mode of ['right', 'center', 'workbench']) {
       if (mode === 'workbench') {
         assert(
@@ -377,38 +381,70 @@ try {
         'caret not at end',
       )
       const focused = () => input.evaluate((node) => node === document.activeElement)
-      await input.press('Tab')
-      assert(
-        (await focused()) && (await composerValue(input)) === '补充窄屏测试',
-        'draft Tab moved focus',
-      )
-      await input.fill('')
       const before = await launch.fixture('scenario:counts')
-      await input.press('Tab')
-      await waitForPrediction('started', before.started + 1)
+      // Nothing has been typed yet, so only the adoption itself can enable the menu item.
+      await input.evaluate((node) =>
+        node.dispatchEvent(
+          new InputEvent('beforeinput', {
+            bubbles: true,
+            cancelable: true,
+            inputType: 'historyUndo',
+          }),
+        ),
+      )
+      await ghost.filter({ hasText: '补充窄屏测试' }).waitFor()
+      assert((await composerValue(input)) === '', 'menu undo did not clear adoption')
+      await redo()
+      assert((await composerValue(input)) === '补充窄屏测试', 'redo after menu undo')
+      await undo()
+      assert((await composerValue(input)) === '', 'undo did not clear adoption')
+      await ghost.filter({ hasText: '补充窄屏测试' }).waitFor()
+      await redo()
+      assert((await composerValue(input)) === '补充窄屏测试', 'redo damaged adoption')
+      await input.press('Escape')
+      await input.fill('')
+      await ghost.filter({ hasText: '补充窄屏测试' }).waitFor()
+      assert((await launch.fixture('scenario:counts')).started === before.started, 'regenerated')
+      await input.press('Escape')
+      await ghost.waitFor({ state: 'hidden' })
+      await input.press('Enter')
+      await waitForFixtureCount('started', before.started + 1)
       await ghost.filter({ hasText: '正在生成建议… · Esc 取消' }).waitFor()
-      await input.press('Tab')
+      await input.press('Enter')
       await input.press('Escape')
       await ghost.waitFor({ state: 'hidden' })
       assert(await focused(), 'cancel moved focus')
-      const after = await waitForPrediction('cancelled', before.cancelled + 1)
+      const after = await waitForFixtureCount('cancelled', before.cancelled + 1)
       assert(
-        after.started === before.started + 1 && after.cancelled === before.cancelled + 1,
+        after.started === before.started + 1 &&
+          after.cancelled === before.cancelled + 1 &&
+          after.sent === before.sent,
         'single flight / cancellation',
       )
-      await input.press('Tab')
-      await ghost.filter({ hasText: '正在生成建议' }).waitFor()
-      await waitForPrediction('started', after.started + 1)
-      await launch.fixture('scenario:finish')
-      await ghost.filter({ hasText: '补充键盘测试' }).waitFor()
-      assert((await composerValue(input)) === '', 'generation changed draft')
-      await input.press('Tab')
-      assert(
-        (await composerValue(input)) === '补充键盘测试' && (await focused()),
-        'manual adoption failed',
-      )
-      await input.press('Shift+Tab')
-      assert(!(await focused()), 'Shift+Tab trapped')
+      const generateAndAdopt = async (counts) => {
+        await input.press('Enter')
+        await ghost.filter({ hasText: '正在生成建议' }).waitFor()
+        await waitForFixtureCount('started', counts.started + 1)
+        await launch.fixture('scenario:finish')
+        await ghost.filter({ hasText: '补充键盘测试' }).waitFor()
+        assert((await composerValue(input)) === '', 'generation changed draft')
+        await input.press('Enter')
+        const adopted = await launch.fixture('scenario:counts')
+        assert(
+          (await composerValue(input)) === '补充键盘测试' &&
+            (await focused()) &&
+            adopted.started === counts.started + 1 &&
+            adopted.sent === counts.sent,
+          'manual adoption failed or sent a message',
+        )
+      }
+      await generateAndAdopt(after)
+      for (const key of ['Tab', 'Shift+Tab']) {
+        await input.focus()
+        await input.press(key)
+        assert(!(await focused()), key + ' trapped')
+        assert((await composerValue(input)) === '补充键盘测试', key + ' changed the draft')
+      }
       console.log({ mode, manual: true, cancel: true, focus: true })
       await input.fill('')
       await predict(await start())
@@ -428,24 +464,44 @@ try {
       assert((await composerValue(input)) === '补充窄屏测试', 'setting dropped draft')
       await input.fill('')
       await predict(await start())
+      const disabled = await launch.fixture('scenario:counts')
+      await input.press('Enter')
+      await page.evaluate(() => new Promise(requestAnimationFrame))
+      const silent = await launch.fixture('scenario:counts')
+      assert(
+        silent.started === disabled.started &&
+          silent.sent === disabled.sent &&
+          !(await ghost.isVisible()),
+        'disabled Enter requested, submitted or showed a hint',
+      )
       await input.press('Tab')
-      assert(await focused(), 'disabled Tab moved focus')
-      assert(!(await ghost.isVisible()), 'disabled')
+      assert(!(await focused()), 'disabled Tab trapped')
       await setting(true)
       const late = await start()
       await input.fill('自己的输入')
       await input.fill('')
       await predict(late)
-      assert(!(await ghost.isVisible()), 'late suggestion')
+      await ghost.filter({ hasText: '补充窄屏测试' }).waitFor()
       await predict(await start())
       await ghost.waitFor()
       await input.dispatchEvent('compositionstart', { data: '拼' })
       await ghost.waitFor({ state: 'hidden' })
       await input.dispatchEvent('compositionend', { data: '' })
-      await predict(await start())
-      await ghost.waitFor()
+      await ghost.filter({ hasText: '补充窄屏测试' }).waitFor()
       await input.press('Escape')
       await ghost.waitFor({ state: 'hidden' })
+      const ignored = await start(async () => {
+        assert((await composerValue(input)) === '', 'expected an empty draft during the run')
+        await input.press('Escape')
+      })
+      await page.waitForFunction((run) => {
+        const c = window.suggestionSmoke.current()
+        return c.runStatus === 'completed' && c.lastRunId === run
+      }, ignored)
+      await predict(ignored)
+      await page.evaluate(() => new Promise(requestAnimationFrame))
+      assert(!(await ghost.isVisible()), 'hint appeared after Escape during the run')
+      console.log({ mode, ignoredWhileRunning: true })
       const pending = await start()
       await input.press('Escape')
       await predict(pending)
@@ -457,7 +513,40 @@ try {
       await ghost.waitFor({ state: 'hidden' })
       await setting(true)
       assert(!(await ghost.isVisible()), 'old hint restored after re-enabling')
-      console.log({ mode, ok: true })
+      await start()
+      await generateAndAdopt(await launch.fixture('scenario:counts'))
+      await input.press('End')
+      await input.pressSequentially('abc')
+      assert((await composerValue(input)) === '补充键盘测试abc', 'typed text corrupted adoption')
+      await undo()
+      assert((await composerValue(input)) === '补充键盘测试', 'typing did not form a separate step')
+      await redo()
+      assert((await composerValue(input)) === '补充键盘测试abc', 'redo duplicated typed text')
+      await undo()
+      await input.press('Enter')
+      const sent = await waitForFixtureCount('sent', before.sent + 1)
+      assert(sent.sent === before.sent + 1, 'expected exactly one send')
+      await page.waitForFunction(() => {
+        const c = window.suggestionSmoke.current()
+        return c.lastRunConfigurationReceipt?.runId === c.activeRunId && Boolean(c.activeRunId)
+      })
+      await page.evaluate(() => {
+        const smoke = window.suggestionSmoke
+        smoke.complete(smoke.current().activeRunId)
+      })
+      assert(
+        (await composerValue(input)) === '' && !(await ghost.isVisible()),
+        'old hint after send',
+      )
+      await undo()
+      assert(
+        (await composerValue(input)) === '补充键盘测试',
+        'undo after send restores only the draft',
+      )
+      await redo()
+      assert((await composerValue(input)) === '', 'redo after send')
+      assert((await launch.fixture('scenario:counts')).sent === before.sent + 1, 'duplicate send')
+      console.log({ mode, undo: true, redo: true, restoredDraftOnly: true, ok: true })
     }
     await page.evaluate(async (id) => {
       const { useAgentStore } = await import('/src/stores/agent-store.ts')
@@ -518,7 +607,7 @@ try {
     await editor.fill('')
     await switchTo(other)
     await switchTo(id)
-    assert(!(await restored.count()), 'adopted hint came back')
+    await restored.filter({ hasText: '补充窄屏测试' }).waitFor()
     console.log({ switched: true, restarted: true, adopted: true })
   }
   console.log({ ok: true, live })

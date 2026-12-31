@@ -22,8 +22,6 @@ export type SuggestionSource = SuggestionTurn & {
 export interface PromptSuggestionState {
   /** 仅隐藏，不丢弃槽位（如审批、提问、压缩、停止中、直接发送中、图片导入中、队列存在/暂停、临时不可用）。 */
   hidden?: boolean
-  /** 用户主动冲突动作或待发送草稿/图片/临时附件，永久丢弃本轮建议及在途结果。 */
-  interrupted?: boolean
   /** 本轮持久挂载（mountedSkills 与非瞬态 mountedResources）标识；仅相对基线新增时触发丢弃。 */
   persistentMountIds?: readonly string[]
 }
@@ -275,7 +273,7 @@ export function failManualPromptSuggestion(
     reason === 'empty' || reason === 'filtered'
       ? '暂无合适建议'
       : reason === 'unavailable' || reason === 'timeout'
-        ? '建议生成失败，按 Tab 重试'
+        ? '建议生成失败，按 Enter 重试'
         : undefined
   replace(keyOf(turn), {
     ...slot,
@@ -336,12 +334,9 @@ export function startManualPromptSuggestion(
 
 export function usePromptSuggestion(
   source: SuggestionSource | undefined,
-  state: PromptSuggestionState | boolean,
+  { hidden, persistentMountIds }: PromptSuggestionState,
 ) {
   const { conversationId, workspaceKey, runId, runtime, completed } = source ?? {}
-  const hidden = typeof state === 'boolean' ? false : Boolean(state.hidden)
-  const interrupted = typeof state === 'boolean' ? state : Boolean(state.interrupted)
-  const persistentMountIds = typeof state === 'boolean' ? undefined : state.persistentMountIds
   const persistentMountSig = persistentMountIds?.join('\0') ?? ''
   const key = source && keyOf(source)
   const slot = useSlots((slots) => (key ? slots.get(key) : undefined))
@@ -372,7 +367,7 @@ export function usePromptSuggestion(
   }, [hidden, canManual, cancel])
 
   const dismiss = useCallback(
-    (reason?: unknown) => {
+    (reason: 'user' | 'mount-added' = 'user') => {
       if (!key) return
       cancel()
       const current = useSlots.getState().get(key)
@@ -382,10 +377,9 @@ export function usePromptSuggestion(
         current.runtime === runtime &&
         current.suggestion !== null
       ) {
-        const label = typeof reason === 'string' && reason ? reason : 'user'
         replace(key, { ...current, suggestion: null })
-        logSuggestion(label === 'accepted' ? 'accepted' : 'dismissed', {
-          reason: label,
+        logSuggestion('dismissed', {
+          reason,
           conversation: shortId(conversationId),
           run: shortId(runId),
           runtime,
@@ -430,32 +424,30 @@ export function usePromptSuggestion(
         }
       }
     }
-    if (interrupted) dismiss('interrupted')
-    else if (mountAdded) dismiss('mount-added')
-  }, [
-    key,
-    conversationId,
-    workspaceKey,
-    runId,
-    runtime,
-    completed,
-    interrupted,
-    persistentMountSig,
-    dismiss,
-  ])
+    if (mountAdded) dismiss('mount-added')
+  }, [key, conversationId, workspaceKey, runId, runtime, completed, persistentMountSig, dismiss])
 
-  const visible =
-    completed && !hidden && !interrupted && slot?.runId === runId && slot?.runtime === runtime
+  const recordAccepted = useCallback(() => {
+    logSuggestion('accepted', {
+      conversation: shortId(conversationId),
+      run: shortId(runId),
+      runtime,
+    })
+  }, [conversationId, runId, runtime])
+  const eligible = !hidden && slot && slot.runId === runId && slot.runtime === runtime
+  const visible = completed && eligible
   const requestManualSuggestion = useCallback(() => {
-    if (source && !hidden && !interrupted)
+    if (source && !hidden)
       startManualPromptSuggestion(
         source,
         owner.current,
         persistentMountSig ? persistentMountSig.split('\0') : [],
       )
-  }, [source, hidden, interrupted, persistentMountSig])
+  }, [source, hidden, persistentMountSig])
   return {
     text: visible ? (slot?.suggestion ?? undefined) : undefined,
+    awaitingAutomatic: eligible && slot.suggestion === undefined,
+    recordAccepted,
     waiting: visible && Boolean(slot?.loadingRequestId),
     notice: visible ? slot?.manualNotice?.text : undefined,
     requestManualSuggestion,

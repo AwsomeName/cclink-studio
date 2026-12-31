@@ -145,6 +145,23 @@ describe('GitWorkspaceService', () => {
     })
   })
 
+  it('reports only the GitHub name of origin and never its credentials', async () => {
+    const workspacePath = join(tempDir, 'github-origin')
+    await mkdir(workspacePath)
+    await git(workspacePath, ['init', '-b', 'main'])
+    const service = createService(workspacePath)
+    expect((await service.getSnapshot(workspacePath)).githubRepository).toBeNull()
+    await git(workspacePath, [
+      'remote',
+      'add',
+      'origin',
+      'https://user:secret-token@github.com/org/demo.git',
+    ])
+    const snapshot = await service.getSnapshot(workspacePath)
+    expect(snapshot.githubRepository).toBe('org/demo')
+    expect(JSON.stringify(snapshot)).not.toContain('secret-token')
+  })
+
   it('returns a normal capability state for non-repositories', async () => {
     const workspacePath = join(tempDir, 'plain-workspace')
     await mkdir(workspacePath)
