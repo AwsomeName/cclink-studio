@@ -251,7 +251,12 @@ try {
       await input.press(mode === 'right' ? 'Enter' : 'Tab')
       assert.equal(await composerValue(input), '检查窄屏布局')
       assert.equal(await queueFixture('count'), sentBeforeFailure + 2)
-      await input.fill('')
+      // Use the editor's selection path. fill('') can delete before ProseMirror
+      // has synchronized Chromium's select-all on the contenteditable.
+      await input.press('End')
+      await input.press('Shift+Home')
+      await input.press('Backspace')
+      assert.equal(await composerValue(input), '', mode + ': adopted suggestion was not cleared')
       await panel.locator('.agent-prompt-suggestion').filter({ hasText: '检查窄屏布局' }).waitFor()
       await input.press('Tab')
       const oldHintAppeared = await watchPromptSuggestion(panel, '检查窄屏布局')
