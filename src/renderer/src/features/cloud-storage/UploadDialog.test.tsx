@@ -15,18 +15,16 @@ it.each(['file', 'archive', 'tree'] as const)(
     const el = document.createElement('div'),
       view = createRoot(el)
     const status = { revision: 2, binding: 'work', authorized: true, email: 'account@example.test' }
-    const command = vi
-      .fn()
-      .mockResolvedValue({
-        ok: true,
-        status,
-        source: {
-          size: '123',
-          stamp: 'checked',
-          directory: mode !== 'file',
-          archiveAvailable: mode === 'archive',
-        },
-      })
+    const command = vi.fn().mockResolvedValue({
+      ok: true,
+      status,
+      source: {
+        size: '123',
+        stamp: 'checked',
+        directory: mode !== 'file',
+        archiveAvailable: mode === 'archive',
+      },
+    })
     const original = HTMLDialogElement.prototype.showModal
     HTMLDialogElement.prototype.showModal = vi.fn()
     try {

@@ -599,7 +599,17 @@ async function main() {
     const labels = await pinnedNames(page)
     assert(
       JSON.stringify(labels) ===
-        JSON.stringify(['默认能力', '文件', '交办', '终端', '浏览器', '前端', '后端', '写作']),
+        JSON.stringify([
+          '默认能力',
+          '文件',
+          '交办',
+          '终端',
+          '浏览器',
+          '前端',
+          '后端',
+          '云盘',
+          '写作',
+        ]),
       'pinned capability order: ' + labels,
     )
     await bar.locator('.activity-all').click()
@@ -609,6 +619,7 @@ async function main() {
       '进度',
       '前端',
       '后端',
+      '云盘',
       '写作',
       '素材库',
       '选题排期',
