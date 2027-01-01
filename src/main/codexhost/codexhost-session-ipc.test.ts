@@ -27,6 +27,9 @@ it('accepts bounded Host plugin IDs on create and rejects routes, unsafe IDs and
     expect(list([{ ref, probeHarnesses }])).toEqual([{ ref, probeHarnesses }])
   }
   expect(() => list([{ ref, probeHarnesses: { command: 'claude' } }])).toThrow()
+  const probe = { ref, probeHarnesses: 'refresh', handoffSessionId: 'ch1:' + 'a'.repeat(43) }
+  expect(list([probe])).toEqual([probe])
+  expect(() => list([{ ...probe, handoffSessionId: 'raw-thread' }])).toThrow()
   const input = { ref, harness: 'new-ai', text: 'hello' }
   expect(parse([input])).toMatchObject([input])
   const send = contracts.get(codexHostWorkspaceIpc.sendMessage.channel)!.parseArgs

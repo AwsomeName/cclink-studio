@@ -13,6 +13,7 @@ export type Manuscript = {
   time: number
   hidden?: boolean
   detached?: boolean
+  relocationId?: string
   changes?: { message: string; path: string }[]
 }
 const key = (root: string) =>
@@ -79,7 +80,13 @@ export async function rememberManuscript(root: string, path: string, replace?: s
   if (replace && (!list.some((r) => r.id === replace) || (existing && existing.id !== replace)))
     throw Error('该文稿已有其他会话，或原会话已变化')
   const changes = list.find((r) => r.id === (replace ?? existing?.id))?.changes
-  const row = { changes, id: replace ?? existing?.id ?? candidate, path, time: Date.now() }
+  const row = {
+    changes,
+    id: replace ?? existing?.id ?? candidate,
+    path,
+    time: Date.now(),
+    relocationId: existing?.relocationId,
+  }
   save(root, [row, ...list.filter((r) => r.id !== row.id)])
   return row
 }
@@ -89,25 +96,32 @@ export function hideManuscript(root: string, id: string) {
     documentList(root).map((r) => (r.id === id ? { ...r, hidden: true } : r)),
   )
 }
-export function moveManuscripts(root: string, from: string, to: string) {
+// A successful create, copy or move establishes a new identity at the
+// destination, even when the source has never been opened in Writing.
+export function reconcileManuscriptDestination(
+  root: string,
+  to: string,
+  move?: { from: string; operationId: string },
+) {
   const rows = documentList(root)
-  const moved = rows.filter(
-    (r) => !r.detached && (r.path === from || r.path.startsWith(from + '/')),
-  )
-  if (!moved.length) return
-  const movedIds = new Set(moved.map((r) => r.id))
-  const next = moved.map((r) => {
-    const path = to + r.path.slice(from.length)
-    return valid(root, path) ? { ...r, path } : { ...r, detached: true }
+  const within = (path: string, base: string) => path === base || path.startsWith(base + '/')
+  // The file relocation journal can replay after this index was already saved.
+  if (move && rows.some((r) => r.relocationId === move.operationId && within(r.path, to))) return
+  let changed = false
+  const next = rows.map((row) => {
+    if (row.detached) return row
+    if (move && within(row.path, move.from)) {
+      changed = true
+      const path = to + row.path.slice(move.from.length)
+      return valid(root, path)
+        ? { ...row, path, relocationId: move.operationId }
+        : { ...row, detached: true }
+    }
+    if (!within(row.path, to)) return row
+    changed = true
+    return { ...row, detached: true, relocationId: move?.operationId }
   })
-  // An externally removed destination can still own a conversation. Keep it
-  // available for explicit reassignment without attaching it to the new file.
-  const targets = new Set(next.filter((r) => !r.detached).map((r) => r.path))
-  const retained = rows.filter((r) => !movedIds.has(r.id))
-  save(root, [
-    ...next,
-    ...retained.map((r) => (targets.has(r.path) ? { ...r, detached: true } : r)),
-  ])
+  if (changed) save(root, next)
 }
 
 export function noteWritingChange(

@@ -123,7 +123,14 @@ it.each([
     )
     const j = await f.wait(await f.start(), state)
     if (state === 'retry_wait') expect(j.retryAt).toBeGreaterThan(Date.now() + 50000)
-    if (state === 'quota_paused') expect(f.service.queue.lookup(await f.start()).state).toBe(state)
+    if (state === 'quota_paused') {
+      const another = f.service.queue.lookup(await f.start())
+      expect(another).toMatchObject({ state, retryAt: j.retryAt })
+      expect(f.server.put).toHaveBeenCalledOnce()
+      await f.service.queue.control(j, 'resume')
+      expect(await f.wait(j.taskId, 'done')).toMatchObject({ verified: true })
+      expect(f.service.queue.lookup(another.taskId).state).toBe('quota_paused')
+    }
   } finally {
     await f.close()
   }
@@ -238,6 +245,24 @@ it('blocks a prepared transfer after account revocation or a remote overwrite be
     const blocked = await f.wait((await update.apply()).taskId, 'blocked')
     expect(blocked.reason).toBe('conflict')
     expect(f.server.put).toHaveBeenCalledTimes(1)
+  } finally {
+    await f.close()
+  }
+})
+
+it('refuses to redirect a pending dialog to a newly bound project', async () => {
+  const f = await setup()
+  try {
+    const input = {
+      action: 'upload' as const,
+      requestId: randomUUID(),
+      filePath: f.path,
+      expectedBinding: 'old-project',
+      moveToTrash: true,
+    }
+    expect(await f.send(input)).toMatchObject({ ok: false, code: 'stale' })
+    expect(f.server.request).not.toHaveBeenCalled()
+    expect(f.service.queue.list()).toEqual([])
   } finally {
     await f.close()
   }

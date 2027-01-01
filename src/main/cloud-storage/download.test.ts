@@ -272,3 +272,37 @@ it('rechecks remote version on a 416 and refuses stale content', async () => {
     await f.close()
   }
 })
+
+it('restarts a corrupt full download without publishing or looping on the same prefix', async () => {
+  const f = await sample()
+  try {
+    f.server.media.mockReturnValueOnce(new Response(new Uint8Array(f.data.length)))
+    const j = await f.wait(await f.start(), 'blocked')
+    expect(j).toMatchObject({ reason: 'checksum', offset: 0, verified: false })
+    expect(existsSync(f.output)).toBe(false)
+    await f.service.queue.control(j, 'retry')
+    await f.wait(j.taskId, 'done')
+    expect(f.server.media.mock.calls.map((c) => c[1])).toEqual([0, 0])
+    expect(readFileSync(f.output)).toEqual(f.data)
+    expect(existsSync(part(j))).toBe(false)
+  } finally {
+    await f.close()
+  }
+})
+
+it('does not reserve the existing prefix twice when the server ignores Range', async () => {
+  const f = await sample(block + 8)
+  try {
+    const j = await f.pause()
+    vi.spyOn(
+      f.service.queue.budget as unknown as { capacity: () => Promise<bigint> },
+      'capacity',
+    ).mockImplementation(async () => margin + BigInt(j.size - readFileSync(part(j)).length))
+    f.server.media.mockReturnValueOnce(new Response(new Uint8Array(f.data)))
+    await f.service.queue.control(j, 'resume')
+    await f.wait(j.taskId, 'done')
+    expect(readFileSync(f.output).equals(f.data)).toBe(true)
+  } finally {
+    await f.close()
+  }
+})

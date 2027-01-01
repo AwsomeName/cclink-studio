@@ -12,8 +12,8 @@ import { it, expect, vi, afterEach } from 'vitest'
 import { setup } from './transfer.test-support'
 import { CloudStorageService } from './service'
 import { stagePath } from './archive'
-import * as scan from './inventory'
-import { inventory } from './inventory'
+import { execFileSync } from 'node:child_process'
+import { inventory, riskyAttributes } from './inventory'
 import { DriveError } from './errors'
 vi.mock('electron', () => ({ shell: { trashItem: vi.fn(async () => {}) } }))
 afterEach(() => {
@@ -54,7 +54,6 @@ it.each(['archive', 'tree'] as const)(
   async (mode) => {
     const f = await fixture()
     try {
-      vi.spyOn(scan, 'metadataRisk').mockResolvedValue(false)
       const id = await f.begin(mode)
       const j = await f.wait(id, 'done')
       expect(j.items).toMatchObject({ verified: 5, failed: 0 })
@@ -125,17 +124,42 @@ it.each(['tree', 'archive'] as const)(
     }
   },
 )
-it('retains originals if extended metadata cannot be represented', async () => {
-  const f = await fixture()
-  try {
-    vi.spyOn(scan, 'metadataRisk').mockResolvedValue(true)
-    const job = await f.wait(await f.begin('tree'), 'done')
-    expect(job).toMatchObject({ verified: true, localTrash: 'retained', reason: 'metadata' })
-    expect(shell.trashItem).not.toHaveBeenCalled()
-  } finally {
-    await f.close()
+it('ignores only exact system attributes, including on a single path containing colons', () => {
+  const paths = ['/clips/a: b', '/clips/c']
+  const markers = ['provenance', 'macl', 'quarantine', 'lastuseddate#PS']
+    .map((key) => paths[0] + ': com.apple.' + key + '\n')
+    .join('')
+  expect(riskyAttributes(paths.slice(0, 1), markers)).toBe(false)
+  for (const key of [
+    'com.apple.ResourceFork',
+    'company.data',
+    'com.apple.provenance.extra',
+    'company: com.apple.macl',
+    'com.apple.FinderInfo',
+  ]) {
+    expect(riskyAttributes(paths, markers + paths[1] + ': ' + key + '\n')).toBe(true)
   }
+  expect(riskyAttributes(paths, 'unrecognized output')).toBe(true)
 })
+it.runIf(process.platform === 'darwin').each(['archive', 'tree'] as const)(
+  'retains %s originals when a nested file has custom metadata',
+  async (mode) => {
+    const f = await fixture()
+    try {
+      execFileSync('/usr/bin/xattr', [
+        '-w',
+        'test.studio.data',
+        'extra',
+        join(f.dir, 'nested', '中文.mp4'),
+      ])
+      const job = await f.wait(await f.begin(mode), 'done')
+      expect(job).toMatchObject({ verified: true, localTrash: 'retained', reason: 'metadata' })
+      expect(shell.trashItem).not.toHaveBeenCalled()
+    } finally {
+      await f.close()
+    }
+  },
+)
 it('blocks links and names the offending entry before sending', async () => {
   const f = await fixture()
   try {
@@ -251,7 +275,6 @@ it('handles a large file with a stale child session, updating only the matching 
 it('will not move a tree after a previously completed child changes remotely', async () => {
   const f = await fixture()
   try {
-    vi.spyOn(scan, 'metadataRisk').mockResolvedValue(false)
     f.server.commit
       .mockImplementationOnce(() => undefined)
       .mockImplementationOnce(() => {
@@ -284,3 +307,25 @@ it('removes its own staged archive and live URI on cancel', async () => {
     await f.close()
   }
 })
+
+it.each(['archive', 'tree'] as const)(
+  'rechecks %s after slow editor checks before moving',
+  async (mode) => {
+    const f = await fixture()
+    try {
+      f.saved.mockImplementationOnce(async () => {
+        const file = [...f.server.files.values()].find((item) => item.md5Checksum)!
+        file.version = '99'
+        return true
+      })
+      const job = await f.wait(
+        await f.begin(mode),
+        mode === 'tree' ? 'blocked' : 'needs_verification',
+      )
+      expect(job).toMatchObject({ reason: 'conflict', verified: false, localTrash: 'retained' })
+      expect(shell.trashItem).not.toHaveBeenCalled()
+    } finally {
+      await f.close()
+    }
+  },
+)

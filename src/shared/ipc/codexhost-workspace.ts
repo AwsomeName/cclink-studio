@@ -101,6 +101,8 @@ export interface CodexHostWorkspaceApiContract {
   }): Promise<CodexHostWorkspaceResult<CodexHostPrepareOpenResult>>
   listSessions(input: {
     probeHarnesses?: boolean | 'refresh'
+    /** Prioritize this workspace's selected session when probing handoff support. */
+    handoffSessionId?: string
     /** Loads the next page of older sessions first. */
     more?: boolean
     /** Pinned sessions are listed however old they are. */

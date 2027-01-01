@@ -2558,7 +2558,18 @@ export function switchBlock(
     !belongsToRef(view.session, ref)
   )
     return '请先核对连接和会话状态'
-  if (listed.handoffUnavailable || view.session.handoffUnavailable)
+  // A deleted predecessor cannot supply a pivot. A completed turn of this segment
+  // is still a valid source, subject to the same live boundary checks below.
+  if (
+    view.session.handoffUnavailable ||
+    (listed.handoffUnavailable &&
+      !(
+        listed.handoffSourceDeleted &&
+        view.session.handoff &&
+        !view.activeTurnId &&
+        view.turns.some((turn) => turn.state === 'completed')
+      ))
+  )
     return '原段不可见或尚未加载，请先核对交接来源'
   if (view.historyIncomplete) return '会话历史尚未加载完整，请刷新后再切换'
   if (latest?.state === 'running-elsewhere') return '另一端正在执行，请等待本轮结束'

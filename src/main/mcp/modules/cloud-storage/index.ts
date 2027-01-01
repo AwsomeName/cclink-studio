@@ -108,6 +108,7 @@ export function cloudStorageModule(service: () => CloudStorageService | undefine
       input: TrashInput | QueryInput | BindInput | TransferInput
       plan?: Plan
       taskIds?: string[]
+      signal: AbortSignal
       revision: number
       scope?: StorageScope
       name: string
@@ -163,6 +164,11 @@ export function cloudStorageModule(service: () => CloudStorageService | undefine
           : undefined
       if (!scope) throw Error('工作空间失效')
       const revision = api.revision
+      const signal = AbortSignal.any([
+        lifetime.signal,
+        ...(ctx?.abortSignal ? [ctx.abortSignal] : []),
+        ...(ctx?.sessionEndSignal ? [ctx.sessionEndSignal] : []),
+      ])
       if (
         input.data.action === 'download' ||
         input.data.action === 'upload' ||
@@ -173,13 +179,9 @@ export function cloudStorageModule(service: () => CloudStorageService | undefine
           scope,
           { trustedWorkspace: workspace },
           revision,
-          AbortSignal.any([
-            lifetime.signal,
-            ...(ctx?.abortSignal ? [ctx.abortSignal] : []),
-            ...(ctx?.sessionEndSignal ? [ctx.sessionEndSignal] : []),
-          ]),
+          signal,
         )
-        requests.set(params, { input: input.data, revision, scope, name, api, plan })
+        requests.set(params, { signal, input: input.data, revision, scope, name, api, plan })
         const j = plan.job
         const destructive =
           (!!j.previous || !!j.moveToTrash) &&
@@ -214,6 +216,7 @@ export function cloudStorageModule(service: () => CloudStorageService | undefine
       if (input.data.action === 'transfers') {
         const jobs = api.queue.list(input.data.taskId, input.data.before)
         requests.set(params, {
+          signal,
           input: input.data,
           revision,
           scope,
@@ -227,7 +230,7 @@ export function cloudStorageModule(service: () => CloudStorageService | undefine
           localTargets: { paths: jobs.map((j) => j.localPath) },
         }
       }
-      requests.set(params, { input: input.data, revision, scope, name, api })
+      requests.set(params, { signal, input: input.data, revision, scope, name, api })
       if (input.data.action === 'trash')
         return {
           riskLevel: 'destructive',
@@ -261,6 +264,7 @@ export function cloudStorageModule(service: () => CloudStorageService | undefine
       if (
         !api ||
         !request ||
+        request.signal.aborted ||
         request.api !== api ||
         request.name !== name ||
         !request.scope?.current() ||
@@ -268,7 +272,7 @@ export function cloudStorageModule(service: () => CloudStorageService | undefine
         !colabWorkspace(ctx)
       )
         return failure(new DriveError('stale'), 'tool')
-      const signal = ctx?.sessionEndSignal ?? ctx?.abortSignal
+      const { signal } = request
       const result =
         request.input.action === 'download' ||
         request.input.action === 'upload' ||

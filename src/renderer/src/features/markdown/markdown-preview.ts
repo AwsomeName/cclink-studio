@@ -4,7 +4,8 @@ import { InputRule, Mark, Node, type Editor, type NodeViewRendererProps } from '
 import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight'
 import { closeHistory } from '@tiptap/pm/history'
 import { NodeSelection, Plugin, Selection, type Transaction } from '@tiptap/pm/state'
-import { isInlineMathBody, isTypedInlineMathBody } from './markdown-math-delimiter'
+import { renderMarkdownMath } from './markdown-math-render'
+import { isInlineMathBody, isTypedInlineMathBody, matchDollarMath } from './markdown-math-delimiter'
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
 import type { EditorView, NodeView } from '@tiptap/pm/view'
 
@@ -36,16 +37,9 @@ async function renderPreview(
     image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
     return image
   }
-  const [{ default: katex }] = await Promise.all([
-    import('katex'),
-    import('katex/dist/katex.min.css'),
-  ])
-  const result = document.createElement('span')
-  katex.render(source, result, {
-    displayMode: kind === 'displayMath',
-    throwOnError: true,
-    trust: false,
-  })
+  const result = await renderMarkdownMath(source, kind === 'displayMath')
+  // The editor also exposes the diagnostic beside the editable source.
+  if (result.title) result.prepend(result.title + '\n')
   return result
 }
 
@@ -380,18 +374,15 @@ function mathNode(display: boolean) {
       level: display ? 'block' : 'inline',
       start: (src) => (display ? src.search(/^\$\$/m) : src.indexOf('$')),
       tokenize(src) {
-        const double = src.startsWith('$$')
-        const match = double
-          ? /^\$\$((?:\\[\s\S]|(?!\$\$)[^\\])*?)\$\$/.exec(src)
-          : !display && /^\$(?!\$|\s)((?:\\[^\n]|[^$`\n\\])+?)\$(?!\$)/.exec(src)
+        const match = matchDollarMath(src)
         const bareDollar =
           !display && src.startsWith('$')
             ? { type: name, raw: '$', text: '$', literal: true }
             : undefined
-        if (!match || !match[1].trim()) return bareDollar
-        if (display && !/^[ \t]*(?:\n|$)/.test(src.slice(match[0].length))) return undefined
-        if (!double && !isInlineMathBody(match[1], src.charAt(match[0].length))) return bareDollar
-        return { type: name, raw: match[0], text: match[1], display: double }
+        if (!match) return bareDollar
+        if (display && (!match.display || !/^[ \t]*(?:\n|$)/.test(src.slice(match.raw.length))))
+          return undefined
+        return { type: name, ...match }
       },
     },
     parseMarkdown: (token, h) =>

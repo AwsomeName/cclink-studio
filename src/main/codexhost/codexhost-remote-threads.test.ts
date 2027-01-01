@@ -66,7 +66,7 @@ class FakeHost {
   failure: Error | null = null
   events: ReadableStreamDefaultController<Uint8Array> | null = null
 
-  call = vi.fn(async (method: string, params: Record<string, unknown>) => {
+  call = vi.fn(async (method: string, params: Record<string, unknown>): Promise<unknown> => {
     if (this.failure) throw this.failure
     if (method === 'codexhost/harness/plugins/list') return { plugins: [] }
     if (method === 'thread/list') {
@@ -198,6 +198,110 @@ describe('CodexHost remote Threads', () => {
     ])
     expect(list).toMatchObject({ hasMore: false, cached: false })
     expect(host.snapshot).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    'older',
+    'external',
+    'source-owner',
+    'wrong-owner',
+    'wrong-cwd',
+    'hidden',
+    'archived',
+    'unloaded',
+    'page-race',
+    'disconnect',
+  ])('rechecks the selected Claude handoff without consuming the next page (%s)', async (mode) => {
+    const scoped = (id: string) => sessionKey({ machineId: MACHINE, workspacePath: ref.path, id })
+    const source = thread('old', mode === 'source-owner' ? 99 : 1, {
+      modelProvider: 'codexhost',
+      ...(mode === 'archived' && { archived: true }),
+      ...(mode === 'wrong-cwd' && { cwd: '/other' }),
+    })
+    host.harnesses.set('old', mode === 'wrong-owner' ? 'claude-code' : 'antigravity')
+    host.tree = { parents: {}, handoffs: { current: { sourceThreadId: 'old' } } }
+    host.threads = [
+      thread('current', 100, { modelProvider: 'codexhost' }),
+      ...Array.from({ length: 50 }, (_, i) => thread('t' + i, i + 2)),
+      source,
+    ]
+    if (mode === 'hidden') store.annotate(scoped('old'), { hidden: true })
+    const original = host.call.getMockImplementation()!
+    let ready = mode === 'older'
+    let release!: () => void
+    const pending = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    Object.assign(host, { supportsKnownTurns: true })
+    host.call.mockImplementation(async (method, params) => {
+      if (method === 'codexhost/thread/ownership/list' && mode === 'external' && !ready)
+        return { threads: [] }
+      if (method === 'codexhost/thread/ownership/list' && mode === 'source-owner' && !ready)
+        return { threads: [{ threadId: 'current', harnessId: 'claude-code' }] }
+      if (method === 'codexhost/thread/inspect' && params.threadId === 'current') {
+        if (!ready) throw new CodexHostError('timeout', 'inspect')
+        return {
+          harnessId: 'claude-code',
+          handoff: {
+            sourceThreadId: 'old',
+            sourceHarnessId: 'antigravity',
+            targetHarnessId: 'claude-code',
+            totalTurns: 2,
+            boundaryTurnNumber: 2,
+            includedTurnNumbers: [2],
+            omittedTurns: 1,
+            createdAtMs: 1,
+          },
+        }
+      }
+      if (method === 'thread/read' && mode === 'unloaded')
+        throw new CodexHostError('remote-error', 'thread not loaded')
+      if (method === 'thread/read' && (mode === 'page-race' || mode === 'disconnect')) {
+        await pending
+        return { thread: { ...source, name: 'stale' } }
+      }
+      return original(method, params)
+    })
+    service.watch([MACHINE], [ref])
+    await service.listWorkspace(ref)
+    await vi.advanceTimersByTimeAsync(0)
+    expect((await service.listWorkspace(ref)).sessions[0]?.handoffUnavailable).toBe(true)
+    if (mode === 'older')
+      expect(service['directory'].get('current')?.handoff?.sourceId).toBe(scoped('old'))
+    ready = true
+    const checking = service.checkHandoff(ref, scoped('current'))
+    await vi.advanceTimersByTimeAsync(0)
+    if (mode === 'page-race' || mode === 'disconnect') {
+      expect(host.call).toHaveBeenCalledWith(
+        'thread/read',
+        { threadId: 'old', includeTurns: false },
+        expect.anything(),
+      )
+      if (mode === 'page-race') await service.listWorkspace(ref, { more: true })
+      else service['directory'].pause(MACHINE)
+    }
+    release()
+    await checking
+    const list = await service.listWorkspace(ref)
+    expect(list.hasMore).toBe(mode !== 'page-race')
+    expect(host.snapshot).not.toHaveBeenCalled()
+    expect(host.chat).not.toHaveBeenCalled()
+    if (mode === 'page-race' || mode === 'source-owner') {
+      expect(list.sessions[0]?.handoff?.sourceId).toBe(scoped('old'))
+      expect(list.sessions.find((s) => s.id === 'old')?.title).toBe('first words of old')
+    } else if (mode === 'older' || mode === 'external') {
+      expect(list.sessions[0]?.handoff?.sourceId).toBe(scoped('old'))
+      expect(list.sessions[0]?.handoffUnavailable).toBeUndefined()
+      expect(list.sessions).toHaveLength(51)
+      expect(list.sessions.at(-1)?.id).toBe('old')
+      expect((await service.listWorkspace(ref, { more: true })).sessions).toHaveLength(52)
+    } else {
+      expect(list.sessions[0]?.handoffUnavailable).toBe(true)
+      expect(list.sessions[0]?.handoffSourceDeleted).toBeUndefined()
+      expect(list.sessions.map((s) => s.id)).not.toContain('old')
+      if (mode === 'hidden')
+        expect(host.call.mock.calls.some(([m]) => m === 'thread/read')).toBe(false)
+    }
   })
 
   describe('handoff titles', () => {

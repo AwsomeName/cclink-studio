@@ -80,6 +80,8 @@ it('allows only Google upload locations, treats absent Range as zero, trusts the
   const url = 'https://www.googleapis.com/upload/drive/v3/files?upload_id=test'
   for (const unsafe of [
     url.replace('https', 'http'),
+    url + '&access_token=sentinel-access',
+    url + '&upload_id=second',
     url.replace('com', 'com.evil.test'),
     url.replace('/upload', '/other'),
     url.replace('www', 'foo@www'),

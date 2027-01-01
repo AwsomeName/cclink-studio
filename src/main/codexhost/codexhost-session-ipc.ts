@@ -97,6 +97,7 @@ export function registerCodexHostSessionIpc(
           .object({
             ref: codexHostWorkspaceRefSchema,
             probeHarnesses: z.union([z.boolean(), z.literal('refresh')]).optional(),
+            handoffSessionId: ownedSession.optional(),
             more: z.boolean().optional(),
             pinned: z.array(z.string().min(1).max(256)).max(MAX_PINNED_SESSIONS).optional(),
           })
@@ -112,7 +113,7 @@ export function registerCodexHostSessionIpc(
           .then((list) => ({ ...list, sessions: list.sessions.map(projectSession) }))),
         ...(input.probeHarnesses
           ? {
-              canHandoff: await service.checkHandoff(input.ref),
+              canHandoff: await service.checkHandoff(input.ref, input.handoffSessionId),
               harnesses: await service.listHarnesses(
                 input.ref.endpointId,
                 input.probeHarnesses === 'refresh',

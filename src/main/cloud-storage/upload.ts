@@ -111,7 +111,15 @@ async function transmit(w: Worker, handle: FileHandle, sessions: UploadSessions)
     await check(handle, j)
     const chunk = await read(handle, offset, Math.min(j.size - offset, chunkSize))
     await check(handle, j)
-    if (offset + chunk.length === j.size) w.save({ committing: true })
+    if (offset + chunk.length === j.size) {
+      if (j.previous) {
+        const latest = await w.use((p) => match(p, j.folderId, j.name, 'update'))
+        if (latest?.file?.id !== j.fileId || latest?.file?.version !== j.previous)
+          throw new DriveError('conflict', latest?.file ? [latest.file] : [])
+        await check(handle, j)
+      }
+      w.save({ committing: true })
+    }
     const next = await w.use((p) => p.send(uri!, j.size, offset, chunk))
     if (next === 'complete') return await verify(w, handle, sessions)
     w.save({ offset: next, committing: false })

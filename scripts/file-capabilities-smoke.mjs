@@ -208,16 +208,30 @@ created: '2026-11-30T16:20:00+08:00'
     await page.locator('.writing-row').getByText('续航评测.md').waitFor()
     assert.equal(await chat().textContent(), '继续核对镜腿重量')
     await shot('12-rename')
-    await page
-      .getByRole('button', { name: /新建文稿/ })
-      .first()
-      .click()
-    await page.getByLabel('文稿名').fill('新文章')
-    await button('创建并打开').click()
-    await page.locator('.bound-video-title').filter({ hasText: '新文章.md' }).waitFor()
-    assert.equal(await readFile(join(project, '新文章.md'), 'utf8'), '')
+    const createManuscript = async (name) => {
+      await page
+        .getByRole('button', { name: /新建文稿/ })
+        .first()
+        .click()
+      await page.getByLabel('文稿名').fill(name)
+      await button('创建并打开').click()
+      await page
+        .locator('.bound-video-title')
+        .filter({ hasText: name + '.md' })
+        .waitFor()
+      assert.equal(await readFile(join(project, name + '.md'), 'utf8'), '')
+    }
+    await createManuscript('新文章')
     await rename(join(project, '续航评测.md'), join(project, '外部移动.md'))
     await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await page
+      .locator('.writing-row')
+      .getByText(/重新指定文件/)
+      .waitFor()
+    // Reusing the missing path must not expose the original draft to the new file.
+    await createManuscript('续航评测')
+    assert.equal(await chat().textContent(), '')
+    await chat().fill('新稿独立草稿')
     await page
       .locator('.writing-row')
       .getByText(/重新指定文件/)
@@ -229,6 +243,9 @@ created: '2026-11-30T16:20:00+08:00'
     await page.locator('.writing-row.selected .writing-remove').click()
     await page.locator('.writing-row').getByText('外部移动.md').waitFor({ state: 'hidden' })
     assert.match(await readFile(join(project, '外部移动.md'), 'utf8'), /续航/)
+    await page.locator('.writing-row').getByText('续航评测.md').click()
+    await page.locator('.bound-video-title').filter({ hasText: '续航评测.md' }).waitFor()
+    assert.equal(await chat().textContent(), '新稿独立草稿')
     assert.equal(await readFile(old, 'utf8'), bytes)
     console.log('PASS manual entry, rename, create, reassign and hide')
   }

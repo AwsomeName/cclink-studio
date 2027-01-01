@@ -757,6 +757,34 @@ it.each(['archive', 'revoke', 'workspace', 'cancel'])(
   },
 )
 
+it('uses only a completed turn of the current segment after confirmed predecessor deletion', () => {
+  const { view } = setup()
+  const key = workspaceRefKey(ref)!
+  const data = host.getState().workspaces[key]!.data!
+  const listed = { ...target, handoff: undefined, handoffUnavailable: true }
+  const check = (deleted: boolean, turns: CodexHostSessionView['turns']) => {
+    host.setState({
+      workspaces: {
+        [key]: {
+          selectedSessionId: 'b',
+          data: {
+            ...data,
+            sessions: [{ ...listed, ...(deleted && { handoffSourceDeleted: true as const }) }],
+          },
+        },
+      },
+      views: { b: { ...view, session: target, turns } },
+    })
+    expect(canStartNewHostSession('b', ref)).toBe(false)
+    expect(resolveHandoffPivot('b', ref)).toBeUndefined()
+    return switchBlock('b', ref)
+  }
+  expect(check(false, view.turns)).toContain('原段')
+  expect(check(true, [])).toContain('原段')
+  expect(check(true, [{ id: 't', items: [], state: 'failed' }])).toContain('原段')
+  expect(check(true, view.turns)).toBeUndefined()
+})
+
 it('blocks completed handoffs with missing history, another writer, or a stale fallback', async () => {
   const { view, handoff, request } = setup()
   const check = async (patch: Partial<CodexHostSessionView>, message: string) => {

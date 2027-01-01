@@ -35,7 +35,6 @@ export async function match(
 ) {
   const files = await siblings(p, parent, name)
   if (!files.length) return
-  if (policy === 'skip') return { skip: true as const }
   const f = files[0]
   if (
     files.length !== 1 ||
@@ -48,6 +47,7 @@ export async function match(
     !f.parents?.includes(parent)
   )
     throw new DriveError('conflict', files.slice(0, 100))
+  if (policy === 'skip') return { skip: true as const }
   return { file: f }
 }
 export function sameContent(

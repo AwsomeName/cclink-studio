@@ -63,3 +63,10 @@ describe('conversation command eligibility', () => {
     expect(terminalInteractionPrompt('build finished\n$ ')).toBeNull()
   })
 })
+
+it('uses the same inline command coordinates after skipping TeX spans', () => {
+  const source = '\\(\\text{`pwd`}\\) `git status`\n\n$$\n`ls`\n$$'
+  expect(findCommandCodeBlock(source, 0, 0)).toBe('git status')
+  expect(findCommandCodeBlock(source, 0, 1)).toBeNull()
+  expect(findCommandCodeBlock(source, 3, 0)).toBeNull()
+})

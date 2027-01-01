@@ -68,10 +68,10 @@ export class TransferQueue {
           ? j.credentialRef
           : undefined
       if (ref) live.add(ref)
-      if (j.state === 'cancelled' && j.direction === 'download' && j.partId && !j.residue) {
+      if (j.state === 'cancelled' && j.direction === 'download' && j.partId) {
         try {
           await cleanPart(j)
-          this.update(j, { partId: undefined })
+          this.update(j, { partId: undefined, residue: undefined })
         } catch {
           this.update(j, { residue: part(j), message: '取消后有临时文件残留' })
         }
@@ -185,8 +185,17 @@ export class TransferQueue {
     if (!this.ready || this.closed) throw new DriveError('unavailable')
     const existing = this.replay(j.requestId, j.fingerprint)
     if (existing) return existing
-    if (j.direction === 'upload' && this.summary().quotaPaused && j.state === 'queued')
-      j = { ...j, state: 'quota_paused', reason: 'quota', message: new DriveError('quota').message }
+    if (j.direction === 'upload' && j.state === 'queued') {
+      const paused = this.accountJobs().find((row) => row.state === 'quota_paused')
+      if (paused)
+        j = {
+          ...j,
+          state: 'quota_paused',
+          reason: 'quota',
+          message: new DriveError('quota').message,
+          retryAt: paused.retryAt,
+        }
+    }
     this.db.write(j)
     this.records.set(j.taskId, j)
     this.changed()
@@ -229,7 +238,12 @@ export class TransferQueue {
       if (j.credentialRef) this.update(j, { credentialRef: undefined })
     await this.sessions.reconcile(new Set())
   }
-  async control(j: Job, operation: Extract<TransferInput, { action: 'control' }>['operation']) {
+  async control(
+    j: Job,
+    operation: Extract<TransferInput, { action: 'control' }>['operation'],
+    check: () => void = () => {},
+    signal?: AbortSignal,
+  ) {
     const latest = this.lookup(j.taskId)
     if (terminal(latest) || latest.attempt !== j.attempt || this.closed)
       throw new DriveError('stale')
@@ -271,7 +285,8 @@ export class TransferQueue {
     if (active(j) || !this.ready) throw new DriveError('busy')
     if (j.state === 'needs_verification' && !j.committed && j.folderMode !== 'tree') {
       if (!j.fileId || j.direction !== 'upload') throw new DriveError('uncertain')
-      const file = await this.auth.use((p) => p.stat(j.fileId!))
+      const file = await this.auth.use((p) => p.stat(j.fileId!), signal)
+      check()
       if (!sameContent(file, j)) throw new DriveError('uncertain')
       j = this.update(j, { committed: true })
     }
@@ -332,7 +347,7 @@ export class TransferQueue {
       })
       return
     }
-    this.update(j, { stageId: undefined, stageStamp: undefined })
+    this.update(j, { stageId: undefined, stageStamp: undefined, residue: undefined })
   }
   private async clearSession(id: string) {
     const ref = this.records.get(id)?.credentialRef
@@ -360,6 +375,7 @@ export class TransferQueue {
     }
     const check = () => {
       current()
+      this.auth.check(this.generation)
       if (this.db.profile().accountKey !== job.account) throw new DriveError('stale')
       if (
         workspaceDirectoryIdentity(job.root, { allowAlias: true }) !== job.directory ||
@@ -416,7 +432,7 @@ export class TransferQueue {
           e.message +
           (e.item ? ' · ' + e.item : '') +
           (job.folderMode === 'archive' && e.code === 'no_space' ? '，可改用保持原目录' : ''),
-        ...(job.folderMode ? { verified: false } : {}),
+        verified: false,
         candidates: e.candidates,
         space: e.space,
         residue: j.partId ? part(j) : undefined,
@@ -425,10 +441,10 @@ export class TransferQueue {
         for (const row of this.accountJobs())
           if (row.direction === 'upload' && active(row))
             this.update(row, {
-              ...patch,
+              ...(row === j ? patch : { reason: e.code, message: e.message }),
               state: 'quota_paused',
               retryAt: e.delay ? Date.now() + e.delay : undefined,
-              committing: false,
+              ...(row === j ? { committing: false } : {}),
             })
       } else if ((e.code === 'rate' || e.code === 'session_expired') && j.retries < 4) {
         this.update(j, {

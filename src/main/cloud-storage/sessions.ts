@@ -1,6 +1,7 @@
 import type { CredentialService } from '../credentials/credential-service'
 import { CredentialStoreError } from '../credentials/plaintext-credential-store'
 import { DriveError } from './errors'
+import { driveCredentialId } from './google/connection'
 import { sessionUri } from './google/transfer-http'
 import { prefix, type Job, type Worker } from './job'
 
@@ -8,10 +9,12 @@ export class UploadSessions {
   constructor(private credentials: CredentialService) {}
   read(j: Job) {
     if (!j.credentialRef) return
-    const uri = this.credentials.resolveCredential(j.credentialRef)?.uri
-    if (uri) {
+    const record = this.credentials.resolveCredential(j.credentialRef)
+    const connection = this.credentials.resolveCredential(driveCredentialId)
+    // Preserve legacy checkpoints only until the next successful authorization.
+    if (connection?.refreshToken && record?.uri && record.grantId === connection.grantId) {
       try {
-        return sessionUri(uri)
+        return sessionUri(record.uri)
       } catch {
         return undefined
       }
@@ -19,11 +22,12 @@ export class UploadSessions {
   }
   async bind(worker: Worker, uri: string) {
     const id = prefix + worker.current().taskId
+    const grantId = this.credentials.resolveCredential(driveCredentialId)?.grantId
     try {
       await this.credentials.setCredential({
         id,
         kind: 'generic',
-        fields: { uri: sessionUri(uri) },
+        fields: { uri: sessionUri(uri), ...(grantId ? { grantId } : {}) },
       })
     } catch (e) {
       if (

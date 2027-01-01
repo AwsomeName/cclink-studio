@@ -7,7 +7,13 @@ import { useTabStore } from '../../stores/tab-store'
 import { getWorkspaceStateOwnerKey } from '../../utils/workspace-state'
 import { conversationBusyStatus } from '../agent-conversations/conversation-state'
 import { openProjectDocument } from '../task-tabs/task-actions'
-import { hideManuscript, isManuscript, useDocuments, type Manuscript } from './documents'
+import {
+  reconcileManuscriptDestination,
+  hideManuscript,
+  isManuscript,
+  useDocuments,
+  type Manuscript,
+} from './documents'
 import { openWriting, writingError } from './open-writing'
 import './writing.css'
 
@@ -61,7 +67,10 @@ function FilePicker({
       if (create) {
         if (!name.trim() || /[\\/\0]/.test(name) || !isManuscript(path))
           throw Error('请输入有效文稿名')
+        const owner = getWorkspaceStateOwnerKey()
         await window.cclinkStudio.fs.createFile(path)
+        if (getWorkspaceStateOwnerKey() !== owner) return
+        reconcileManuscriptDestination(root, path)
       }
       await openWriting(root, path, { replace: typeof mode === 'object' ? mode.id : undefined })
       close()

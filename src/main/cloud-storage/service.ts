@@ -32,6 +32,7 @@ export class CloudStorageService {
   private closing?: Promise<void>
   private bindingRevision = 0
   private binding = false
+  private resettingTransfers = false
   private cursors = new Map<
     string,
     { key: string; revision: number; scan: Scan; expires: number }
@@ -64,8 +65,16 @@ export class CloudStorageService {
   }
   manage(input: ConnectionInput) {
     return this.track(input.action, async () => {
+      if (this.resettingTransfers) throw new DriveError('busy')
       await this.connection.manage(input)
-      if (input.action === 'disconnect') await this.queue.disconnect()
+      if (input.action === 'disconnect' || input.action === 'authorize') {
+        this.resettingTransfers = true
+        try {
+          await this.queue.disconnect()
+        } finally {
+          this.resettingTransfers = false
+        }
+      }
       return { ok: true, status: this.connection.status() }
     })
   }
@@ -314,6 +323,7 @@ export class CloudStorageService {
     const binding = this.bindingRevision
     const check = () => {
       this.connection.check(revision)
+      if (this.resettingTransfers) throw new DriveError('busy')
       if (this.closing || signal?.aborted || !scope.current() || binding !== this.bindingRevision)
         throw new DriveError('stale')
     }

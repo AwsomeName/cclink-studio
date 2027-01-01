@@ -10,6 +10,10 @@ export function sessionUri(value?: string | null) {
       !u.password &&
       !u.hash &&
       /^\/upload\/drive\/v3\/files(?:\/[\w-]+)?$/.test(u.pathname) &&
+      ![...u.searchParams.keys()].some((key) =>
+        /^(access_token|refresh_token|authorization)$/i.test(key),
+      ) &&
+      u.searchParams.getAll('upload_id').length === 1 &&
       u.searchParams.get('upload_id')
     )
       return u.href

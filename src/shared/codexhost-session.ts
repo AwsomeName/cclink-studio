@@ -131,6 +131,8 @@ export interface CodexHostSessionSummary {
   branch?: { sourceId: string; turnId?: string; boundaryTurnId?: string }
   handoff?: CodexHostHandoff
   handoffUnavailable?: boolean
+  /** A verified edge whose predecessor the Host explicitly reports as deleted. */
+  handoffSourceDeleted?: true
   delegation?: CodexHostDelegation
   /** Name of the managed git worktree a delegated session works in, never its path. */
   worktree?: string

@@ -1,8 +1,10 @@
 import { lstatSync, realpathSync } from 'node:fs'
 import { statfs, lstat } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { FileService } from '../fs/file-service'
 import { DriveError } from './errors'
+import { guardTree, metadataRisk, type Entry } from './inventory'
+import { siblings } from './directories'
 import { sameContent } from './conflicts'
 import { inspect, stamp } from './upload'
 import type { Job, Worker } from './job'
@@ -23,6 +25,9 @@ export async function pendingOutcome(job: Job): Promise<Partial<Job>> {
 export async function confirmRemote(w: Worker, j: Job) {
   if (!j.verified || !j.committed || !j.fileId || !j.version || !j.md5)
     throw new DriveError('uncertain')
+  const names = await w.use((p) => siblings(p, j.folderId, j.name))
+  if (names.length !== 1 || names[0].id !== j.fileId || names[0].version !== j.version)
+    throw new DriveError('conflict', names.slice(0, 100))
   const remote = await w.use((p) => p.stat(j.fileId!))
   if (remote.version !== j.version || !sameContent(remote, j)) throw new DriveError('conflict')
 }
@@ -31,18 +36,37 @@ export async function finishUpload(
   files: FileService | undefined,
   saved: SavedCheck | undefined,
   check: () => void,
-  validate?: () => Promise<() => void>,
+  folder?: { entries: Entry[]; verify: () => Promise<void> },
 ) {
   const job = w.current()
-  if (!job.moveToTrash || !job.verified) {
+  const entries = folder?.entries
+  let metadata = false
+  if (job.moveToTrash) {
+    const paths = entries?.map((e) => join(job.localPath, e.path)) ?? [job.localPath]
+    metadata = await metadataRisk(paths, w.signal)
+    if (!metadata) {
+      for (const [i, path] of paths.entries()) {
+        w.current()
+        if (!entries?.[i].directory && !(await saved?.(path))) throw new DriveError('dirty')
+      }
+    }
+  }
+  // Scanning metadata and querying editor state may take a long time. Check
+  // the remote objects afterwards, before claiming the whole directory.
+  await folder?.verify()
+  if (metadata) {
+    w.save({ state: 'done', reason: 'metadata', message: new DriveError('metadata').message })
+    return
+  }
+  if (!job.moveToTrash) {
     w.save({ state: 'done' })
     return
   }
   if (!files || !saved) throw new DriveError('dirty')
+  if (!w.current().verified) throw new DriveError('uncertain')
   let assertUnchanged: () => void
-  if (validate) assertUnchanged = await validate()
+  if (entries) assertUnchanged = () => guardTree(job.localPath, entries)
   else {
-    if (!(await saved(job.localPath))) throw new DriveError('dirty')
     await confirmRemote(w, job)
     if ((await inspect(job.localPath)).stamp !== job.stamp) throw new DriveError('source_changed')
     assertUnchanged = () => {

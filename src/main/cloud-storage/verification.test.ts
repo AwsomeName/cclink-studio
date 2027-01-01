@@ -28,6 +28,7 @@ it.each([
   'changed',
   'lastChange',
   'lastVersion',
+  'duplicate',
   'link',
   'dirty',
   'offline',
@@ -56,6 +57,12 @@ it.each([
       f.saved.mockImplementationOnce(async () => {
         renameSync(f.path, f.path + '.old')
         writeFileSync(f.path, 'movie')
+        return true
+      })
+    if (scenario === 'duplicate')
+      f.saved.mockImplementationOnce(async () => {
+        const item = [...f.server.files.values()][0]
+        f.server.files.set('duplicate', { ...item, id: 'duplicate' })
         return true
       })
     if (scenario === 'lastVersion')
@@ -168,3 +175,19 @@ it('checks version and capability, PATCHes only trashed once and reads back', as
     await f.close()
   }
 })
+
+it.runIf(process.platform === 'darwin')(
+  'retains a single file with a real resource fork',
+  async () => {
+    const f = await setup()
+    try {
+      writeFileSync(f.path + '/..namedfork/rsrc', 'resource')
+      const job = await f.wait(await move(f), 'done')
+      expect(job).toMatchObject({ verified: true, localTrash: 'retained', reason: 'metadata' })
+      expect(shell.trashItem).not.toHaveBeenCalled()
+      expect(readFileSync(f.path + '/..namedfork/rsrc', 'utf8')).toBe('resource')
+    } finally {
+      await f.close()
+    }
+  },
+)

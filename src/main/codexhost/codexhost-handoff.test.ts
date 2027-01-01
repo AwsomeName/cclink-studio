@@ -69,6 +69,7 @@ it('cuts off later turns, rejects overlapping pages, and strips extra protocol f
 
 it.each([
   'ok',
+  'deleted-predecessor',
   'drop-before',
   'drop-receipt',
   'drop-verify',
@@ -309,6 +310,10 @@ it.each([
           if (mode === 'timeout') throw new CodexHostError('timeout', 'private error')
           if (checking && mode === 'ok') await probe
           return { status: 'ready' }
+        case 'codexhost/thread/tree/read':
+          if (mode === 'deleted-predecessor')
+            return { parents: {}, handoffs: { [source.id]: { sourceThreadId: 'old' } } }
+          throw Error(method)
         case 'thread/list':
           if (sourceMissing) return { data: [] }
           if (checking && mode === 'ok') await probe
@@ -331,6 +336,8 @@ it.each([
             data: chat.mock.calls.length && !nativeTarget ? [next, ...more, source] : [source],
           }
         case 'thread/read':
+          if (params.threadId === 'old')
+            throw new CodexHostError('remote-error', 'thread not found')
           if (gone && params.threadId === source.id) throw new CodexHostError('remote-error', mode)
           if (mode === 'other-empty' && params.threadId?.startsWith('empty-'))
             throw new CodexHostError('remote-error', 'thread not found')
@@ -383,6 +390,15 @@ it.each([
             ],
           }
         case 'codexhost/thread/inspect':
+          if (mode === 'deleted-predecessor' && params.threadId === source.id)
+            return {
+              handoff: {
+                ...handoff,
+                sourceThreadId: 'old',
+                sourceHarnessId: external,
+                targetHarnessId: 'codex',
+              },
+            }
           if (
             mode === 'drop-reconcile' &&
             params.threadId === 'next' &&
@@ -491,6 +507,21 @@ it.each([
     calls.length = 0
     checking = true
     const dir = service['directory']
+    if (mode === 'deleted-predecessor') {
+      await service.checkHandoff(ref, sessionId)
+      expect((await service.listWorkspace(ref)).sessions[0]).toMatchObject({
+        handoffUnavailable: true,
+        handoffSourceDeleted: true,
+      })
+      expect((await service.handoff(input)).handoff?.sourceId).toBe(sessionId)
+      expect(chat).toHaveBeenCalledTimes(1)
+      expect(chat).toHaveBeenCalledWith(
+        'codexhost/thread/handoff',
+        expect.objectContaining({ sourceThreadId: source.id, lastTurnId: 't' }),
+        expect.anything(),
+      )
+      return
+    }
     if (mode === 'hidden-empty') {
       const row = { ...target, machineId: machine, harness: 'codex' }
       dir.attach(

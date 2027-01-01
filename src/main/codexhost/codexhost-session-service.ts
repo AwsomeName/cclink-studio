@@ -582,8 +582,17 @@ export class CodexHostSessionService {
     return keyedRows.map(({ row }) => {
       if (!row.handoff) return row
       const source = visible.get(row.handoff.sourceId)
-      if (source && source.harness === row.handoff.sourceHarness) return row
-      return { ...row, handoff: undefined, handoffUnavailable: true }
+      // describe() may use a local display label while Host ownership is still unresolved.
+      if (source && this.directory.get(row.handoff.sourceId)?.harness === row.handoff.sourceHarness)
+        return row
+      const deleted =
+        !source && !store.isHidden(row.handoff.sourceId) && this.directory.sourceDeleted(row)
+      return {
+        ...row,
+        handoff: undefined,
+        handoffUnavailable: true,
+        ...(deleted && { handoffSourceDeleted: true as const }),
+      }
     })
   }
 
@@ -804,7 +813,7 @@ export class CodexHostSessionService {
     return !!link?.handoffReady && this.currentHandoffLink(id, link)
   }
 
-  async checkHandoff(ref: RemoteWorkspaceRef) {
+  async checkHandoff(ref: RemoteWorkspaceRef, sessionId?: string) {
     const link = this.links.get(ref.endpointId)
     if (!link?.handoffScope || !this.currentHandoffLink(ref.endpointId, link)) return false
     const { signal } = link.handoffScope
@@ -816,6 +825,11 @@ export class CodexHostSessionService {
       link.handoffReady = manifest.version === '0.55.0'
       if (link.handoffReady) this.directory.inspectOpen(ref.endpointId)
     } else if (link.handoffReady) this.directory.inspectNext(ref.endpointId, ref.path)
+    if (sessionId && link.handoffReady) {
+      // A failed metadata read leaves the segment blocked, not the entire AI menu.
+      await this.directory.inspectSelected(ref.endpointId, ref.path, sessionId).catch(() => {})
+      if (signal.aborted || !this.currentHandoffLink(ref.endpointId, link)) return false
+    }
     return link.handoffReady
   }
 
@@ -1802,7 +1816,7 @@ export class CodexHostSessionService {
       if (
         !listed ||
         listed.harness !== source.harness ||
-        listed.handoffUnavailable ||
+        (listed.handoffUnavailable && !listed.handoffSourceDeleted) ||
         listed.worktree ||
         !before.sessions.some((row) => row.id === source.id)
       )

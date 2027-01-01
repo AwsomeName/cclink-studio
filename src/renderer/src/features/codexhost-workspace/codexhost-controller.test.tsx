@@ -202,6 +202,17 @@ it('routes the selected AI, machine consent, follow-up, stop and session switchi
     expect(slot('cursor-cli')!.textContent).toContain('当前')
     expect(slot('codex')!.disabled).toBe(true)
     expect(slots().textContent).toContain('不支持交接')
+    expect(api.listSessions).toHaveBeenCalledWith({
+      ref,
+      probeHarnesses: true,
+      handoffSessionId: 's',
+    })
+    await refreshSlots()
+    expect(api.listSessions).toHaveBeenCalledWith({
+      ref,
+      probeHarnesses: 'refresh',
+      handoffSessionId: 's',
+    })
     await act(async () => model.composer.onChange('continue'))
     await act(async () => useCodexHostSessionStore.setState({ links: { mac: 'checking' } }))
     expect(model.header.status).toMatchObject({ tone: 'connecting', label: '检查连接中' })

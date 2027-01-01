@@ -1,4 +1,4 @@
-import { moveManuscripts } from '../writing/documents'
+import { reconcileManuscriptDestination } from '../writing/documents'
 import type { FsTextDocumentSnapshot } from '@shared/ipc/fs'
 import { isMarkdownDocumentPath } from '@shared/markdown-document'
 import { fileTreeRelocationProjection, useFsStore } from '../../stores/fs-store'
@@ -102,6 +102,7 @@ function captureBrowserFileBindings(
 
 function createProjectionStages(
   input: ProjectionInput,
+  operationId: string,
   snapshots: Map<string, FsTextDocumentSnapshot>,
   moves: FileRelocationMove[],
   browserBindings: BrowserFileBinding[],
@@ -134,7 +135,10 @@ function createProjectionStages(
       name: 'writing',
       apply: () => {
         for (const move of moves)
-          moveManuscripts(input.workspacePath, move.sourcePath, move.targetPath)
+          reconcileManuscriptDestination(input.workspacePath, move.targetPath, {
+            from: move.sourcePath,
+            operationId,
+          })
       },
     },
     {
@@ -332,9 +336,9 @@ async function applyCommittedRelocation(
   beginWorkspaceStateRestore()
   try {
     warnings.push(
-      ...applyProjectionStages(createProjectionStages(input, snapshots, moves, bindings)).map(
-        (stage) => 'projection:' + stage,
-      ),
+      ...applyProjectionStages(
+        createProjectionStages(input, operationId, snapshots, moves, bindings),
+      ).map((stage) => 'projection:' + stage),
     )
   } finally {
     endWorkspaceStateRestore()

@@ -292,3 +292,102 @@ it('offers inline commands only in actionable message contexts, outside links', 
     'data-code-command',
   )
 })
+
+describe('conversation math without a DOM', () => {
+  it('preserves TeX as escaped text across headings, lists, quotes, paragraphs and tables', () => {
+    const source = [
+      '# $x_1$',
+      '',
+      '- \\(a+b\\)',
+      '- $$x^2$$',
+      '',
+      '> \\[',
+      '> a < b',
+      '>',
+      '> + c',
+      '> \\]',
+      '',
+      '正文 $<img src=x>$，$$y$$。',
+      '',
+      '| $h$ | 符号 |',
+      '| --- | --- |',
+      '| $>$ | \\[z\\] |',
+    ].join('\n')
+    const html = renderToStaticMarkup(<ConversationMarkdown source={source} />)
+    expect(html).toContain('<h1><span class="conversation-math-inline"')
+    expect(html).toContain('>a+b</span>')
+    expect(html).toContain('>x^2</span>')
+    expect(html).toContain('<blockquote><span class="conversation-math-display"')
+    expect(html).toContain('a &lt; b\n\n+ c')
+    expect(html).toContain('&lt;img src=x&gt;')
+    expect(html).not.toContain('<img')
+    expect(html).toContain('<th><span class="conversation-math-inline"')
+    expect(html).toContain('<td><span class="conversation-math-display"')
+    expect(html.match(/aria-label="复制源码"/g)).toHaveLength(4)
+  })
+
+  it('leaves money, shell variables, escaped delimiters, whitespace and code alone', () => {
+    const source = [
+      '$100 - $200，$100 到 $200，$HOME/$PATH，$ a + b $，\\$x\\$',
+      '`$x$ \\(z\\)`',
+      '',
+      '```sh',
+      '$$x$$',
+      '\\[z\\]',
+      '```',
+      '',
+      '    $$x$$',
+    ].join('\n')
+    const html = renderToStaticMarkup(<ConversationMarkdown source={source} />)
+    expect(html).not.toContain('conversation-math')
+    expect(html).toContain('$100 - $200，$100 到 $200，$HOME/$PATH，$ a + b $，$x$')
+    expect(html).toContain('<code>$x$ \\(z\\)</code>')
+    expect(html).toContain('$$x$$\n\\[z\\]')
+  })
+
+  it('never turns formula content into file, part, web or command actions', () => {
+    const catalog = buildDrawingPartCatalog([
+      {
+        source: {
+          path: '/ws/test.SchDoc',
+          fileName: 'test.SchDoc',
+          documentKind: 'schematic',
+          isOpenTab: true,
+          isDirectlyMountedFile: false,
+        },
+        parts: [{ designator: 'U6', comment: 'EA3059C', side: 'unknown' }],
+        pinNames: [],
+      },
+    ])
+    const source =
+      '$\\text{ U6 docs/x.md https://example.org }$ 和 \\(\\text{`pwd`}\\)\n\nU6 docs/x.md `ls`'
+    const html = renderToStaticMarkup(
+      <ConversationMarkdown
+        source={source}
+        onOpenFilePath={() => {}}
+        partLinkEnv={{ catalog, rankingContext: {} }}
+        commandContext={{
+          conversationId: 'c',
+          messageId: 'm',
+          contentIndex: 0,
+          workspaceKey: '/a',
+          isStreaming: false,
+        }}
+      />,
+    )
+    expect(html.match(/conversation-math-inline/g)).toHaveLength(2)
+    expect(html).not.toContain('<a ')
+    expect(html.match(/data-part-designator=/g)).toHaveLength(1)
+    expect(html.match(/conversation-markdown-file-link/g)).toHaveLength(1)
+    expect(html.match(/data-code-command=/g)).toHaveLength(1)
+    expect(html).toContain('<code>ls</code>')
+  })
+
+  it('keeps the formula body intact in collapsed previews', () => {
+    expect(
+      markdownPreviewText(
+        '**结论** $x_1**2$ 与 \\(a_i + b_j\\)\n$$\n\\frac{1}{2}\n$$ \\[a \\ne b\\]',
+      ),
+    ).toBe('结论 x_1**2 与 a_i + b_j \\frac{1}{2} a \\ne b')
+  })
+})

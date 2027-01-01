@@ -1,3 +1,5 @@
+import { setup } from '../transfer.test-support'
+import { UploadSessions } from '../sessions'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, it, vi, expect } from 'vitest'
@@ -194,3 +196,71 @@ it('rejects an old refresh once a reload starts and does not store its rotated t
     await f.close()
   }
 })
+
+it('keeps the current cancellation handle when a disconnected login finishes late', async () => {
+  const f = await fixture()
+  try {
+    const complete: ((token: Awaited<ReturnType<typeof authorize>>) => void)[] = []
+    vi.mocked(authorize).mockImplementation(() => new Promise((resolve) => complete.push(resolve)))
+    const login = () => f.service.manage({ ...f.target(), action: 'authorize', ...settings })
+    const late = login()
+    expect(await f.service.manage({ ...f.target(), action: 'disconnect' })).toMatchObject({
+      ok: true,
+    })
+    const next = login()
+    const token = { access: 'unused', refresh: 'unused', expires: Date.now() + 900000 }
+    complete[0](token)
+    expect(await late).toMatchObject({ code: 'cancelled' })
+    expect(f.service.connection.status().authorizing).toBe(true)
+    await f.service.manage({ ...f.target(), action: 'cancelAuth' })
+    complete[1](token)
+    expect(await next).toMatchObject({ code: 'cancelled' })
+    expect(f.credentials.resolveCredential(credentialId)).toEqual(client)
+  } finally {
+    await f.close()
+  }
+})
+
+it.each(['me', 'other'])(
+  'discards previous upload capabilities on authorization as %s',
+  async (account) => {
+    const f = await setup()
+    try {
+      f.server.put.mockImplementationOnce(() => {
+        throw Error('offline')
+      })
+      const taskId = await f.start()
+      const paused = await f.wait(taskId, 'paused')
+      const old = f.credentials.resolveCredential(paused.credentialRef!)!
+      vi.mocked(authorize).mockResolvedValueOnce({
+        access: 'new',
+        refresh: 'rotated',
+        expires: Date.now() + 900000,
+      })
+      f.server.request.mockResolvedValueOnce(
+        Response.json({ user: { ...about.user, permissionId: account } }),
+      )
+      expect(
+        await f.service.manage({ ...f.target(), action: 'authorize', ...settings }),
+      ).toMatchObject({ ok: true })
+      expect(f.credentials.resolveCredential(paused.credentialRef!)).toBeNull()
+      if (account === 'other') {
+        expect(f.service.queue.list()).toEqual([])
+        expect(await f.send({ action: 'control', taskId, operation: 'resume' })).toMatchObject({
+          code: 'unknown_task',
+        })
+      } else {
+        // A crash between the credential write and queue cleanup may leave an old record.
+        await f.credentials.setCredential({
+          id: paused.credentialRef!,
+          kind: 'generic',
+          fields: old,
+        })
+        expect(new UploadSessions(f.credentials).read(paused)).toBeUndefined()
+        expect(f.service.queue.lookup(taskId).credentialRef).toBeUndefined()
+      }
+    } finally {
+      await f.close()
+    }
+  },
+)

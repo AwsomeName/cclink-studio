@@ -124,7 +124,9 @@ export const commandInput = z.discriminatedUnion('action', [
     action: z.literal('footprint'),
     paths: z.array(localPath).max(256),
   }),
-  uploadInput.extend({ ...command, sourceStamp: z.string().max(256) }),
+  uploadInput
+    .extend({ ...command, sourceStamp: z.string().max(256), expectedBinding: driveId.optional() })
+    .refine((v) => !!v.folderId !== !!v.expectedBinding),
 ])
 export const transferStates = [
   'queued',

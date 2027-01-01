@@ -1,3 +1,4 @@
+import { directToolTarget } from './run-access'
 import { handoffBinding } from '../../../shared/agent-handoff'
 import { AgentBridge } from '../../agent/agent-bridge'
 import { AgentRuntimeStateStore } from '../../agent/agent-runtime-state-store'
@@ -142,7 +143,9 @@ describe.each([
     const query = vi.spyOn(f.service, 'query')
     try {
       fakeDrive()
-      host.registerModule(cloudStorageModule(() => f.service))
+      const module = cloudStorageModule(() => f.service)
+      for (const tool of module.tools) expect(directToolTarget(tool.name)).toBeUndefined()
+      host.registerModule(module)
       const port = await host.start()
       let run = 0
       async function issue(
@@ -175,6 +178,7 @@ describe.each([
           expect(selected).toBe('local-codex')
           expect(o.allowedTools).toBeUndefined()
           expect(o.verifiedBotWorker).toBe(true)
+          expect(o.workspaceAccess).toBe('workspace')
           expect(o.workspaceDeniedRoots).toEqual([join(root, 'data', 'bot')])
           expect(o.permissionMode).toBe(permissionMode)
           expect(o.machineAccess).toBeUndefined()
@@ -204,6 +208,7 @@ describe.each([
         }
         return {
           token,
+          workspaceAccess: context.workspaceAccess,
           call: (name: string, args: object = {}) => rpc('tools/call', { name, arguments: args }),
           list: async () => (await rpc('tools/list')).tools.map((t: { name: string }) => t.name),
         }
@@ -486,6 +491,29 @@ describe.each([
       expect(trashPath).toHaveBeenCalledOnce()
       expect(decision).toHaveBeenCalledTimes(decisions)
       expect(review).toHaveBeenCalledTimes(reviews)
+      // The host may explicitly scope a turn (e.g. an in-place Bot task).
+      // Otherwise full access includes absolute paths outside the execution root.
+      const crossDirectory = await issue('full', {
+        trustedWorkspace: { kind: 'local', rootPath: footage, workspaceKey: footage },
+      })
+      const otherPath = { ...upload, requestId: crypto.randomUUID(), policy: 'copy' }
+      if (crossDirectory.workspaceAccess) {
+        const count = jobs().length
+        expect((await crossDirectory.call('drive_upload', otherPath)).isError).toBe(true)
+        expect(jobs()).toHaveLength(count)
+      } else {
+        const external = await inspect(crossDirectory, 'drive_upload', otherPath)
+        await vi.waitFor(() =>
+          expect(f.service.queue.lookup(external.taskId)).toMatchObject({
+            localPath: filePath,
+            state: 'done',
+            verified: true,
+          }),
+        )
+      }
+      expect(decision).toHaveBeenCalledTimes(decisions)
+      expect(review).toHaveBeenCalledTimes(reviews)
+      expect(trashPath).toHaveBeenCalledOnce()
       const limited = await issue('full', { allowedTools: ['mcp__cclink_studio__drive_status'] })
       expect(await limited.list()).toEqual(['drive_status'])
       query.mockClear()

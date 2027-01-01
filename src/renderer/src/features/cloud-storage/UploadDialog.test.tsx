@@ -59,6 +59,7 @@ it.each(['file', 'archive', 'tree'] as const)(
           moveToTrash: mode !== 'file',
           ...(mode === 'file' ? {} : { folderMode: mode }),
           sourceStamp: 'checked',
+          expectedBinding: 'work',
           filePath: '/workspace/file',
           revision: 2,
         }),

@@ -1,4 +1,4 @@
-import { constants, lstatSync } from 'node:fs'
+import { constants, lstatSync, realpathSync } from 'node:fs'
 import { lstat, readdir, realpath, open } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
@@ -79,22 +79,42 @@ export async function inventory(
   return { entries, size, inventory: identity(entries) }
 }
 export function guardTree(root: string, entries: Entry[]) {
+  if (realpathSync.native(root) !== root) throw new DriveError('source_changed')
   for (const e of entries)
     if (stamp(lstatSync(join(root, e.path), { bigint: true })) !== e.stamp)
       throw new DriveError('source_changed')
 }
-export async function metadataRisk(root: string, entries: Entry[], signal: AbortSignal) {
+// Only these exact OS markers can be dropped without losing file content.
+// In particular, never exempt the entire com.apple.* namespace.
+const incidental = new Set([
+  'com.apple.provenance',
+  'com.apple.macl',
+  'com.apple.quarantine',
+  'com.apple.lastuseddate#PS',
+])
+export function riskyAttributes(paths: string[], stdout: string) {
+  if (!stdout) return false
+  // -v forces the same format even for a batch of one. A filename or an
+  // attribute may itself contain ": ", so require an unambiguous exact prefix.
+  const prefixes = paths.map((path) => path + ': ')
+  return stdout
+    .replace(/\n$/, '')
+    .split('\n')
+    .some((line) => {
+      const matches = prefixes.filter((prefix) => line.startsWith(prefix))
+      return matches.length !== 1 || !incidental.has(line.slice(matches[0].length))
+    })
+}
+export async function metadataRisk(paths: string[], signal: AbortSignal) {
   if (process.platform !== 'darwin') return false
-  for (let i = 0; i < entries.length; i += 64) {
+  for (let i = 0; i < paths.length; i += 64) {
     signal.throwIfAborted()
+    const batch = paths.slice(i, i + 64)
     try {
-      const result = await promisify(execFile)(
-        '/usr/bin/xattr',
-        ['-s', ...entries.slice(i, i + 64).map((e) => join(root, e.path))],
-        { signal },
-      )
-      if (result.stdout.trim() || result.stderr.trim()) return true
+      const result = await promisify(execFile)('/usr/bin/xattr', ['-s', '-v', ...batch], { signal })
+      if (result.stderr || riskyAttributes(batch, result.stdout)) return true
     } catch {
+      signal.throwIfAborted()
       return true
     }
   }

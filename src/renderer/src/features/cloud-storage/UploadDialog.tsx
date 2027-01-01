@@ -28,7 +28,9 @@ function Upload({
   const [page, display] = useState<Extract<CloudResult, { ok: true }>>()
   const [error, report] = useState('')
   const [busy, wait] = useState(false)
+  const [submitting, submit] = useState(false)
   const [requestId] = useState(() => crypto.randomUUID())
+  const [listedId, setListedId] = useState<string>()
   const folder = page?.trail?.at(-1)
   useEffect(() => {
     ref.current?.showModal()
@@ -45,6 +47,7 @@ function Upload({
       })
       if (!r.ok) return report(r.safeMessage)
       if (r.status.revision !== status.revision) return report('账号已变化，请重新选择')
+      setListedId(folderId)
       display(r)
     } catch {
       report('加载失败，请重试')
@@ -58,6 +61,7 @@ function Upload({
   async function upload() {
     if (!isWorkspaceTargetCurrent(target)) return report('项目已切换，请重新选择')
     wait(true)
+    submit(true)
     try {
       const r = await window.cclinkStudio.cloudStorage.command({
         action: 'upload',
@@ -68,6 +72,7 @@ function Upload({
         requestId,
         sourceStamp: source.stamp,
         folderId: custom ? folder?.id : undefined,
+        expectedBinding: custom ? undefined : status.binding,
         connectionId: 'default',
         revision: status.revision,
         workspacePath: root,
@@ -81,6 +86,7 @@ function Upload({
     } catch {
       report('上传请求失败，请检查工作空间')
     } finally {
+      submit(false)
       wait(false)
     }
   }
@@ -90,7 +96,11 @@ function Upload({
     </button>
   )
   return (
-    <dialog ref={ref} className="drive-page drive-dialog" onCancel={close}>
+    <dialog
+      ref={ref}
+      className="drive-page drive-dialog"
+      onCancel={(event) => (submitting ? event.preventDefault() : close())}
+    >
       <h2>上传到 Google Drive</h2>
       <p>
         {filePath}
@@ -140,7 +150,7 @@ function Upload({
           <div className="drive-row">
             {page?.files?.filter((f) => f.mimeType === driveFolder).map(item)}
             {page?.cursor && (
-              <button disabled={busy} onClick={() => void browse(folder?.id, page.cursor)}>
+              <button disabled={busy} onClick={() => void browse(listedId, page.cursor)}>
                 下一页
               </button>
             )}
@@ -167,7 +177,9 @@ function Upload({
       </small>
       {error && <p role="alert">{error}</p>}
       <footer className="drive-row">
-        <button onClick={close}>取消</button>
+        <button disabled={submitting} onClick={close}>
+          取消
+        </button>
         <button
           aria-pressed="true"
           disabled={busy || (custom && !folder)}

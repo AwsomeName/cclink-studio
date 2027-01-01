@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
-import { inspectHandoff } from './codexhost-handoff'
+import { inspectHandoff, inspectHandoffDetail } from './codexhost-handoff'
 import { sessionKey, scopedSessionId } from './codexhost-session-key'
 import { existsSync, readFileSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
@@ -96,7 +96,8 @@ interface Row {
   /** Cached `sessionKey(session)` so matching and listing never re-hash every row. */
   key: string
   inspected?: boolean
-  inspecting?: { signal: AbortSignal }
+  inspecting?: { signal: AbortSignal; done: Promise<string | undefined> }
+  sourceDeleted?: AbortSignal
   inspectAttempts?: number
   /** Set only for a delegated Thread that works in a managed worktree of this project. */
   worktreeCwd?: string
@@ -355,31 +356,169 @@ export class CodexHostThreadDirectory {
           Number(named(b)) - Number(named(a)) ||
           newestFirst(a.session, b.session),
       )
-    for (const row of next.slice(0, limit - pending.length)) {
-      row.inspectAttempts = (row.inspectAttempts ?? 0) + 1
-      const inspection = { signal }
-      row.inspecting = inspection
-      const target = row.session
-      void Promise.resolve()
-        .then(() => inspectHandoff(this.options.client(machineId), target, signal))
-        .then((edge) => {
-          const current = entry.rows.get(target.id)
-          if (current?.inspecting !== inspection) return
-          current.inspecting = undefined
-          if (
-            signal.aborted ||
-            !entry.open ||
-            this.workspaces.get(keyOf(machineId, path)) !== entry
-          )
-            return
-          if (edge) this.attach(current.session, edge)
-          else if (!named(current)) current.inspected = true
-        })
-        .catch(() => {
-          const current = entry.rows.get(target.id)
-          if (current?.inspecting === inspection) current.inspecting = undefined
-        })
+    for (const row of next.slice(0, limit - pending.length))
+      void this.inspectRow(entry, row, signal)
+  }
+
+  private inspectRow(entry: WorkspaceThreads, row: Row, signal: AbortSignal) {
+    if (row.inspecting && !row.inspecting.signal.aborted) return row.inspecting.done
+    row.inspectAttempts = (row.inspectAttempts ?? 0) + 1
+    const target = row.session
+    const done: Promise<string | undefined> = Promise.resolve()
+      .then(() => inspectHandoffDetail(this.options.client(entry.machineId), target, signal))
+      .then((detail) => {
+        const current = entry.rows.get(target.id)
+        if (
+          current?.inspecting?.done !== done ||
+          signal.aborted ||
+          !entry.open ||
+          this.workspaces.get(keyOf(entry.machineId, entry.path)) !== entry
+        )
+          return
+        if (detail) {
+          const named = entry.tree?.handoffs.get(target.id)
+          if (named && named !== detail.sourceThreadId) return
+          if (this.attach(current.session, detail.edge)) return detail.sourceThreadId
+        } else if (!entry.tree?.handoffs.has(target.id)) current.inspected = true
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        const current = entry.rows.get(target.id)
+        if (current?.inspecting?.done === done) current.inspecting = undefined
+      })
+    row.inspecting = { signal, done }
+    return done
+  }
+
+  sourceDeleted(target: CodexHostSessionSummary): boolean {
+    const row = this.workspaces
+      .get(keyOf(target.machineId, target.workspacePath))
+      ?.rows.get(target.id)
+    return !!row?.sourceDeleted && !row.sourceDeleted.aborted
+  }
+
+  /** Opening a segment or refreshing its AI menu must not wait for the background scan.
+   * Read just the verified predecessor, without advancing the user's list cursor. */
+  async inspectSelected(machineId: string, path: string, key: string) {
+    const entry = this.workspaces.get(keyOf(machineId, path))
+    const scope = this.options.handoffSignal?.(machineId)
+    if (!entry?.open || !scope) return
+    const signal = AbortSignal.any([scope, entry.lifetime.signal])
+    // Wait for a cached first page, but never hold the list queue during an inspect/read.
+    if (entry.cursor === undefined) await entry.queue
+    const selected = this.byKey.get(key)
+    if (
+      signal.aborted ||
+      !entry.open ||
+      entry.cursor === undefined ||
+      entry.error ||
+      !selected ||
+      selected.machineId !== machineId ||
+      selected.workspacePath !== path ||
+      selected.worktree ||
+      this.options.isHidden?.(key)
+    )
+      return
+    const id = selected.id
+    const row = entry.rows.get(id)
+    if (!row || (!selected.handoff && !selected.handoffUnavailable)) return
+    const edge = selected.handoff
+    if (
+      edge &&
+      (this.options.isHidden?.(edge.sourceId) ||
+        this.byKey.get(edge.sourceId)?.harness === edge.sourceHarness)
+    )
+      return
+    const current = () =>
+      !signal.aborted && entry.open && !entry.error && !this.options.isHidden?.(key)
+    const client = this.options.client(machineId)
+    if (selected.harness === 'external') {
+      await this.resolveOwner(client, entry, row, signal)
+      if (!current() || entry.rows.get(id) !== row) return
     }
+    if (!Object.hasOwn(CODEXHOST_HARNESS_LABEL, row.session.harness)) return
+    const sourceId = await this.inspectRow(entry, row, signal)
+    // A streaming list update may replace the row while retaining the same inspection.
+    const verified = entry.rows.get(id)?.session.handoff
+    if (!sourceId || !verified || !current() || this.options.isHidden?.(verified.sourceId)) return
+    const source = entry.rows.get(sourceId)
+    if (source) {
+      if (source.session.harness === 'external')
+        await this.resolveOwner(client, entry, source, signal)
+      return
+    }
+
+    const valid = () =>
+      current() &&
+      entry.rows.get(id)?.session.handoff === verified &&
+      !entry.rows.has(sourceId) &&
+      !this.options.isHidden?.(verified.sourceId)
+    const markDeleted = (deleted: boolean) => {
+      if (!valid() || this.sourceDeleted(selected) === deleted) return
+      entry.rows.get(id)!.sourceDeleted = deleted ? signal : undefined
+      this.options.changed(machineId, [id])
+    }
+    let thread: Record<string, unknown>
+    try {
+      thread = record(
+        record(
+          await client.call('thread/read', { threadId: sourceId, includeTurns: false }, { signal }),
+        ).thread,
+      )
+    } catch (error) {
+      markDeleted(threadDeleted(error))
+      return
+    }
+    if (!valid()) return
+    markDeleted(false)
+    const cwd = text(thread.cwd)
+    const external = verified.sourceHarness !== 'codex'
+    if (
+      thread.id !== sourceId ||
+      !cwd ||
+      thread.archived === true ||
+      !isUserThread(thread, false, entry.tree?.parents.get(sourceId)) ||
+      (normalizeCwd(cwd) !== normalizeCwd(path) && !entry.cwds.has(normalizeCwd(cwd))) ||
+      (thread.modelProvider === 'codexhost') !== external
+    )
+      return
+    if (external) {
+      const owner = (await this.queryHarnesses(client, [sourceId], signal)).get(sourceId)
+      if (owner !== verified.sourceHarness || !valid()) return
+      this.harnesses.set(verified.sourceId, owner)
+    }
+    this.mergeListed(entry, sourceId, this.row(entry, thread))
+    this.relate(entry)
+    this.persist()
+    this.options.changed(machineId, [sourceId, id])
+  }
+
+  private async resolveOwner(
+    client: CodexHostClient,
+    entry: WorkspaceThreads,
+    row: Row,
+    signal: AbortSignal,
+  ) {
+    const id = row.session.id
+    const harness = (await this.queryHarnesses(client, [id], signal)).get(id)
+    if (
+      !harness ||
+      signal.aborted ||
+      !entry.open ||
+      entry.rows.get(id) !== row ||
+      this.options.isHidden?.(row.key)
+    )
+      return
+    this.harnesses.set(row.key, harness)
+    row.session = {
+      ...row.session,
+      harness,
+      harnessName: Object.hasOwn(CODEXHOST_HARNESS_LABEL, harness)
+        ? CODEXHOST_HARNESS_LABEL[harness]
+        : harness,
+    }
+    this.indexRow(row)
+    this.options.changed(entry.machineId, [id])
   }
 
   async more(machineId: string, path: string): Promise<CodexHostThreadList> {
@@ -862,6 +1001,7 @@ export class CodexHostThreadDirectory {
   private mergeListed(entry: WorkspaceThreads, id: string, row: Row) {
     const previous = entry.rows.get(id)
     if (previous?.session.harness === row.session.harness) {
+      row.sourceDeleted = previous.sourceDeleted
       row.inspectAttempts = previous.inspectAttempts
       row.inspecting = previous.inspecting
       row.inspected = previous.inspected
@@ -938,7 +1078,13 @@ export class CodexHostThreadDirectory {
     const threads = raw.filter((thread) => {
       const cwd = text(thread['cwd'])
       const id = text(thread['id'])
-      if (!cwd || !id || !isUserThread(thread, false, entry.tree?.parents.get(id))) return false
+      if (
+        !cwd ||
+        !id ||
+        thread.archived === true ||
+        !isUserThread(thread, false, entry.tree?.parents.get(id))
+      )
+        return false
       return normalizeCwd(cwd) === root || entry.hostFilters === true
     })
     await this.readHarnesses(entry, client, threads)
@@ -1143,6 +1289,8 @@ export class CodexHostThreadDirectory {
         parent && parent !== id && !parent.startsWith('client:')
           ? sessionKey({ ...row.session, id: parent })
           : undefined
+      if (row.sourceDeleted && row.session.handoff && this.byKey.has(row.session.handoff.sourceId))
+        row.sourceDeleted = undefined
       const previous = row.session.delegation
       // The tree already rules out a standalone thread, even before inspect verifies its source.
       const unavailable = !row.session.handoff && entry.tree.handoffs.has(id)

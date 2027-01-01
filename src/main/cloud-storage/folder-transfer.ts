@@ -6,7 +6,7 @@ import { match } from './conflicts'
 import { siblings } from './directories'
 import type { DiskBudget } from './disk-budget'
 import { DriveError } from './errors'
-import { inventory, identity, guardTree, metadataRisk, type Entry } from './inventory'
+import { inventory, identity, type Entry } from './inventory'
 import type { Job, Worker } from './job'
 import type { UploadSessions } from './sessions'
 import type { StorageStore } from './store'
@@ -19,9 +19,11 @@ async function folder(
   name: string,
   known?: string,
   create = false,
+  requireNew = false,
 ): Promise<CloudFile> {
   const matches = await w.use((p) => siblings(p, parent, name))
-  if (matches.length > 1) throw new DriveError('conflict', matches.slice(0, 100))
+  if (matches.length > 1 || (requireNew && matches.length))
+    throw new DriveError('conflict', matches.slice(0, 100))
   let id = matches[0]?.id
   if (!id && !known && create) {
     id = (await w.use((p) => p.createFolder(parent, name))).id
@@ -61,9 +63,7 @@ async function tree(
     if (e.directory) {
       const pinned = item.remote ?? (index ? undefined : j.fileId)
       if (verifyOnly && !pinned) throw new DriveError('uncertain')
-      if (!index && !pinned && (await w.use((p) => siblings(p, parent, name))).length)
-        throw new DriveError('conflict')
-      const f = await folder(w, parent, name, pinned, !verifyOnly)
+      const f = await folder(w, parent, name, pinned, !verifyOnly, !index && !pinned)
       w.current()
       dirs.set(e.path, f.id)
       if (!verifyOnly) {
@@ -149,7 +149,8 @@ async function tree(
       try {
         await upload(worker, sessions)
       } catch (e) {
-        if (e instanceof DriveError && e.code === 'quota') worker.save({ committing: false })
+        if (e instanceof DriveError && ['quota', 'session_expired'].includes(e.code))
+          worker.save({ committing: false })
         w.save({ items: { ...counts(), failed: 1 } })
         throw e
       }
@@ -157,7 +158,9 @@ async function tree(
     }
     verified++
     confirmed += child.size
-    w.save({ items: counts(), offset: confirmed })
+    // Walking verified children on resume must not rewind the aggregate
+    // checkpoint and count their bytes a second time in the 24-hour estimate.
+    w.save({ items: counts(), offset: Math.max(confirmed, w.current().offset) })
   }
   if (!verifyOnly) {
     w.save({ items: { total: entries.length, verified, skipped, failed: 0 }, state: 'verifying' })
@@ -196,36 +199,25 @@ export async function transferFolder(
       sessions,
     )
   } else await tree(w, entries, db, sessions)
-  let metadata = false
-  const validate = async () => {
-    if (path) {
-      await verifyArchive(path, j.localPath, entries, w.signal)
-      if ((await inspect(path)).stamp !== w.current().stageStamp)
-        throw new DriveError('archive_invalid')
-    }
-    if (identity(await read(), true) !== identity(entries, true))
-      throw new DriveError('source_changed')
-    metadata = await metadataRisk(j.localPath, entries, w.signal)
-    if (j.moveToTrash && !metadata) {
-      for (const e of entries)
-        if (!e.directory && !(await saved?.(join(j.localPath, e.path))))
-          throw new DriveError('dirty')
-    }
-    if (path) await confirmRemote(w, w.current())
-    else await tree(w, entries, db, sessions, true)
-    return () => guardTree(j.localPath, entries)
+  if (path) {
+    await verifyArchive(path, j.localPath, entries, w.signal)
+    if ((await inspect(path)).stamp !== w.current().stageStamp)
+      throw new DriveError('archive_invalid')
   }
-  const guard = await validate()
-  w.save({
-    state: 'verifying',
-    verified: true,
-    verifiedAt: Date.now(),
-    committed: true,
-    items: { total: entries.length, verified: entries.length, failed: 0, skipped: 0 },
+  if (identity(await read(), true) !== identity(entries, true))
+    throw new DriveError('source_changed')
+  await finishUpload(w, files, saved, check, {
+    entries,
+    async verify() {
+      if (path) await confirmRemote(w, w.current())
+      else await tree(w, entries, db, sessions, true)
+      w.save({
+        state: 'verifying',
+        verified: true,
+        verifiedAt: Date.now(),
+        committed: true,
+        items: { total: entries.length, verified: entries.length, failed: 0, skipped: 0 },
+      })
+    },
   })
-  if (metadata) {
-    w.save({ state: 'done', reason: 'metadata', message: new DriveError('metadata').message })
-    return
-  }
-  await finishUpload(w, files, saved, check, async () => guard)
 }

@@ -2,13 +2,14 @@ import type { AgentConversationState } from '../agent-conversations/conversation
 import MarkdownIt from 'markdown-it'
 import parseBackticks from 'markdown-it/lib/rules_inline/backticks.mjs'
 import type Token from 'markdown-it/lib/token.mjs'
+import { markdownItMath } from '../markdown/markdown-it-math'
 
 export const conversationMarkdown = new MarkdownIt({
   html: false,
   linkify: true,
   breaks: true,
   typographer: false,
-})
+}).use(markdownItMath)
 // Markdown normalizes newlines inside backticks to spaces. Verify the original span
 // at its own parser offset, even if another span has the same displayed command.
 const literalSpans = new WeakSet<Token>()

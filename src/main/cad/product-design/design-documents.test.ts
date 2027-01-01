@@ -164,6 +164,15 @@ it('stops before importing a legacy design with skipped trial records or unaccou
     await expect(convert({ expectedHash: sha(modified) })).rejects.toThrow(/试装/)
     await expect(readFile(target)).rejects.toMatchObject({ code: 'ENOENT' })
   }
+  const misplaced = input.replace(
+    '## 记录',
+    '## 试装反馈\n- 实物试装 · 退回 · 试装-旧件.step · SHA-256 ' +
+      sha(original) +
+      ' · 批次/配件 A\n## 记录',
+  )
+  await writeFile(path, misplaced)
+  await expect(convert({ expectedHash: sha(misplaced) })).rejects.toThrow(/试装/)
+  await expect(readFile(target)).rejects.toMatchObject({ code: 'ENOENT' })
   await writeFile(path, input)
   await writeFile(join(dir, '试装-旧件.step'), original)
   await expect(convert()).rejects.toThrow(/试装/)

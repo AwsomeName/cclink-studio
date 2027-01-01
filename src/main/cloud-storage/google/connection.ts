@@ -8,16 +8,17 @@ import { exchange } from './http'
 import { authorize, type Client } from './oauth'
 import { DriveProvider } from './drive-provider'
 
-const id = 'extension:google-drive:default'
+export const driveCredentialId = 'extension:google-drive:default'
+const id = driveCredentialId
 type Session = { access: string; expires: number; identity: Identity }
-type RecordFields = Client & { refreshToken?: string }
+type RecordFields = Client & { refreshToken?: string; grantId?: string }
 export class Connection {
   private generation = Date.now()
   private session?: Session
   private refreshing?: Promise<Session>
   private lifetime = new AbortController()
   private authorizing?: AbortController
-  private busy = false
+  private busy?: symbol
   private closed = false
   private writing = false
   private offline = false
@@ -68,6 +69,7 @@ export class Connection {
       clientId: record.clientId,
       clientSecret: record.clientSecret,
       refreshToken: record.refreshToken,
+      grantId: record.grantId,
     }
   }
   status(): CloudStatus {
@@ -99,14 +101,22 @@ export class Connection {
       rootId: (identity && rootId) || undefined,
     }
   }
-  private async write(revision: number, { clientId, clientSecret, refreshToken }: RecordFields) {
+  private async write(
+    revision: number,
+    { clientId, clientSecret, refreshToken, grantId }: RecordFields,
+  ) {
     this.check(revision)
     this.writing = true
     try {
       await this.credentials.setCredential({
         id,
         kind: 'generic',
-        fields: { clientId, clientSecret, ...(refreshToken ? { refreshToken } : {}) },
+        fields: {
+          clientId,
+          clientSecret,
+          ...(refreshToken ? { refreshToken } : {}),
+          ...(grantId ? { grantId } : {}),
+        },
       })
     } catch (e) {
       if (
@@ -132,6 +142,7 @@ export class Connection {
     }
     if (input.action === 'disconnect' && this.authorizing && !this.writing) {
       this.authorizing.abort()
+      this.authorizing = undefined
     } else if (this.busy || this.writing) throw new DriveError('busy')
     if (input.action === 'verify') {
       await this.use(async (provider) => {
@@ -142,7 +153,7 @@ export class Connection {
       this.changed()
       return
     }
-    this.busy = true
+    const owner = (this.busy = Symbol())
     try {
       const saved = this.fields()
       if (input.action === 'disconnect') {
@@ -176,7 +187,11 @@ export class Connection {
         if (identity.accountKey !== profile.accountKey) next.rootId = null
         next.accountKey = identity.accountKey
         this.authorizing = undefined
-        await this.write(input.revision, { ...client, refreshToken: token.refresh })
+        await this.write(input.revision, {
+          ...client,
+          refreshToken: token.refresh,
+          grantId: crypto.randomUUID(),
+        })
         session = { access: token.access, expires: token.expires, identity }
       } else if (input.client) {
         if (saved?.refreshToken) throw new DriveError('busy')
@@ -186,9 +201,13 @@ export class Connection {
       this.store.save(next)
       this.session = session
     } finally {
-      this.busy = false
-      this.authorizing = undefined
-      this.changed()
+      // A disconnect can supersede an in-flight login. A late callback must
+      // not clear the next login's cancellation handle.
+      if (this.busy === owner) {
+        this.busy = undefined
+        this.authorizing = undefined
+        this.changed()
+      }
     }
   }
   private async renew(revision: number): Promise<Session> {

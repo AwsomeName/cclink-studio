@@ -31,6 +31,7 @@ function installFixtures(load, home) {
   globalThis.injected = []
   globalThis.media = 0
   globalThis.localTrash = 0
+  globalThis.folderTrash = 0
   globalThis.patches = 0
   const live = join(home, 'fixture.json')
   const folder = 'application/vnd.google-apps.folder'
@@ -59,6 +60,11 @@ function installFixtures(load, home) {
   const save = () => writeFileSync(live, JSON.stringify(state))
   const { all, sessions } = state
   shell.trashItem = async (path) => {
+    if (path === join(home, 'Project-A', 'raw-footage')) {
+      check.equal(++globalThis.folderTrash, 1)
+      renameSync(path, join(home, 'isolated-folder-trash'))
+      return
+    }
     check.equal(path, join(home, 'Project-A', 'disposable.txt'))
     check.equal(++globalThis.localTrash, 1)
     renameSync(path, join(home, 'isolated-trash'))
@@ -358,7 +364,7 @@ try {
   }
   const folderJobs = []
   for (const mode of ['archive', 'tree']) {
-    await rightClick('raw-footage', false, mode)
+    await rightClick('raw-footage', mode === 'tree', mode)
     const name = mode === 'tree' ? /^↑ raw-footage(?!\.)/ : '↑ raw-footage.tar.zst'
     await p
       .locator('.drive-transfers article')
@@ -368,6 +374,7 @@ try {
       .waitFor()
     const job = (await queue()).find((t) => t.folderMode === mode)
     assert.equal(job.state, 'paused')
+    assert(existsSync(raw))
     folderJobs.push(job)
   }
   console.log(
@@ -442,6 +449,7 @@ try {
     const final = (await queue()).find((t) => t.taskId === job.taskId)
     assert.equal(final.verified, true)
     assert.equal(final.items.verified, 5)
+    assert.equal(final.localTrash, job.folderMode === 'tree' ? 'moved' : 'retained')
     await article.getByText('查看目录清单').click()
     await article
       .locator('small')
@@ -450,6 +458,13 @@ try {
       .waitFor()
     await article.getByText('收起清单').click()
   }
+  assert.equal(await s.app.evaluate(() => globalThis.folderTrash), 1)
+  assert(!existsSync(raw))
+  assert.equal(
+    await readFile(join(s.home, 'isolated-folder-trash', 'nested', '片段.txt'), 'utf8'),
+    'frame',
+  )
+  console.log('verified folder moved once after restart, nested content intact')
   await checkPackage(join(s.home, 'archive.tar.zst'))
   const files = JSON.parse(await readFile(join(s.home, 'fixture.json'), 'utf8')).all
   const tree = files.find((f) => f.name === 'raw-footage')

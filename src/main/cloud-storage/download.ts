@@ -126,7 +126,8 @@ async function stream(w: Worker, budget: DiskBudget, file: FileHandle, hash: Has
       await version(w)
       if (!j.offset || attempt) throw new DriveError('range')
       await ownPart(j, file)
-      await budget.reserve(j.taskId, j.ancestor!, j.volume!, BigInt(j.size), w.current)
+      // Reset the checkpoint before truncation. The next pass reserves the full
+      // length after the old prefix has been freed, never counting it twice.
       w.save({ offset: 0, prefixHash: undefined, restarted: j.offset })
       await file.truncate(0)
       hash = createHash('sha256')
@@ -215,7 +216,15 @@ export async function download(w: Worker, budget: DiskBudget) {
     await stream(w, budget, file, hash)
     await file.sync()
     const final = w.save({ state: 'verifying' })
-    const verified = await checksum(w, file)
+    const verified = await checksum(w, file).catch(async (e) => {
+      if (e instanceof DriveError && e.code === 'checksum') {
+        // Retrying an already complete but corrupt prefix would never fetch new bytes.
+        await ownPart(final, file)
+        w.save({ offset: 0, prefixHash: undefined, restarted: final.size })
+        await file.truncate(0)
+      }
+      throw e
+    })
     await version(w)
     await reserve(w, budget)
     if (stamp(verified) !== stamp(await ownPart(final, file)))

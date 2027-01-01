@@ -352,6 +352,7 @@ function CodexHostController({
         .listSessions({
           ref: workspaceRef,
           probeHarnesses: again && probeRequest.refresh ? 'refresh' : true,
+          ...(sessionId && { handoffSessionId: sessionId }),
         })
         .then((result) => {
           if (!current) return
@@ -362,6 +363,16 @@ function CodexHostController({
             return
           }
           setSupported(result.value.canHandoff === true)
+          // A previous invalidation may have landed while this view was disconnected.
+          if (again && probeRequest.refresh && sessionId && result.value.canHandoff) {
+            const store = useCodexHostSessionStore.getState()
+            const listed = codexHostWorkspaceEntry(store, workspaceRef)?.data?.sessions.find(
+              (row) => row.id === sessionId,
+            )
+            if (listed?.handoffUnavailable) void store.loadWorkspace(workspaceRef, true)
+            if (store.views[sessionId]?.session.handoffUnavailable)
+              void store.loadSession(sessionId)
+          }
           setHandoffUnsettled(
             result.value.canHandoff === false && !(online && liveLink.current === 'online'),
           )
@@ -1151,7 +1162,9 @@ function CodexHostController({
     notices.push({
       id: 'missing-segment',
       tone: 'info',
-      title: '原段不可见或尚未加载，可在项目会话中加载更早记录。',
+      title: session.handoffSourceDeleted
+        ? '原段已删除，只能从当前段已完成的轮次交接。'
+        : '原段不可见或尚未加载，可刷新远端算力位或在项目会话中加载更早记录。',
     })
   if (handoff && sessionId) {
     const name = CODEXHOST_HARNESS_LABEL[handoff.input.target]

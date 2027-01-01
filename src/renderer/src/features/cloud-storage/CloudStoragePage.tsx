@@ -106,7 +106,10 @@ function Browser({
     wait(true)
     report('')
     choose([])
-    if (!cursor) display(undefined)
+    if (!cursor) {
+      confirmTrash(undefined)
+      display(undefined)
+    }
     try {
       const result = await window.cclinkStudio.cloudStorage.query(
         searching

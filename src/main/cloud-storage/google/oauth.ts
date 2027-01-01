@@ -81,8 +81,12 @@ export async function authorize(client: Client, signal: AbortSignal, timeout = 1
       },
       combined,
     )
+    combined.throwIfAborted()
     if (!result.refresh) throw new DriveError('auth')
     return { ...result, refresh: result.refresh }
+  } catch (error) {
+    if (combined.aborted) throw new DriveError(signal.aborted ? 'cancelled' : 'timeout')
+    throw error
   } finally {
     clearTimeout(timer)
     abort.abort()

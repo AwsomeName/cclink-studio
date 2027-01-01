@@ -3,7 +3,7 @@ import { randomUUID, createHash } from 'node:crypto'
 import { inventory } from './inventory'
 import { archiveAvailable } from './archive'
 import { realpath, lstat } from 'node:fs/promises'
-import { dirname, basename, resolve, relative, isAbsolute } from 'node:path'
+import { dirname, basename, resolve, relative, isAbsolute, sep } from 'node:path'
 import { driveFolder, type TransferInput } from '../../shared/cloud-storage'
 import type { FileAccessContext, FileService } from '../fs/file-service'
 import { workspaceDirectoryIdentity } from '../workspace/workspace-output'
@@ -30,7 +30,10 @@ export async function source(
     const s = await lstat(path, { bigint: true })
     await files.withAccess(access, async () => {
       const rel = relative(root, path)
-      if (access.rendererId !== undefined && (rel.startsWith('../') || isAbsolute(rel)))
+      if (
+        access.rendererId !== undefined &&
+        (rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel))
+      )
         files.assertPickedFiles(root, [path])
       if (s.isDirectory()) await files.assertReadableDirectory(path)
       else await files.assertReadableFile(path)
@@ -66,7 +69,7 @@ export async function prepareTransfer(
       job,
       apply: async () => {
         check()
-        return queue.control(job, input.operation)
+        return queue.control(job, input.operation, check, signal)
       },
     }
   }
@@ -159,6 +162,8 @@ export async function prepareTransfer(
   const name = uploadName(path, policy === 'copy') + (folderMode === 'archive' ? '.tar.zst' : '')
   const parent = input.folderId ?? db.binding(root, directory, account)
   if (!parent) throw new DriveError('unbound')
+  if ('expectedBinding' in input && !input.folderId && parent !== input.expectedBinding)
+    throw new DriveError('stale')
   const { folder, found } = await auth.use(async (p) => {
     check()
     const destination = await p.stat(parent)

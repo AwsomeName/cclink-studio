@@ -310,6 +310,10 @@ export class ProductDesignService {
       // The history reader only extracts "- " bullets in the first record section.
       // Never silently drop a trial from another section or a reformatted list.
       const recordText = sections[1] ?? body
+      // Free-form goals can mention a receipt. A structured receipt or result
+      // outside the record section must never be silently discarded.
+      if (sections.length === 2 && /试装件凭据\s*\{|实物试装\s*·/.test(sections[0]))
+        throw Error('试装记录位于记录区之外，请核对旧文件')
       const receipts = recordText.match(/试装件凭据/g)?.length ?? 0
       const outcomes = recordText.match(/实物试装\s*·/g)?.length ?? 0
       if (

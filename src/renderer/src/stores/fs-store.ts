@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { reconcileManuscriptDestination } from '../features/writing/documents'
 import type { AppSettings } from '../../../shared/ipc/settings'
 import type { FsCopyEntryResult, FsDirEntry, FsSearchWorkspaceResult } from '../../../shared/ipc/fs'
 import {
@@ -617,6 +618,7 @@ async function createTreeEntry(
     if (kind === 'directory') await fs.mkdir(path)
     else await fs.createFile(path)
     if (!current()) return
+    reconcileManuscriptDestination(root, path)
     await get().refreshDir(parent)
     if (!current()) return
     set({ operationError: null })
@@ -1373,6 +1375,8 @@ export const useFsStore = create<FsState>((set, get) => ({
         })
       }
       if (!current()) return null
+      for (const copy of batch?.copied ?? [result])
+        reconcileManuscriptDestination(workspacePath, copy.destinationPath)
       set((state) => {
         const expandedPaths =
           targetDirectory === workspacePath || state.expandedPaths.includes(targetDirectory)

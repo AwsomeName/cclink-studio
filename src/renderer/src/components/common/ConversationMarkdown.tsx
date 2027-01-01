@@ -1,5 +1,5 @@
 import { DocumentTitle } from '../../features/agent-conversations/conversation-documents'
-import type { ReactNode } from 'react'
+import { useCallback, type ReactNode } from 'react'
 import { decodeFileLinkPath } from '@shared/remote-file-path'
 import type Token from 'markdown-it/lib/token.mjs'
 import {
@@ -7,6 +7,7 @@ import {
   normalizeHttpUrl,
 } from '../../features/browser/browser-link-navigation'
 import { copyMarkdownCode } from '../../features/markdown/copy-markdown-code'
+import { renderMarkdownMath } from '../../features/markdown/markdown-math-render'
 import { MessageImageCard } from './MessageImageCard'
 import { IconClipboard } from './Icons'
 import {
@@ -92,19 +93,18 @@ export function markdownPreviewText(source: string): string {
     {},
   )
   const text = tokens.flatMap((token) => collectTokenText(token)).join(' ')
-  return text
-    .replace(/[*~`]{2,}/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
+  return text.replace(/\s+/g, ' ').trim()
 }
 
 function collectTokenText(token: Token): string[] {
   if (token.type === 'image') return token.content ? [`图片：${token.content}`] : []
   if (token.children?.length) return token.children.flatMap((child) => collectTokenText(child))
-  return token.content ? [token.content] : []
+  if (token.type === 'math_inline' || token.type === 'math_display') return [token.content]
+  return token.content ? [token.content.replace(/[*~`]{2,}/g, ' ')] : []
 }
 
 interface ConversationMarkdownRenderOptions {
+  inLink?: boolean
   onOpenImagePath?: (path: string) => void
   commands?: ReturnType<typeof inlineCommands>
   resolveLocalLink?: (href: string) => (() => void) | undefined
@@ -131,7 +131,13 @@ function renderTokens(tokens: Token[], options: ConversationMarkdownRenderOption
       const closeIndex = findMatchingClose(tokens, index)
       const childOptions =
         token.type === 'link_open'
-          ? { ...options, onOpenFilePath: undefined, partLinkEnv: undefined, commands: undefined }
+          ? {
+              ...options,
+              inLink: true,
+              onOpenFilePath: undefined,
+              partLinkEnv: undefined,
+              commands: undefined,
+            }
           : options
       const nested = tokens.slice(index + 1, closeIndex)
       if (token.type === 'link_open' && nested.some((child) => child.type === 'image')) {
@@ -319,6 +325,22 @@ function renderLeafToken(
   options: ConversationMarkdownRenderOptions,
 ): ReactNode {
   switch (token.type) {
+    case 'math_pending':
+      return (
+        <span key={key} style={{ whiteSpace: 'pre-wrap' }}>
+          {token.content}
+        </span>
+      )
+    case 'math_inline':
+    case 'math_display':
+      return (
+        <ConversationMath
+          key={key}
+          source={token.content}
+          display={token.type === 'math_display'}
+          inLink={options.inLink}
+        />
+      )
     case 'text': {
       return renderProse(token.content, key, options)
     }
@@ -395,6 +417,52 @@ function renderLeafToken(
     default:
       return token.content || null
   }
+}
+
+function ConversationMath({
+  source,
+  display,
+  inLink,
+}: {
+  source: string
+  display: boolean
+  inLink?: boolean
+}): React.ReactElement {
+  // SSR and the first paint show escaped TeX. React detaches the ref on source
+  // changes, so a late import cannot replace a newer streamed formula.
+  const mount = useCallback(
+    (host: HTMLSpanElement | null) => {
+      if (!host) return
+      let active = true
+      void renderMarkdownMath(source, display).then((result) => {
+        if (active) host.replaceChildren(result)
+      })
+      return () => {
+        active = false
+      }
+    },
+    [source, display],
+  )
+
+  return (
+    <span className={display ? 'conversation-math-display' : 'conversation-math-inline'}>
+      <span className="conversation-math-content" ref={mount}>
+        {source}
+      </span>
+      {display && !inLink && (
+        <button
+          type="button"
+          className="conversation-markdown-code-copy"
+          onClick={() => void copyMarkdownCode(source, '公式源码已复制')}
+          title="复制源码"
+          aria-label="复制源码"
+        >
+          <IconClipboard size={12} />
+          <span>复制源码</span>
+        </button>
+      )}
+    </span>
+  )
 }
 
 function ConversationCodeBlock({

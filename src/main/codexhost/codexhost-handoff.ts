@@ -27,6 +27,10 @@ export function handoffOf(
   value: unknown,
   target: CodexHostSessionSummary,
 ): CodexHostHandoff | undefined {
+  return handoffDetail(value, target)?.edge
+}
+
+function handoffDetail(value: unknown, target: CodexHostSessionSummary) {
   const data = metadata.safeParse(value).data
   if (
     !data ||
@@ -39,12 +43,15 @@ export function handoffOf(
   )
     return
   return {
-    sourceId: sessionKey({ ...target, id: data.sourceThreadId }),
-    sourceHarness: data.sourceHarnessId,
-    boundary: data.boundaryTurnNumber,
-    included: data.includedTurnNumbers.length,
-    omitted: data.omittedTurns,
-    createdAt: data.createdAtMs,
+    sourceThreadId: data.sourceThreadId,
+    edge: {
+      sourceId: sessionKey({ ...target, id: data.sourceThreadId }),
+      sourceHarness: data.sourceHarnessId,
+      boundary: data.boundaryTurnNumber,
+      included: data.includedTurnNumbers.length,
+      omitted: data.omittedTurns,
+      createdAt: data.createdAtMs,
+    },
   }
 }
 
@@ -53,11 +60,20 @@ export async function inspectHandoff(
   target: CodexHostSessionSummary,
   signal?: AbortSignal,
 ) {
+  return (await inspectHandoffDetail(client, target, signal))?.edge
+}
+
+/** Keep the raw id local to the read that verifies the predecessor. */
+export async function inspectHandoffDetail(
+  client: CodexHostClient,
+  target: CodexHostSessionSummary,
+  signal?: AbortSignal,
+) {
   const info = record(
     await client.call('codexhost/thread/inspect', { threadId: target.id }, { signal }),
   )
   if ((info.harnessId ?? 'codex') !== target.harness) return
-  return handoffOf(info.handoff, target)
+  return handoffDetail(info.handoff, target)
 }
 
 const history = z.object({

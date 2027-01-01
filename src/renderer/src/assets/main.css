@@ -8772,6 +8772,54 @@ summary.agent-panel-activity-heading {
   scrollbar-width: thin;
 }
 
+.conversation-math-inline,
+.conversation-math-display {
+  color: inherit;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.conversation-math-display {
+  position: relative;
+  display: block;
+  max-width: 100%;
+  margin: 0.75em 0;
+  text-align: center;
+}
+
+.conversation-math-display > .conversation-math-content {
+  display: block;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  padding-block: 0.25em;
+  padding-inline: 2px;
+}
+
+.conversation-math-display .katex-display {
+  min-width: max-content;
+  margin: 0;
+}
+
+.conversation-math-display > .conversation-markdown-code-copy {
+  position: absolute;
+  top: 0;
+  right: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.conversation-math-display:is(:hover, :focus-within) > .conversation-markdown-code-copy {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.markdown-math-error {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-decoration: underline dotted var(--error-color, #f48771);
+  text-underline-offset: 0.2em;
+}
+
 .conversation-markdown-code-block {
   position: relative;
   max-width: 100%;

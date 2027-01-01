@@ -3,7 +3,7 @@ import { expect, it } from 'vitest'
 import {
   documentList,
   isManuscript,
-  moveManuscripts,
+  reconcileManuscriptDestination,
   rememberManuscript,
   hideManuscript,
 } from './documents'
@@ -13,6 +13,14 @@ import {
   editableBoundText,
   useBoundTab,
 } from '../agent-conversations/bound-tab-context'
+function moveManuscripts(
+  root: string,
+  from: string,
+  to: string,
+  operationId = crypto.randomUUID(),
+) {
+  reconcileManuscriptDestination(root, to, { from, operationId })
+}
 it('keeps file identity after a folder move, removal and explicit reassignment, scoped by workspace', async () => {
   const a = await rememberManuscript('/a', '/a/d/稿.md')
   expect(isManuscript('old.work.md')).toBe(false)
@@ -65,4 +73,38 @@ it('keeps a displaced writing conversation for reassignment without binding it t
   moveManuscripts(root, old.path, root + '/c.md')
   expect((await rememberManuscript(root, root + '/original.md', old.id)).id).toBe(old.id)
   expect((await rememberManuscript(root, root + '/c.md')).id).toBe(moved.id)
+})
+
+it('does not let an ordinary file moved onto a missing manuscript inherit the old conversation', async () => {
+  const root = '/reuse'
+  const old = await rememberManuscript(root, root + '/稿.md')
+  moveManuscripts(root, root + '/普通文件.md', old.path)
+  const fresh = await rememberManuscript(root, old.path)
+  expect(fresh.id).not.toBe(old.id)
+  expect(documentList(root).find((r) => r.id === old.id)?.detached).toBe(true)
+  expect((await rememberManuscript(root, root + '/找回.md', old.id)).id).toBe(old.id)
+})
+
+it('only transfers known manuscripts when a folder replaces missing paths', async () => {
+  const root = '/folder-reuse'
+  const moved = await rememberManuscript(root, root + '/新目录/甲.md')
+  const old = await rememberManuscript(root, root + '/旧目录/乙.md')
+  const neighbor = await rememberManuscript(root, root + '/旧目录2/乙.md')
+  moveManuscripts(root, root + '/新目录', root + '/旧目录')
+  expect((await rememberManuscript(root, old.path)).id).not.toBe(old.id)
+  expect((await rememberManuscript(root, root + '/旧目录/甲.md')).id).toBe(moved.id)
+  expect((await rememberManuscript(root, neighbor.path)).id).toBe(neighbor.id)
+})
+
+it('preserves the moved conversation across journal replay but detaches on a fresh creation', async () => {
+  const root = '/replayed'
+  const path = root + '/new.md'
+  const old = await rememberManuscript(root, root + '/old.md')
+  const operationId = crypto.randomUUID()
+  moveManuscripts(root, old.path, path, operationId)
+  expect((await rememberManuscript(root, path)).id).toBe(old.id)
+  moveManuscripts(root, old.path, path, operationId)
+  expect((await rememberManuscript(root, path)).id).toBe(old.id)
+  reconcileManuscriptDestination(root, path)
+  expect((await rememberManuscript(root, path)).id).not.toBe(old.id)
 })

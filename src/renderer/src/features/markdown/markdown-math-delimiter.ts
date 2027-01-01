@@ -35,3 +35,14 @@ export function isTypedInlineMathBody(body: string, following: string): boolean 
     (!/^\p{Nd}/u.test(body) || /[+*/=^_<>-]\s*[^\s+*/=^_<>-]|\\[a-zA-Z]+/.test(body))
   )
 }
+
+// Both Tiptap and markdown-it pass the unescaped source starting at the opener.
+export function matchDollarMath(src: string) {
+  const display = src.startsWith('$$')
+  const match = display
+    ? /^\$\$((?:\\[\s\S]|(?!\$\$)[^\\])*?)\$\$/.exec(src)
+    : /^\$(?!\$|\s)((?:\\[^\n]|[^$`\n\\])+?)\$(?!\$)/.exec(src)
+  if (!match || !match[1].trim()) return
+  if (!display && !isInlineMathBody(match[1], src.charAt(match[0].length))) return
+  return { raw: match[0], text: match[1], display }
+}

@@ -86,3 +86,27 @@ it('classifies binding as a write and performs it without approval in full acces
     await f.close()
   }
 })
+
+it.each(['disabled', 'aborted'])('revokes unexecuted binding snapshots when %s', async (reason) => {
+  const f = await fixture()
+  try {
+    const mod = cloudStorageModule(() => f.service)
+    const controller = new AbortController()
+    const ctx: ToolExecutionContext = {
+      conversationId: 'chat',
+      agentRunId: 'turn',
+      abortSignal: controller.signal,
+      sessionEndSignal: new AbortController().signal,
+      trustedWorkspace: { kind: 'local', rootPath: f.root, workspaceKey: f.root },
+    }
+    const args = { folderId: 'external', requestId: crypto.randomUUID() }
+    const bind = vi.spyOn(f.service, 'bind')
+    await mod.getExecutionPolicy?.('drive_bind', args, ctx)
+    if (reason === 'disabled') await mod.onDisabled?.()
+    else controller.abort()
+    expect(await mod.execute('drive_bind', args, ctx)).toMatchObject({ code: 'stale' })
+    expect(bind).not.toHaveBeenCalled()
+  } finally {
+    await f.close()
+  }
+})

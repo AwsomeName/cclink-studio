@@ -23,6 +23,7 @@ it('updates one writable id, skips without verification and pins a timestamped c
     const duplicate = { ...f.server.files.get(first.fileId!)!, id: 'duplicate' }
     f.server.files.set('duplicate', duplicate)
     await expect(f.start()).rejects.toThrow('conflict')
+    await expect(f.start('skip')).rejects.toThrow('conflict')
   } finally {
     await f.close()
   }
@@ -37,6 +38,24 @@ it('detects a second machine creating the same name at commit', async () => {
     expect(await f.wait(await f.start(), 'needs_verification')).toMatchObject({
       reason: 'conflict',
     })
+  } finally {
+    await f.close()
+  }
+})
+
+it('stops before the last update chunk if another client changed the version', async () => {
+  const f = await setup()
+  try {
+    const first = await f.wait(await f.start(), 'done')
+    writeFileSync(f.path, Buffer.alloc(16777217, 7))
+    f.server.put.mockImplementationOnce(() => {
+      f.server.files.get(first.fileId!)!.version = '99'
+      return undefined
+    })
+    const next = await f.wait(await f.start(), 'blocked')
+    expect(next).toMatchObject({ reason: 'conflict', verified: false, localTrash: 'retained' })
+    expect(f.server.put).toHaveBeenCalledTimes(2)
+    expect(f.server.files.get(first.fileId!)!.version).toBe('99')
   } finally {
     await f.close()
   }
