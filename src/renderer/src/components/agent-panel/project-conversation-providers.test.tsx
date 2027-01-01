@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { SKIP_QUESTION_REPLY } from '../../features/agent-conversations/question-skip'
 import { composerHandleOf } from '../../features/agent-composer/composer-handle'
 import * as React from 'react'
 import { act } from 'react'
@@ -28,6 +29,7 @@ import { composerCommandTarget } from '../../features/shortcuts/use-shortcut-rou
 import { remoteAgentComposerKey } from '../../features/cclink-remote/remote-message-queue-state'
 import { RemoteAgentController } from '../../features/cclink-remote/remote-agent-controller'
 import { useRemoteWorkspaceStatus } from '../../features/workspace-open/use-remote-workspace-status'
+import { useToastStore } from '../common/Toast'
 import { AgentPanel } from './AgentPanel'
 
 // Exercise both real routes, including provider projection, shortcuts' DOM targets and toolbar.
@@ -675,6 +677,241 @@ it('leaves the selected session and the next draft alone when session creation f
   expect(composerHandleOf(host.querySelector('.agent-input'))!.value).toBe('keep me')
 })
 
+async function showQuestion(transport: 'cclink' | 'codexhost', multiple = true) {
+  const workspace = { ...ref, transport }
+  const choices = ['历史', '现状']
+  let reject!: () => void
+  const respond = vi.fn().mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        reject = () =>
+          resolve({
+            success: false,
+            error: transport === 'cclink' ? '重试' : { message: '重试' },
+          })
+      }),
+  )
+  if (transport === 'codexhost') {
+    Object.assign(window.cclinkStudio.codexHostWorkspace, {
+      respond,
+      readSession: async () =>
+        ok({
+          session: summary('a'),
+          turns: [],
+          epoch: 'test',
+          interactions: [
+            {
+              requestId: 'r',
+              epoch: 'test',
+              title: '范围',
+              turnId: 'current',
+              actions: [],
+              questions: [{ id: 'focus', prompt: '分析范围', choices, multiple, freeText: true }],
+            },
+          ],
+        }),
+    })
+    await show(workspace)
+    await act(async () => useCodexHostSessionStore.getState().select(workspace, 'a'))
+  } else {
+    Object.assign(window.cclinkStudio, { cclink: { answerQuestion: respond } })
+    useCclinkStore.setState({
+      session: { ...useCclinkStore.getState().session, loggedIn: true },
+      activeSessionsRef: workspace,
+      selectedSessionId: 'a',
+      sessions: [
+        {
+          id: 'a',
+          name: 'a',
+          serverId: workspace.endpointId,
+          workspaceId: workspace.workspaceId,
+          workspacePath: workspace.path,
+          status: 'active',
+          createdAt: 1,
+          updatedAt: 1,
+          contextUsage: 0,
+          messageCount: 1,
+        },
+      ],
+      messages: {
+        [remoteAgentComposerKey(workspace, 'a')]: [
+          {
+            type: 'userQuestion',
+            id: 'q',
+            requestId: 'r',
+            toolUseId: 'tool',
+            timestamp: 1,
+            questions: [
+              {
+                id: 'focus',
+                question: '分析范围',
+                multiSelect: true,
+                options: choices.map((label) => ({ label })),
+              },
+            ],
+          },
+        ],
+      },
+    })
+    await show(workspace)
+  }
+  const boxes = () =>
+    Array.from(host.querySelectorAll<HTMLInputElement>('.agent-question-card input[type=checkbox]'))
+  const button = () => host.querySelector<HTMLButtonElement>('.agent-question-card button')!
+
+  return { workspace, choices, respond, reject: () => reject(), boxes, button }
+}
+
+it.each(['codexhost', 'cclink'] as const)(
+  'keeps an acknowledged %s skip locked while a stale snapshot still shows the card',
+  async (transport) => {
+    const { workspace, respond } = await showQuestion(transport)
+    respond.mockResolvedValue(ok(null))
+    if (transport === 'cclink') {
+      const messages = useCclinkStore.getState().messages[remoteAgentComposerKey(workspace, 'a')]
+      Object.assign(window.cclinkStudio.cclink, {
+        listMessages: async () => structuredClone(messages),
+      })
+    }
+    await act(async () => host.querySelector<HTMLButtonElement>('.agent-question-skip')!.click())
+    expect(host.querySelector('.agent-question-card button:enabled')).toBeNull()
+    expect(respond).toHaveBeenCalledTimes(1)
+    if (transport === 'codexhost') {
+      const state = useCodexHostSessionStore.getState()
+      const view = structuredClone(state.views.a)
+      view.interactions[0]!.turnId = 'next'
+      Object.assign(window.cclinkStudio.codexHostWorkspace, { readSession: async () => ok(view) })
+      await act(async () => state.loadSession('a'))
+      expect(host.querySelector<HTMLButtonElement>('.agent-question-skip')!.disabled).toBe(false)
+    }
+  },
+)
+
+it('does not announce a late CCLink skip after its pinned chat unmounts', async () => {
+  const { workspace, respond } = await showQuestion('cclink')
+  const key = remoteAgentComposerKey(workspace, 'a')
+  const [message] = useCclinkStore.getState().messages[key]
+  let accept!: () => void
+  respond.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        accept = () => resolve({ success: true })
+      }),
+  )
+  Object.assign(window.cclinkStudio.cclink, { listMessages: async () => [message] })
+  await act(async () =>
+    root.render(
+      <>
+        <WorkspaceStatus />
+        <RemoteAgentController
+          workspaceRef={workspace}
+          variant="center"
+          workspaceGeneration={useWorkspaceStore.getState().generation}
+          sessionId="a"
+        />
+      </>,
+    ),
+  )
+  await act(async () => host.querySelector<HTMLButtonElement>('.agent-question-skip')!.click())
+  await act(async () => root.render(null))
+  useToastStore.getState().dismiss()
+  Object.assign(window.cclinkStudio.cclink, {
+    listMessages: async () => [{ ...message, answered: true }],
+  })
+  await act(async () => accept())
+  expect(useCclinkStore.getState().messages[key][0]).toMatchObject({ answered: true })
+  expect(useToastStore.getState().visible).toBe(false)
+})
+
+it('keeps typed CodexHost text local on skip and allows normal submission after a rejection', async () => {
+  const { respond, reject, button } = await showQuestion('codexhost', false)
+  const input = host.querySelector<HTMLInputElement>('.agent-question-item input')!
+  const select = host.querySelector<HTMLSelectElement>('.agent-question-item select')!
+  await act(async () => {
+    select.value = '现状'
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+      input,
+      '未提交的草稿',
+    )
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(select.value).toBe('')
+  await act(async () => host.querySelector<HTMLButtonElement>('.agent-question-skip')!.click())
+  expect(respond.mock.calls[0][0].answers).toEqual({ focus: [SKIP_QUESTION_REPLY] })
+  await act(async () => reject())
+  expect(input.value).toBe('未提交的草稿')
+  await act(async () => button().click())
+  expect(respond.mock.calls[1][0].answers).toEqual({ focus: ['未提交的草稿'] })
+  await act(async () => reject())
+})
+
+it.each(['codexhost', 'cclink'] as const)(
+  'skips a pending %s question once, ignoring drafts and waiting for confirmation',
+  async (transport) => {
+    const { respond, reject, boxes, button } = await showQuestion(transport)
+    const skip = () => host.querySelector<HTMLButtonElement>('.agent-question-skip')!
+    expect(button().disabled).toBe(true)
+    expect(skip().disabled).toBe(false)
+    await act(async () => {
+      skip().click()
+      skip().click()
+    })
+    expect(respond).toHaveBeenCalledTimes(1)
+    expect(skip().disabled).toBe(true)
+    expect(skip().textContent).toBe('跳过中…')
+    expect(host.textContent).toContain('等待 Agent 确认…')
+    expect(button().disabled).toBe(true)
+    expect(boxes()[0].disabled).toBe(true)
+    expect(host.textContent).not.toContain('已跳过')
+    await act(async () => reject())
+    expect(host.querySelector('.agent-question-error')?.textContent).toBe('重试')
+    await act(async () => boxes()[0].click())
+    expect(button().disabled).toBe(false)
+    await act(async () => skip().click())
+    await act(async () => reject())
+    expect(boxes()[0].checked).toBe(true)
+    expect(skip().disabled).toBe(false)
+    expect(respond).toHaveBeenCalledTimes(2)
+    for (const [request] of respond.mock.calls) {
+      expect(request).toMatchObject({
+        sessionId: 'a',
+        requestId: 'r',
+        ...(transport === 'codexhost'
+          ? { epoch: 'test', actionId: 'answer', questionTurnId: 'current' }
+          : { toolUseId: 'tool', currentTurnOnly: true }),
+      })
+      expect(request.answers).toEqual({
+        focus: transport === 'codexhost' ? [SKIP_QUESTION_REPLY] : SKIP_QUESTION_REPLY,
+      })
+    }
+    expect(SKIP_QUESTION_REPLY).toContain('继续执行')
+    expect(SKIP_QUESTION_REPLY).toContain('不代表授权')
+    if (transport === 'codexhost') {
+      Object.assign(window.cclinkStudio.codexHostWorkspace, {
+        readSession: async () =>
+          ok({ session: summary('a'), turns: [], interactions: [], epoch: 'test' }),
+      })
+      respond.mockResolvedValueOnce(ok(null))
+    } else {
+      const workspace = { ...ref, transport }
+      const [message] = useCclinkStore.getState().messages[remoteAgentComposerKey(workspace, 'a')]
+      Object.assign(window.cclinkStudio.cclink, {
+        listMessages: async () => [{ ...message, answered: true, status: 'resolved' }],
+      })
+      respond.mockResolvedValueOnce({ success: true })
+    }
+    await act(async () => skip().click())
+    expect(skip()).toBeNull()
+    if (transport === 'cclink') {
+      expect(host.textContent).toContain('已跳过')
+      expect(boxes()).toHaveLength(0)
+    }
+  },
+)
+
 it.each([
   ['cclink', 'refresh'],
   ['codexhost', 'refresh'],
@@ -683,87 +920,7 @@ it.each([
 ] as const)(
   'checks %s question isolation and submission through %s',
   async (transport, scenario) => {
-    const workspace = { ...ref, transport }
-    const choices = ['历史', '现状']
-    let reject!: () => void
-    const respond = vi.fn().mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          reject = () =>
-            resolve({
-              success: false,
-              error: transport === 'cclink' ? '重试' : { message: '重试' },
-            })
-        }),
-    )
-    if (transport === 'codexhost') {
-      Object.assign(window.cclinkStudio.codexHostWorkspace, {
-        respond,
-        readSession: async () =>
-          ok({
-            session: summary('a'),
-            turns: [],
-            epoch: 'test',
-            interactions: [
-              {
-                requestId: 'r',
-                epoch: 'test',
-                title: '范围',
-                actions: [],
-                questions: [{ id: 'focus', prompt: '分析范围', choices, multiple: true }],
-              },
-            ],
-          }),
-      })
-      await show(workspace)
-      await act(async () => useCodexHostSessionStore.getState().select(workspace, 'a'))
-    } else {
-      Object.assign(window.cclinkStudio, { cclink: { answerQuestion: respond } })
-      useCclinkStore.setState({
-        session: { ...useCclinkStore.getState().session, loggedIn: true },
-        activeSessionsRef: workspace,
-        selectedSessionId: 'a',
-        sessions: [
-          {
-            id: 'a',
-            name: 'a',
-            serverId: workspace.endpointId,
-            workspaceId: workspace.workspaceId,
-            workspacePath: workspace.path,
-            status: 'active',
-            createdAt: 1,
-            updatedAt: 1,
-            contextUsage: 0,
-            messageCount: 1,
-          },
-        ],
-        messages: {
-          [remoteAgentComposerKey(workspace, 'a')]: [
-            {
-              type: 'userQuestion',
-              id: 'q',
-              requestId: 'r',
-              toolUseId: 'tool',
-              timestamp: 1,
-              questions: [
-                {
-                  id: 'focus',
-                  question: '分析范围',
-                  multiSelect: true,
-                  options: choices.map((label) => ({ label })),
-                },
-              ],
-            },
-          ],
-        },
-      })
-      await show(workspace)
-    }
-    const boxes = () =>
-      Array.from(
-        host.querySelectorAll<HTMLInputElement>('.agent-question-card input[type=checkbox]'),
-      )
-    const button = () => host.querySelector<HTMLButtonElement>('.agent-question-card button')!
+    const { workspace, choices, respond, reject, boxes, button } = await showQuestion(transport)
     expect(boxes()).toHaveLength(2)
     await act(async () => boxes()[0].click())
     expect(boxes().map((box) => box.checked)).toEqual([true, false])
@@ -946,6 +1103,7 @@ it('isolates answers to identically numbered CCLink questions and disables offli
   expect(select().value).toBe('')
   await act(async () => useCclinkStore.setState({ realtime: { state: 'offline' } }))
   expect(select().disabled).toBe(true)
+  expect(host.querySelector<HTMLButtonElement>('.agent-question-skip')!.disabled).toBe(true)
   expect(host.querySelector('.agent-panel-status')?.textContent).toContain('离线')
   expect(host.querySelector<HTMLButtonElement>('[data-agent-action=send]')?.disabled).toBe(true)
 })

@@ -1234,7 +1234,11 @@ describe('WorkspaceStateService', () => {
       () => service.ensurePersonalSpace(),
       () => service.initializePersonalSpace(),
       () => service.ensureDefaultWorkspace(),
-      () => service.connectCompanySpace({ initializeName: 'test' }, async () => {}),
+      () =>
+        service.prepareCompanySpace(
+          { initializeName: 'test', expectedCompany: null },
+          async () => {},
+        ),
       () => service.setSection(null, 'layout', { activePanel: 'files' }),
       ...(['settings', 'hub', 'hosts', 'personal', 'company'] as const).map(
         (role) => () => service.resolveFixedSpace(role),
@@ -4162,6 +4166,267 @@ describe('permanent conversation deletion', () => {
     conversationHistoryMutation: { type: 'delete-conversation' as const, conversationId: 'b' },
   }
   const removed = { ...initial, conversationOrder: ['a'], conversations: {} }
+
+  it('checks the active owner, project, references, archive stamp, sizes and retries failed unlinks', async () => {
+    const refs = new Set<string>()
+    const checks = {
+      owner: () => ownerKey,
+      references: async () => refs,
+      bot: (id: string) => id === 'a',
+      busy: () => false,
+    }
+    service = new WorkspaceStateService(undefined, checks)
+    await service.loadState()
+    await service.setActiveLocalWorkspace(workspaceA)
+    const activation = service.getActivation()
+    const saved = {
+      ...initial,
+      conversations: { ...initial.conversations, b: { ...initial.conversations.b, archivedAt: 1 } },
+    }
+    const save = (value: unknown) =>
+      service.setSection(workspaceA, 'agentConversations', value, ownerKey)
+    await save(initial)
+    await save(saved)
+    const inspect = () => service.inspectArchived(activation, ownerKey, ['a', 'b', 'elsewhere'])
+    const rows = await inspect()
+    expect(rows.map((r) => r.id)).toEqual(['a', 'b'])
+    expect(rows[0]?.blocked).toBe('bot')
+    const dir = service['getProjectConversationsDirPath'](workspaceA, ownerKey)
+    const path = conversationBodyStore.conversationFilePath(dir, 'b')
+    expect(rows[1]?.bytes).toBe((await stat(path)).size + (await stat(path + '.bak')).size)
+    await rename(path, path + '.hidden')
+    expect((await inspect())[1]?.bytes).toBeNull()
+    await rename(path + '.hidden', path)
+    const erase = (stamp = 1, workspace = workspaceA, owner = ownerKey) =>
+      service.setSection(workspace, 'agentConversations', removed, owner, {
+        conversationHistoryMutation: {
+          ...deletion.conversationHistoryMutation,
+          expectedArchivedAt: stamp,
+          expectedGeneration: activation.generation,
+        },
+      })
+    await expect(service.inspectArchived(activation, 'local:other', ['b'])).rejects.toThrow('切换')
+    await expect(erase(1, workspaceB)).rejects.toThrow('已变化')
+    await expect(erase(1, workspaceA, 'local:other')).rejects.toThrow('已变化')
+    await expect(erase(2)).rejects.toThrow('已变化')
+    refs.add('b')
+    expect((await inspect())[1]?.blocked).toBe('affair')
+    await expect(erase()).rejects.toThrow('已变化')
+    refs.clear()
+    const { getProjectStateFilePath } = await import('./workspace-state-storage')
+    fault.rename = getProjectStateFilePath(workspaceA, ownerKey)
+    await expect(erase()).rejects.toThrow('项目目录写入失败')
+    fault.rename = ''
+    vi.mocked(conversationBodyStore.deleteConversationBody).mockRejectedValueOnce(Error('busy'))
+    await expect(erase()).rejects.toThrow('busy')
+    expect((await inspect()).map((r) => r.id)).toContain('b')
+    await erase()
+    expect((await inspect()).map((r) => r.id)).toEqual(['a'])
+    expect(await service.conversationAbsent(workspaceA, ownerKey, 'b')).toBe(true)
+    await service.setActiveLocalWorkspace(workspaceB)
+    await expect(inspect()).rejects.toThrow('已变化')
+  })
+
+  it.each(['project', 'fallback', 'migrated'])(
+    'guards the committed archive in %s, rolls back a failed unlink and retries after restart',
+    async (mode) => {
+      const checks = {
+        owner: () => ownerKey,
+        references: vi.fn(async () => new Set<string>()),
+        bot: () => false,
+        busy: () => false,
+      }
+      const start = async () => {
+        service = new WorkspaceStateService(undefined, checks)
+        await service.loadState()
+        await service.setActiveLocalWorkspace(workspaceA)
+      }
+      const blocker = join(workspaceA, '.cclink-studio')
+      if (mode !== 'project') await writeFile(blocker, 'blocked')
+      await start()
+      const save = (archivedAt: number | null) =>
+        service.setSection(
+          workspaceA,
+          'agentConversations',
+          {
+            ...initial,
+            conversations: {
+              ...initial.conversations,
+              b: { ...initial.conversations.b, archivedAt },
+            },
+          },
+          ownerKey,
+        )
+      const erase = (stamp = 1, generation = service.getActivation().generation) =>
+        service.setSection(
+          workspaceA,
+          'agentConversations',
+          { conversationOrder: [], conversations: { a: { id: 'a', archivedAt: 2 } } },
+          ownerKey,
+          {
+            conversationHistoryMutation: {
+              ...deletion.conversationHistoryMutation,
+              expectedArchivedAt: stamp,
+              expectedGeneration: generation,
+            },
+          },
+        )
+      const indexed = () => service.indexedConversationIds(workspaceA, ownerKey, ['a', 'b'])
+      await save(1)
+      expect(await service.inspectArchived(service.getActivation(), ownerKey, ['b'])).toHaveLength(
+        1,
+      )
+      await save(null)
+      if (mode === 'migrated') {
+        await rm(blocker)
+        await service.getSnapshot(workspaceA, ownerKey)
+        expect(
+          await readdir(service['getProjectConversationsDirPath'](workspaceA, ownerKey)),
+        ).not.toHaveLength(0)
+      }
+      await expect(erase()).rejects.toThrow('已变化')
+      const recent = Date.now() - 1000
+      await save(recent)
+      await expect(erase(recent)).rejects.toThrow('已变化')
+      await save(2)
+      await expect(erase()).rejects.toThrow('已变化')
+      // A binding acquired after the index write must still veto the unlink.
+      checks.references.mockResolvedValueOnce(new Set()).mockResolvedValueOnce(new Set(['b']))
+      await expect(erase(2)).rejects.toThrow('已变化')
+      expect(await indexed()).toEqual(new Set(['a', 'b']))
+      vi.mocked(conversationBodyStore.deleteConversationBody).mockRejectedValueOnce(
+        Error('unlink failed'),
+      )
+      await expect(erase(2)).rejects.toThrow('unlink failed')
+      expect(await indexed()).toEqual(new Set(['a', 'b']))
+      await service.flush()
+      await vi.waitFor(() => expect(service['recoveryDiagnostics']['documentWriting']).toBe(false))
+      await start()
+      expect(await indexed()).toEqual(new Set(['a', 'b']))
+      expect(
+        (await service.getSnapshot(workspaceA, ownerKey)).sections.agentConversations,
+      ).toMatchObject({ conversations: { b: { archivedAt: 2 } } })
+      await erase(2)
+      expect(await indexed()).toEqual(new Set(['a']))
+      expect(
+        (await service.getSnapshot(workspaceA, ownerKey)).sections.agentConversations,
+      ).toMatchObject({ conversationOrder: ['a'], conversations: { a: initial.conversations.a } })
+    },
+  )
+
+  it('rejects a queued delete on switching away and back, a changed source and a stale backup', async () => {
+    let owner = ownerKey
+    const checks = {
+      owner: () => owner,
+      references: vi.fn(async () => new Set<string>()),
+      bot: vi.fn<() => boolean | undefined>(() => false),
+      busy: () => false,
+    }
+    service = new WorkspaceStateService(undefined, checks)
+    await service.loadState()
+    await service.setActiveLocalWorkspace(workspaceA)
+    const archived = { ...initial.conversations.b, archivedAt: 1, hubSource: 'a' }
+    await service.setSection(
+      workspaceA,
+      'agentConversations',
+      { ...initial, conversations: { a: initial.conversations.a, b: archived } },
+      ownerKey,
+    )
+    const erase = (source = 'a') =>
+      service.setSection(workspaceA, 'agentConversations', removed, ownerKey, {
+        conversationHistoryMutation: {
+          ...deletion.conversationHistoryMutation,
+          expectedArchivedAt: 1,
+          expectedGeneration: service.getActivation().generation,
+          expectedHubSource: source,
+        },
+      })
+    checks.bot.mockReturnValueOnce(undefined)
+    await expect(service.inspectArchived(service.getActivation(), ownerKey, ['b'])).rejects.toThrow(
+      'Bot 服务暂不可用',
+    )
+    checks.bot.mockReturnValueOnce(undefined)
+    await expect(erase()).rejects.toThrow('Bot 服务暂不可用')
+    await expect(erase('b')).rejects.toThrow('已变化')
+    checks.references.mockImplementationOnce(async () => {
+      await service.setActiveLocalWorkspace(workspaceB)
+      await service.setActiveLocalWorkspace(workspaceA)
+      return new Set()
+    })
+    await expect(erase()).rejects.toThrow('已变化')
+    checks.references.mockImplementationOnce(async () => {
+      owner = 'other'
+      return new Set()
+    })
+    await expect(erase()).rejects.toThrow('已变化')
+    owner = ownerKey
+    checks.references.mockRejectedValueOnce(Error('交办索引不可用'))
+    await expect(erase()).rejects.toThrow('交办索引不可用')
+    await service.setSection(
+      workspaceA,
+      'agentConversations',
+      { ...initial, conversations: { b: { ...archived, archivedAt: null } } },
+      ownerKey,
+    )
+    const path = conversationBodyStore.conversationFilePath(
+      service['getProjectConversationsDirPath'](workspaceA, ownerKey),
+      'b',
+    )
+    await writeFile(path, '{broken')
+    await expect(erase()).rejects.toThrow('无法核验')
+    expect(await readFile(path + '.bak', 'utf8')).toContain('"archivedAt"')
+  })
+
+  it('keeps both copies during an incomplete migration and vetoes a body replaced during the final check', async () => {
+    const checks = {
+      owner: () => ownerKey,
+      references: vi.fn(async () => new Set<string>()),
+      bot: () => false,
+      busy: () => false,
+    }
+    service = new WorkspaceStateService(undefined, checks)
+    await service.loadState()
+    await service.setActiveLocalWorkspace(workspaceA)
+    const archived = { ...initial.conversations.b, archivedAt: 1 }
+    await service.setSection(
+      workspaceA,
+      'agentConversations',
+      { ...initial, conversations: { ...initial.conversations, b: archived } },
+      ownerKey,
+    )
+    const erase = () =>
+      service.setSection(workspaceA, 'agentConversations', removed, ownerKey, {
+        conversationHistoryMutation: {
+          ...deletion.conversationHistoryMutation,
+          expectedArchivedAt: 1,
+          expectedGeneration: service.getActivation().generation,
+        },
+      })
+    const primary = conversationBodyStore.conversationFilePath(
+      service['getProjectConversationsDirPath'](workspaceA, ownerKey),
+      'b',
+    )
+    const copy = service['getCentralConversationsDirPath'](workspaceId(workspaceA, ownerKey))
+    await writeConversationBody(copy, 'b', null, { ...archived, archivedAt: null })
+    await expect(erase()).rejects.toThrow('迁移副本')
+    expect(JSON.parse(await readFile(primary, 'utf8')).conversation.archivedAt).toBe(1)
+    expect(
+      JSON.parse(await readFile(conversationBodyStore.conversationFilePath(copy, 'b'), 'utf8'))
+        .conversation.archivedAt,
+    ).toBeNull()
+    await rm(copy, { recursive: true })
+    checks.references.mockResolvedValueOnce(new Set()).mockImplementationOnce(async () => {
+      const value = JSON.parse(await readFile(primary, 'utf8'))
+      value.conversation.archivedAt = null
+      await writeFile(primary, JSON.stringify(value))
+      return new Set()
+    })
+    await expect(erase()).rejects.toThrow('已变化')
+    expect(await service.indexedConversationIds(workspaceA, ownerKey, ['b'])).toEqual(
+      new Set(['b']),
+    )
+    expect(JSON.parse(await readFile(primary, 'utf8')).conversation.archivedAt).toBeNull()
+  })
 
   it.each(['project', 'central', 'fallback'])(
     'notifies once after committing both index and body in %s',

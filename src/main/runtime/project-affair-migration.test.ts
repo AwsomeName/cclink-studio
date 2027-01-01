@@ -51,6 +51,10 @@ it('imports only affairs, preserves all conversation ids and never replays a sta
   })
   await writeFile(legacy, raw)
   const binding = restart()
+  expect(await binding.referencedConversationIds()).toEqual(
+    new Set(['chat', 'chat-old', 'work', 'work-old']),
+  )
+  await expect(stat(destination)).rejects.toMatchObject({ code: 'ENOENT' })
   expect(await binding.getSession(a)).toBe('chat')
   expect(await binding.hasConversation('chat-old')).toBe(true)
   expect(Object.keys(JSON.parse(await readFile(destination, 'utf8')).tasks)).toEqual(
@@ -77,6 +81,7 @@ it('imports only affairs, preserves all conversation ids and never replays a sta
   ).rejects.toThrow('仅供查看')
   expect(await readFile(legacy, 'utf8')).toBe(raw)
   await writeFile(legacy, '{broken')
+  await expect(next.referencedConversationIds()).rejects.toThrow()
   const recovered = restart()
   expect(await recovered.getSession(renamed)).toBe('new')
   expect(

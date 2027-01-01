@@ -1,3 +1,5 @@
+import { checkpointRemoteDrafts } from '../features/agent-conversations/remote-draft-flush'
+import type { MissingAttachments } from '../features/agent-conversations/remote-draft-recovery'
 import { leaveRemoteBinding } from '../features/agent-conversations/bound-tab-context'
 import {
   captureBindingDeletion,
@@ -52,6 +54,7 @@ export interface CclinkState
   serversStale: boolean
   sessions: CclinkRemoteSession[]
   messages: Record<string, CclinkRemoteMessage[]>
+  remoteMissingAttachments: Record<string, MissingAttachments>
   remoteAgentDrafts: Record<string, string>
   remoteAgentImages: Record<string, TransientImageAttachment[]>
   sessionsStale?: boolean
@@ -235,6 +238,7 @@ function resetRemoteSessions() {
     messages: {},
     remoteTerminalMounts: {},
     remoteAgentDrafts: {},
+    remoteMissingAttachments: {},
     remoteAgentImages: {},
     remoteMessageQueues: {},
     remoteQuestionControls: {},
@@ -279,6 +283,7 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
   sessions: [],
   messages: {},
   remoteAgentDrafts: {},
+  remoteMissingAttachments: {},
   remoteAgentImages: {},
   selectedSessionId: null,
   activeSessionsRef: null,
@@ -313,7 +318,11 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
           return
         }
         const session = await window.cclinkStudio.auth.checkSession()
-        set({ service, session })
+        set({
+          ...(get().session.user?.id !== session.user?.id && resetRemoteSessions()),
+          service,
+          session,
+        })
         // 恢复登录状态本身不启动腾讯 IM；显式远程入口和已打开远程项目由生命周期控制器决定连接。
         set({ initialized: true })
       } catch (error) {
@@ -383,7 +392,10 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
         set({ error: result.error || '登录失败' })
         return false
       }
-      set({ session: { loggedIn: true, user: result.user, accountOnly: mode === 'account' } })
+      set({
+        ...(get().session.user?.id !== result.user.id && resetRemoteSessions()),
+        session: { loggedIn: true, user: result.user, accountOnly: mode === 'account' },
+      })
       if (mode === 'account') return true
       if (options?.ensureRealtimeComponent) {
         const ready = await options.ensureRealtimeComponent()
@@ -399,6 +411,25 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
   },
 
   logout: async () => {
+    const account = get().session.user?.id
+    try {
+      await checkpointRemoteDrafts('cclink')
+    } catch (error) {
+      if (get().session.user?.id !== account) return
+      const { response } = await window.cclinkStudio.dialog.showMessageBox({
+        type: 'warning',
+        title: '退出 CCLink 登录',
+        message: '远程草稿和队列未全部保存，仍然退出登录？',
+        detail:
+          (error instanceof Error ? error.message.slice(0, 200) + '。' : '') +
+          '仍然退出会丢失未保存的更改。下次登录请核对远端记录，避免重复发送。',
+        buttons: ['取消', '仍然退出'],
+        defaultId: 0,
+        cancelId: 0,
+      })
+      if (response !== 1) return
+    }
+    if (get().session.user?.id !== account) return
     await window.cclinkStudio.auth.logout()
     set({
       ...resetRemoteSessions(),
@@ -634,6 +665,10 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
         const remoteAgentDrafts = { ...state.remoteAgentDrafts }
         const remoteAgentImages = { ...state.remoteAgentImages }
         const remoteQuestionControls = { ...state.remoteQuestionControls }
+        const remoteMissingAttachments = { ...state.remoteMissingAttachments }
+        delete remoteMissingAttachments[key]
+        const remoteTerminalMounts = { ...state.remoteTerminalMounts }
+        delete remoteTerminalMounts[key]
         delete messages[key]
         delete remoteMessageQueues[key]
         delete remoteAgentDrafts[key]
@@ -644,6 +679,8 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
           messages,
           remoteMessageQueues,
           remoteAgentDrafts,
+          remoteMissingAttachments,
+          remoteTerminalMounts,
           remoteAgentImages,
           remoteQuestionControls,
           selectedSessionId:
@@ -723,6 +760,15 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
         else if (next.length < MAX_AGENT_IMAGES) next.push(image)
       }
       return {
+        ...(next.length &&
+          state.remoteMissingAttachments[workspaceKey]?.missingImages && {
+            remoteMissingAttachments: {
+              ...state.remoteMissingAttachments,
+              [workspaceKey]: {
+                missingTerminal: state.remoteMissingAttachments[workspaceKey].missingTerminal,
+              },
+            },
+          }),
         remoteAgentImages: { ...state.remoteAgentImages, [workspaceKey]: next },
       }
     }),

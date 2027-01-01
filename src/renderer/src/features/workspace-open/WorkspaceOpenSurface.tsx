@@ -8,7 +8,6 @@ import {
   IconClose,
   IconCloud,
   IconMonitor,
-  IconBuilding,
   IconProjects,
   IconBranch,
   IconChevronRight,
@@ -16,14 +15,12 @@ import {
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { useCommandStore } from '../../stores/command-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
-import { beginWorkspaceRuntimeTransition } from '../../utils/workspace-transition'
 import { CclinkWorkspacePicker } from '../cclink-remote/CclinkPanel'
 import { CodexHostWorkspacePicker } from '../codexhost-workspace/CodexHostWorkspacePicker'
 import type { GitHubPrivateRepositorySummary } from '@shared/ipc/git-backup'
 import { ProjectDownload } from '../project-sync/ProjectDownload'
 import { WorkspaceCreationForm, WorkspaceGitAcquire } from './WorkspaceSettingsForm'
 import { WorkspaceSources } from './WorkspaceSources'
-import { useFixedSpacesStore } from './fixed-spaces-store'
 import { useWorkspaceOpenStore } from './workspace-open-store'
 import './workspace-picker.css'
 
@@ -198,21 +195,6 @@ function WorkspaceDialog(): React.ReactElement {
         {step === 'more' && (
           <div className="wo-menu">
             <CustomSpaceDialog disabled={busy} />
-            <button
-              disabled={busy}
-              onClick={() => {
-                close()
-                useFixedSpacesStore.setState({
-                  setup: { section: 'overview', generation: beginWorkspaceRuntimeTransition() },
-                })
-              }}
-            >
-              <IconBuilding />
-              <span>
-                接回公司资料<small>从已有公司目录恢复「我的公司」入口</small>
-              </span>
-              <IconChevronRight />
-            </button>
             <button disabled={busy} aria-label="进入未归档" onClick={() => void unfiled()}>
               <IconProjects />
               <span>

@@ -12,7 +12,11 @@ import { watchKey, type WatchRecord, type Outcome } from './records'
 
 export type { Initiator } from './collaboration'
 type Waiting = 'waiting_approval' | 'waiting_question'
-export type RemoteWaitingNotification = (sessionId: string, status: Waiting) => void
+export type RemoteWaitingNotification = (
+  sessionId: string,
+  status: Waiting,
+  detail: { turn: string; requests: (string | number)[] },
+) => void
 export type UpdateDelegation = (
   status: DelegatedSessionStatus,
   requests?: (string | number)[],
@@ -400,7 +404,7 @@ export class DelegationWake {
         (previous.requests.size > 0 && requests.some((id) => !previous.requests.has(id)))
       if (changed) w.waiting = { kind: status, requests: new Set(requests) }
       else for (const id of requests) previous.requests.add(id)
-      if (changed) this.notifyRemoteWaiting?.(w.child, status)
+      if (changed) this.notifyRemoteWaiting?.(w.child, status, { turn: w.turn, requests })
       return
     }
     if (!isDelegationTerminal(status)) return

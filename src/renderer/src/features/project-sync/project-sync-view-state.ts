@@ -102,9 +102,15 @@ export async function loadProjectSync(path: string): Promise<boolean> {
   patch(path, {
     loaded: true,
     snapshot: saved?.remoteUrl ? saved : null,
-    ...(before?.remoteUrl !== saved?.remoteUrl
-      ? { error: undefined, errorCode: undefined, pending: false }
-      : {}),
+    ...(saved?.companyImportError
+      ? {
+          error: '公司资料导入失败，请检查资料版本后重试同步。',
+          errorCode: saved.companyImportError,
+          pending: false,
+        }
+      : before?.remoteUrl !== saved?.remoteUrl || before?.companyImportError
+        ? { error: undefined, errorCode: undefined, pending: false }
+        : {}),
     deferred: choice?.choice === 'none',
   })
   return !!sections

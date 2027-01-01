@@ -210,7 +210,7 @@ async function selectCapabilitySession(
     }
     const save = () => {
       if (ref.transport === 'codexhost')
-        host.getState().updateDraft(key, (d) => ({ ...d, text: d.text || draft }))
+        host.getState().updateDraft(key, (d) => ({ ...d, text: d.text || draft }), ref.endpointId)
       else if (!useCclinkStore.getState().remoteAgentDrafts[key])
         useCclinkStore.getState().setRemoteAgentDraft(key, draft)
     }

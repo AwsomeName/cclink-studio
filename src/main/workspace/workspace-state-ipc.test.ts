@@ -17,6 +17,25 @@ describe('registerWorkspaceStateIpc', () => {
     mockIpcMain.handlers.clear()
   })
 
+  it('binds bounded archive inspection to the trusted active local project without a renderer path', async () => {
+    const sender = { id: 20 }
+    const inspectArchived = vi.fn(async () => [])
+    const active = { ref: { kind: 'local', path: '/allowed' }, generation: 4 }
+    registerWorkspaceStateIpc(
+      { ...createService(), getActivation: () => active, inspectArchived } as never,
+      createGuard(sender) as never,
+      undefined,
+      { canActivateWorkspace: (_id: number, path: string) => path === '/allowed' } as never,
+    )
+    const inspect = mockIpcMain.handlers.get('workspaceState:inspectArchived')!
+    expect(() => inspect({ sender: {} }, 4, 'owner', ['a'])).toThrow('untrusted')
+    expect(() => inspect({ sender }, '/outside', 'owner', ['a'])).toThrow()
+    expect(() => inspect({ sender }, 4, 'owner', Array(101).fill('a'))).toThrow()
+    await expect(inspect({ sender }, 3, 'owner', ['a'])).rejects.toThrow('切换')
+    await inspect({ sender }, 4, 'owner', ['a', 'a'])
+    expect(inspectArchived).toHaveBeenCalledExactlyOnceWith(active, 'owner', ['a'])
+  })
+
   it('restricts entry inspection and creation previews to the trusted renderer and authorized roots', () => {
     const sender = { id: 17 }
     const inspectWorkspaceEntry = vi.fn()
@@ -157,6 +176,7 @@ describe('registerWorkspaceStateIpc', () => {
     const sender = { id: 1 }
     const service = {
       ...createService(),
+      settleCompanyActivation: async () => {},
       getActivation: () => activationRequest.expected,
       setActiveLocalWorkspace: vi.fn(async (_path, _remote, _request, current) => {
         await wait
@@ -181,7 +201,7 @@ describe('registerWorkspaceStateIpc', () => {
       activationRequest,
     )
     expect(
-      mockIpcMain.handlers.get('workspaceState:getActivation')!(
+      await mockIpcMain.handlers.get('workspaceState:getActivation')!(
         { sender },
         activationRequest.requestId,
       ),
@@ -988,6 +1008,9 @@ it('stages split deltas, aborts without touching either file and commits once af
   } finally {
     writes.mockRestore()
     await service.flush()
+    // Production flush deliberately excludes the background Documents copy.
+    // Here both destinations live in dir. Wait for its final coalesced write too.
+    await vi.waitFor(() => expect(service['recoveryDiagnostics']['documentWriting']).toBe(false))
     await rm(dir, { recursive: true, force: true })
   }
 }, 20000)

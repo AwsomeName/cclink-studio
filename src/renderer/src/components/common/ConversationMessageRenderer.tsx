@@ -29,6 +29,7 @@ import { IconCheck, IconClipboard, IconRobot, IconError, IconThinking, IconTool 
 import { openMountedResource } from '../../features/agent-conversations/open-mounted-resource'
 import { copyTextToClipboard } from '../../utils/clipboard'
 import { useToastStore } from './Toast'
+import { captureConversationLink } from '../../features/context-actions/conversation-selection'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
 import {
   buildKeyboardContextMenuInput,
@@ -229,7 +230,7 @@ function ConversationMessage({
           event.preventDefault()
           event.stopPropagation()
           useContextMenuStore.getState().show({
-            target,
+            target: { ...target, resolveLinkUrl: captureConversationLink(event.target) },
             x: event.clientX,
             y: event.clientY,
             focusReturn: event.currentTarget,
@@ -240,7 +241,12 @@ function ConversationMessage({
           event.preventDefault()
           useContextMenuStore
             .getState()
-            .show(buildKeyboardContextMenuInput(target, event.currentTarget))
+            .show(
+              buildKeyboardContextMenuInput(
+                { ...target, resolveLinkUrl: captureConversationLink(event.target) },
+                event.currentTarget,
+              ),
+            )
         }}
       >
         {hasAuthor && (

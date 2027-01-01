@@ -100,6 +100,7 @@ import {
 } from '../utils/conversation-workspace'
 import {
   getWorkspaceStateOwnerKey,
+  getWorkspaceOwnerRevision,
   flushPendingWorkspaceSectionWrites,
   isWorkspaceStateRestoring,
   persistWorkspaceSectionNow,
@@ -216,7 +217,7 @@ interface AgentState {
   closeConversation: (id: string) => void
   archiveConversation: (id: string) => Promise<void>
   restoreArchivedConversation: (id: string, undo?: ArchiveUndo) => Promise<void>
-  deleteConversation: (id: string) => Promise<void>
+  deleteConversation: (id: string, expectedArchivedAt?: number) => Promise<void>
   markCompletionViewed: (id: string, completedAt: number) => void
   renameConversation: (id: string, title: string, annotation?: string) => void
   updateHandoff: (
@@ -940,6 +941,13 @@ const fileVersions = new WeakMap<
   AgentConversationState,
   { ownerKey: string | null; version: string }
 >()
+// Reject a stale object from another owner even if both indexes contain the same id.
+// Objects without a file hint still require main-process ownership verification.
+export function conversationOwnerMatches(chat: AgentConversationState, owner: string) {
+  const hint = fileVersions.get(chat)
+  return !hint || hint.ownerKey === owner
+}
+
 // The untouched original of a migrated default chat. The live copy already holds its
 // content, and restore prefers the workspace file, so do not read the original twice.
 const legacyDefaultVersions = new Map<string, string>()
@@ -1056,9 +1064,14 @@ function persistConversationCollectionNow(
     }
   }
 
+  // A guarded deletion is one index mutation. Never attach unrelated dirty bodies:
+  // a later transfer could fail after the delete has already committed.
+  const mutation = options?.conversationHistoryMutation
+  const archiveDelete =
+    mutation?.type === 'delete-conversation' && mutation.expectedArchivedAt !== undefined
   const changedIds = new Set<string>()
   const attemptedRefs = new Map<string, AgentConversationState>()
-  for (const id of workspaceConversationOrder) {
+  for (const id of archiveDelete ? [] : workspaceConversationOrder) {
     const conversation = collection.conversations[id]
     if (!conversation) continue
     if (ack?.conversations.get(id) !== conversation) {
@@ -1585,11 +1598,27 @@ async function changeConversationHistory(
   id: string,
   action: HistoryAction,
   undo?: ArchiveUndo,
+  expectedArchivedAt?: number,
 ): Promise<void> {
   const selection = captureActiveWorkspaceTarget()
   const initial = useAgentStore.getState()
+  const ownerKey = getWorkspaceStateOwnerKey()
+  const sameOwner = () => selection.ownerRevision === getWorkspaceOwnerRevision()
   const target = checkHistoryAction(initial, id, action)
   const key = conversationWorkspaceKey(target)
+  // Batch checks must remain adjacent to dispatch. Never queue behind a restore or re-archive.
+  if (
+    expectedArchivedAt !== undefined &&
+    (pendingHistoryWrites.has(key) ||
+      target.archivedAt !== expectedArchivedAt ||
+      isWorkspaceStateRestoring() ||
+      !window.cclinkStudio?.workspaceState ||
+      !ownerKey ||
+      !conversationOwnerMatches(target, ownerKey) ||
+      selection.ref.kind !== 'local' ||
+      selection.ref.path !== key)
+  )
+    throw Error('归档状态正在变化，请重试')
   while (pendingHistoryWrites.has(key)) await pendingHistoryWrites.get(key)
   const before = useAgentStore.getState()
   const current = checkHistoryAction(before, id, action)
@@ -1629,7 +1658,19 @@ async function changeConversationHistory(
 
     const mutationOptions: WorkspaceStateSetSectionOptions | undefined =
       action === 'delete'
-        ? { conversationHistoryMutation: { type: 'delete-conversation', conversationId: id } }
+        ? {
+            conversationHistoryMutation: {
+              type: 'delete-conversation',
+              conversationId: id,
+              ...(expectedArchivedAt !== undefined
+                ? {
+                    expectedArchivedAt,
+                    expectedGeneration: selection.generation,
+                    expectedHubSource: current.hubSource ?? null,
+                  }
+                : {}),
+            },
+          }
         : action === 'clear'
           ? { conversationHistoryMutation: { type: 'clear-messages', conversationId: id } }
           : undefined
@@ -1640,6 +1681,9 @@ async function changeConversationHistory(
       allowDelta: action === 'archive' || action === 'restore',
     })
     saved = true
+    // A completed write belongs to the original owner even if the new owner
+    // has already loaded a conversation with the same id.
+    if (expectedArchivedAt !== undefined && !sameOwner()) return
     useAgentStore.setState((state) => {
       const latest = checkHistoryAction(state, id, action)
       if (conversationWorkspaceKey(latest) !== key) throw new Error('会话工作空间已变更')
@@ -1691,7 +1735,8 @@ async function changeConversationHistory(
     release()
     // Replay edits made while saving and persist the actual selection/fallback.
     const latest = useAgentStore.getState()
-    if (saved || latest !== before) saveConversationWorkspace(latest, key)
+    if ((expectedArchivedAt === undefined || sameOwner()) && (saved || latest !== before))
+      saveConversationWorkspace(latest, key)
   }
 }
 
@@ -1827,7 +1872,8 @@ export const useAgentStore = create<AgentState>((set, get) => ({
 
   archiveConversation: (id) => changeConversationHistory(id, 'archive'),
   restoreArchivedConversation: (id, undo) => changeConversationHistory(id, 'restore', undo),
-  deleteConversation: (id) => changeConversationHistory(id, 'delete'),
+  deleteConversation: (id, expectedArchivedAt) =>
+    changeConversationHistory(id, 'delete', undefined, expectedArchivedAt),
 
   markCompletionViewed: (id, completedAt) =>
     set((state) =>

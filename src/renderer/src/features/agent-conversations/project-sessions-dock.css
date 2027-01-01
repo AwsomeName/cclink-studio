@@ -43,11 +43,11 @@
 }
 .project-sessions-dock
   button:not(.dock-session-open):not(:disabled):is(:hover, [aria-expanded='true'].dock-more),
-.project-sessions-dock header button[aria-pressed='true'] {
+.project-sessions-dock header > button[aria-pressed='true'] {
   background: var(--bg-active);
   color: var(--text-active);
 }
-.project-sessions-dock header button:disabled {
+.project-sessions-dock header > button:disabled {
   opacity: 0.38;
   cursor: default;
 }
@@ -58,7 +58,7 @@
   gap: 2px;
   align-items: center;
 }
-.project-sessions-dock header button,
+.project-sessions-dock header > button,
 .dock-search button {
   display: inline-flex;
   align-items: center;
@@ -67,20 +67,36 @@
   height: 26px;
   flex: none;
 }
+/* Reserve room for each 14px icon before letting long counts shrink. */
+.project-sessions-dock header > button:not(.dock-heading) {
+  flex: 1 0 16px;
+  max-width: 26px;
+}
 .project-sessions-dock .dock-heading {
   white-space: nowrap;
-  gap: 6px;
+  gap: 4px;
   font-size: 13px;
   font-weight: 600;
   width: auto;
-  padding-right: 3px;
+  min-width: 22px;
 }
-.dock-spacer {
-  flex: 1;
+.dock-heading > :last-child {
+  margin-right: 3px;
 }
-.dock-heading span,
-.dock-group,
-.dock-archive-count {
+.dock-filters,
+.dock-counts {
+  margin-right: auto;
+}
+.project-sessions-dock .dock-heading[aria-expanded='false'] {
+  flex-shrink: 1;
+}
+.dock-heading-label,
+.dock-filters .dock-count {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dock-count,
+.dock-group {
   font-weight: 400;
   font-size: 11px;
   color: var(--text-secondary);
@@ -146,22 +162,21 @@
   flex-direction: column;
 }
 .dock-filters {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  flex: none;
-  gap: 3px;
-  margin: 0 var(--dock-inset) 7px;
-  padding: 3px;
+  display: flex;
+  min-width: 0;
+  gap: 2px;
+  padding: 2px;
   border-radius: 8px;
   color: var(--text-secondary);
   background: color-mix(in srgb, var(--bg-sidebar) 92%, black);
 }
 .dock-filters button {
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   border-radius: 5px;
-  gap: 6px;
+  gap: 3px;
   height: 25px;
   padding-inline: 5px;
   white-space: nowrap;
@@ -448,10 +463,6 @@
   .project-sessions-dock header {
     flex-basis: 30px;
   }
-  .dock-filters {
-    margin-bottom: 3px;
-    padding: 2px;
-  }
   .dock-filters button {
     height: 22px;
   }
@@ -464,6 +475,53 @@
   }
   .dock-session-row {
     height: 28px;
+  }
+}
+@container (width < 340px) {
+  .project-sessions-dock header {
+    padding-inline: 5px;
+    gap: 0;
+  }
+  .dock-filters button {
+    padding-inline: 3px;
+  }
+}
+/* Allow for two three-digit counts. Local projects have one extra import action. */
+@container (width < 290px) {
+  header:has(> .dock-recover) .dock-filters .dock-count {
+    display: none;
+  }
+}
+@container (width < 268px) {
+  .dock-filters .dock-count {
+    display: none;
+  }
+}
+@container (width < 240px) {
+  header:has(> .dock-recover) .dock-heading[aria-expanded='true'] .dock-heading-label {
+    display: none;
+  }
+}
+@container (width < 218px) {
+  .dock-heading[aria-expanded='true'] .dock-heading-label {
+    display: none;
+  }
+}
+@container (width < 192px) {
+  .project-sessions-dock header {
+    padding-inline: 2px;
+  }
+  .project-sessions-dock .dock-heading {
+    min-width: 18px;
+    gap: 2px;
+    font-size: 11px;
+  }
+  .dock-heading .dock-count,
+  .dock-badge {
+    font-size: 10px;
+  }
+  .dock-filters button {
+    padding-inline: 1px;
   }
 }
 /* Keep root folded rows on one clean line; only nested branches or worktree rows wrap when narrow. */
@@ -555,46 +613,8 @@
   .session-group-children .dock-session-row .dock-more {
     min-width: 38px;
   }
-  .dock-archive-count {
-    display: none;
-  }
-  .dock-filters {
-    gap: 1px;
-  }
-  .dock-filters button {
-    gap: 3px;
-    padding-inline: 3px;
-  }
-  .project-sessions-dock header {
-    padding-inline: 5px;
-    gap: 0;
-  }
-  .project-sessions-dock .dock-heading {
-    gap: 3px;
-  }
 }
 @container (max-width:205px) {
-  .project-sessions-dock header {
-    padding-inline: 3px;
-  }
-  .project-sessions-dock header button:not(.dock-heading) {
-    width: 22px;
-  }
-  .project-sessions-dock .dock-heading {
-    gap: 2px;
-    font-size: 12px;
-    padding-right: 1px;
-  }
-  .project-sessions-dock header:has(.dock-counts) button:not(.dock-heading) {
-    width: 20px;
-  }
-  .dock-heading span {
-    display: none;
-  }
-  .dock-filters button {
-    font-size: 11px;
-    padding-inline: 1px;
-  }
   #project-sessions-body {
     --dock-inset: 3px;
   }

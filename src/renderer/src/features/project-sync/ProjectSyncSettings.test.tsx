@@ -230,7 +230,7 @@ it('opens only the current local Git repository and distinguishes missing and un
   )
   gitStore.snapshot.githubRepository = null
   await render()
-  expect(node.textContent).toContain('未关联 GitHub 仓库')
+  expect(node.textContent).toContain('未设置 GitHub 仓库')
   gitStore.snapshot.githubRepository = undefined
   await render()
   expect(node.textContent).toContain('未读取到 GitHub 地址')
@@ -614,4 +614,16 @@ it('keeps the stop lock on return and while saving the choice', async () => {
     workspacePath: project,
     stop: true,
   })
+})
+
+it('shows a failed company import on opening a downloaded project and clears it on retry', async () => {
+  const { render, transfer } = fixture('/failed-import')
+  await render({ remoteUrl, companyImportError: 'COMPANY_DATA_ERROR' })
+  expect(node.querySelector('h4')!.textContent).toBe('公司数据异常')
+  transfer.mockResolvedValueOnce({
+    success: true,
+    snapshot: { remoteUrl, checkedAt: new Date().toISOString() },
+  })
+  await click('重试同步')
+  expect(node.querySelector('.workspace-settings-badge')?.textContent).toContain('已同步 ·')
 })

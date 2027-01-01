@@ -31,6 +31,15 @@ export interface CclinkSetupCode {
   expiresAt: number
 }
 
+export interface CclinkQuestionAnswerInput {
+  ref: RemoteWorkspaceRef
+  sessionId: string
+  requestId: string
+  toolUseId: string
+  currentTurnOnly?: true
+  answers: Record<string, string>
+}
+
 export interface CclinkApiContract {
   generateSetupCode(): Promise<CclinkSetupCode>
   listServers(): Promise<CclinkServer[]>
@@ -61,7 +70,7 @@ export interface CclinkApiContract {
     submissionId?: string
     imageUploadId?: string
     terminalMounts?: string[]
-  }): Promise<{ success: boolean; error?: string }>
+  }): Promise<{ success: boolean; error?: string; deliveryUnknown?: boolean }>
   cancelAgentImageUpload(input: { uploadId: string }): Promise<{ success: boolean }>
   stopAgentRun(input: {
     ref: RemoteWorkspaceRef
@@ -82,13 +91,7 @@ export interface CclinkApiContract {
     toolUseId: string
     approved: boolean
   }): Promise<{ success: boolean; error?: string }>
-  answerQuestion(input: {
-    ref: RemoteWorkspaceRef
-    sessionId: string
-    requestId: string
-    toolUseId: string
-    answers: Record<string, string>
-  }): Promise<{ success: boolean; error?: string }>
+  answerQuestion(input: CclinkQuestionAnswerInput): Promise<{ success: boolean; error?: string }>
   respondPermission(input: {
     serverId: string
     requestId: string
@@ -279,6 +282,7 @@ function isCclinkRemoteMessage(value: unknown): value is CclinkRemoteMessage {
   if (value.type === 'userQuestion') {
     return (
       isBoundedIpcEventString(value.requestId, 512) &&
+      (value.traceId === undefined || isBoundedIpcEventString(value.traceId, 512)) &&
       isBoundedIpcEventString(value.toolUseId, 512) &&
       Array.isArray(value.questions) &&
       value.questions.length <= 100 &&
@@ -400,7 +404,7 @@ export const cclinkIpc = {
   ),
   sendAgentMessage: defineIpcCall<
     Parameters<CclinkApiContract['sendAgentMessage']>,
-    { success: boolean; error?: string }
+    { success: boolean; error?: string; deliveryUnknown?: boolean }
   >('cclink:sendAgentMessage'),
   cancelAgentImageUpload: defineIpcCall<[input: { uploadId: string }], { success: boolean }>(
     'cclink:cancelAgentImageUpload',
@@ -430,15 +434,7 @@ export const cclinkIpc = {
     { success: boolean; error?: string }
   >('cclink:resolveToolApproval'),
   answerQuestion: defineIpcCall<
-    [
-      input: {
-        ref: RemoteWorkspaceRef
-        sessionId: string
-        requestId: string
-        toolUseId: string
-        answers: Record<string, string>
-      },
-    ],
+    [input: CclinkQuestionAnswerInput],
     { success: boolean; error?: string }
   >('cclink:answerQuestion'),
   respondPermission: defineIpcCall<

@@ -170,6 +170,10 @@ export class ProjectAffairBinding implements ConversationRunBinding {
     })
   }
 
+  referencedConversationIds() {
+    return this.sessions.referencedConversationIds()
+  }
+
   async hasConversation(conversationId: string) {
     return !!(await this.entryFor(conversationId))
   }

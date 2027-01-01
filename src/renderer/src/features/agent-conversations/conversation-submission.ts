@@ -1,10 +1,11 @@
+import type { MissingAttachments } from './remote-draft-recovery'
 import type { TransientImageAttachment } from '@shared/image-attachment'
 import type { AgentMessage, AgentMountedResource } from '../../types'
 import { queueMessage, type QueueMessage } from './conversation-queue'
 import { editMessageBody } from '@shared/message-parts'
 import { useImageImportJobs } from './image-import-jobs'
 
-export interface ConversationDraft {
+export interface ConversationDraft extends MissingAttachments {
   text: string
   images: TransientImageAttachment[]
 }

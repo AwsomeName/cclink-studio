@@ -114,6 +114,7 @@ export type ContextTarget =
     }
   | {
       kind: 'message'
+      resolveLinkUrl?: () => string | null
       workspaceKey: string | null
       conversationId: string
       messageId: string
@@ -228,6 +229,7 @@ export type ContextTarget =
     }
   | {
       kind: 'conversation-selection'
+      resolveLinkUrl?: () => string | null
       text: string
       assistant?: boolean
       workspaceKey: string | null

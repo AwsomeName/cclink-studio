@@ -115,6 +115,7 @@ export class ModalComputeService {
   private readonly lifetime = new AbortController()
   private timer?: ReturnType<typeof setInterval>
   private polling = false
+  private quitting = false
   private names: string[] = []
   private current?: string
   private cliInstalled?: boolean
@@ -184,6 +185,21 @@ export class ModalComputeService {
     clearInterval(this.timer)
     this.lifetime.abort()
     await this.queue.drain()
+  }
+  setQuitting(value: boolean) {
+    this.quitting = value
+  }
+  get unreleasedIds() {
+    return this.rows.filter(({ job }) => !job.released).map(({ job }) => job.id)
+  }
+  async stopForQuit(ids: string[], signal: AbortSignal) {
+    for (const id of ids) {
+      signal.throwIfAborted()
+      const row = this.rows.find(({ job }) => job.id === id)
+      if (!row || row.job.released) continue
+      // Use the host stop path, including profile, owner and sandbox verification.
+      await this.request({ action: 'stop', profile: row.job.profile, id }, undefined, signal)
+    }
   }
   profileSnapshot(profile?: string) {
     return this.view(profile ?? this.config.defaultProfile ?? this.cliDefault, '')
@@ -402,6 +418,8 @@ export class ModalComputeService {
     await withInputs(root, input, this.check, async (stage) => {
       await this.sameRoot(row)
       signal.throwIfAborted()
+      // No await between admission and the local record seen by the quit guard.
+      if (this.quitting) throw Error('Studio 正在退出，未提交任务')
       this.rows.unshift(row)
       try {
         await this.save()
@@ -579,6 +597,8 @@ export class ModalComputeService {
     const local = root ?? (input.action === 'run' ? input.workspaceId : undefined)
     let directory: string | undefined
     const view = () => this.view(profile, root, directory)
+    if (input.action === 'run' && this.quitting)
+      return { ok: false, error: 'Studio 正在退出，未提交任务', snapshot: view() }
     if (local !== undefined) {
       try {
         this.requireOpen(local)

@@ -2509,7 +2509,10 @@ describe('useAgentStore', () => {
       await useAgentStore.getState().deleteConversation(doomed)
       await flushPendingWorkspaceStateWrites()
 
+      expect(setSection).toHaveBeenCalled()
       for (const call of setSection.mock.calls) {
+        expect(call[2].conversationOrder).toContain(first)
+        expect(call[2].conversations).toEqual({})
         expect(call[2].conversations[doomed]).toBeUndefined()
         expect(call[2].conversationOrder).not.toContain(doomed)
       }

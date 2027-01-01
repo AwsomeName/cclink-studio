@@ -6,7 +6,7 @@ import type { TerminalSessionSnapshot } from '@shared/ipc/terminal'
 
 export type WorkspaceWork = {
   tasks: ScheduledTaskSnapshot[]
-  affairs: Pick<WebAffair, 'id' | 'title' | 'status' | 'kind'>[]
+  affairs: Pick<WebAffair, 'id' | 'title' | 'status' | 'kind' | 'updatedAt'>[]
   terminals: TerminalSessionSnapshot[]
   errors: string[]
   workspaceMissing?: boolean

@@ -1,14 +1,25 @@
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest'
 import { readFile, symlink, link, writeFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { ComputeQuitGuard } from '../cloud-compute/quit'
 import { fixture } from './fixture.test-support'
 import { colabState } from '../../shared/colab-compute'
 import { ColabError } from './cli'
 import { ColabComputeService } from './service'
 
+const show = vi.hoisted(() => vi.fn())
+vi.mock('electron', () => ({ dialog: { showMessageBox: show } }))
+let guard: ComputeQuitGuard
+function confirmQuit(choose: () => Promise<number>) {
+  show.mockImplementation(async ({ type }) => ({
+    response: type === 'warning' ? await choose() : 0,
+  }))
+  return guard.confirm()
+}
 let f: Awaited<ReturnType<typeof fixture>>
 beforeEach(async () => {
   f = await fixture()
+  guard = new ComputeQuitGuard({ colab: f.service })
 })
 afterEach(async () => {
   await f.clean()
@@ -184,7 +195,7 @@ describe('ColabComputeService', () => {
     f.config.now += 610000
     await f.service.tick()
     expect([...f.sessions.keys()]).toEqual(['work'])
-    expect(await f.service.confirmQuit(async () => 0)).toBe(true)
+    expect(await confirmQuit(async () => 0)).toBe(true)
     expect(await work).toBe('cancelled')
     expect(f.sessions.size).toBe(0)
   })
@@ -192,7 +203,7 @@ describe('ColabComputeService', () => {
     f.config.blocked = 'run'
     const active = f.service.runJob(job, f.root, 'opencode')
     await vi.waitFor(() => expect(f.cli.mock.calls.some(([a]) => a[0] === 'run')).toBe(true))
-    expect(await f.service.confirmQuit(async () => 0)).toBe(true)
+    expect(await confirmQuit(async () => 0)).toBe(true)
     expect((await active).job.status).toBe('cancelled')
     expect(f.cli.mock.calls.filter(([a]) => a[0] === 'stop').map(([a]) => a[1])).toEqual([
       '-s',
@@ -238,12 +249,13 @@ describe('ColabComputeService', () => {
   it('guards quit, cancels on failure and checks orphan endpoints after stop --all', async () => {
     f.sessions.set('?', 'orphan')
     await f.service.refresh()
-    expect(await f.service.confirmQuit(async () => 2)).toBe(false)
+    expect(await confirmQuit(async () => 2)).toBe(false)
     f.config.stopFail = true
-    await expect(f.service.confirmQuit(async () => 0)).rejects.toThrow()
+    expect(await confirmQuit(async () => 0)).toBe(false)
+    expect(show).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'error' }))
     expect(f.service.needsQuitGuard).toBe(true)
     f.config.stopFail = false
-    expect(await f.service.confirmQuit(async () => 0)).toBe(true)
+    expect(await confirmQuit(async () => 0)).toBe(true)
     expect(f.cli.mock.calls.map(([a]) => a)).toContainEqual(['stop', '--all'])
     expect(f.cli.mock.calls.map(([a]) => a)).toContainEqual(['stop', '-s', 'orphan'])
     expect(f.sessions.size).toBe(0)
@@ -251,7 +263,7 @@ describe('ColabComputeService', () => {
   it('keeps sessions on explicit keep-and-quit', async () => {
     f.sessions.set('test', 'ep')
     await f.service.refresh()
-    expect(await f.service.confirmQuit(async () => 1)).toBe(true)
+    expect(await confirmQuit(async () => 1)).toBe(true)
     expect(f.sessions.size).toBe(1)
   })
 })
@@ -299,7 +311,7 @@ it('retains old GPU facts on incomplete probes, and clears only on a consistent 
     instances: [{ endpoint: 'one' }],
   })
   expect(f.service.needsQuitGuard).toBe(true)
-  expect(await f.service.confirmQuit(async () => 2)).toBe(false)
+  expect(await confirmQuit(async () => 2)).toBe(false)
   f.config.fail = ''
   f.config.hook = ([action]) => {
     if (action === 'usage') f.sessions.set('?', 'new')
@@ -353,13 +365,13 @@ it('fences admission and idle stops while deciding once, and resumes after cance
     await expect(f.service.runJob(job, f.root, 'codex')).rejects.toThrow()
     return 2
   })
-  const both = await Promise.all([f.service.confirmQuit(choose), f.service.confirmQuit(choose)])
+  const both = await Promise.all([confirmQuit(choose), confirmQuit(choose)])
   expect(both).toEqual([false, false])
   expect(choose).toHaveBeenCalledTimes(1)
   expect(f.sessions.size).toBe(1)
   await f.service.tick()
   expect(f.sessions.size).toBe(0)
-  const exit = f.service.confirmQuit(choose)
+  const exit = confirmQuit(choose)
   await expect(f.service.manage({ action: 'create', name: 'late', gpu: 'T4' })).rejects.toThrow()
   expect(await exit).toBe(true)
   await expect(f.service.runJob(job, f.root, 'codex')).rejects.toThrow()

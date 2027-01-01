@@ -1,3 +1,4 @@
+import { connectGitHub } from './project-sync-fixture.mjs'
 // Real Electron + real Git, two isolated app homes standing in for two Macs (ADR 0026).
 // Mac A sets up sync for a company project from its home card; Mac B downloads it from
 // 「从 GitHub 下载项目」; edits then flow both ways. GitHub's API is answered by a stub in each
@@ -57,62 +58,6 @@ async function openAt(session, path) {
   )
 }
 
-/** GitHub stub + Git redirect inside one app's main process, then a saved account. */
-async function connectGitHub(session) {
-  await session.app.evaluate(
-    (_electron, { bare, url }) => {
-      const json = (status, body) =>
-        new Response(JSON.stringify(body), {
-          status,
-          headers: { 'content-type': 'application/json' },
-        })
-      const repo = {
-        id: 201,
-        name: 'woniu-company',
-        full_name: 'tester/woniu-company',
-        clone_url: url,
-        private: true,
-        permissions: { push: true },
-        pushed_at: new Date().toISOString(),
-      }
-      globalThis.__repoPrivate = true
-      const realFetch = globalThis.fetch
-      globalThis.fetch = async (input, init) => {
-        const u = String(input)
-        if (!u.startsWith('https://api.github.com')) return realFetch(input, init)
-        const path = u.slice('https://api.github.com'.length)
-        const method = init?.method ?? 'GET'
-        if (path === '/user') return json(200, { id: 101, login: 'tester' })
-        if (path === '/repos/tester/woniu-company')
-          return json(200, { ...repo, private: globalThis.__repoPrivate })
-        if (path.startsWith('/repos/')) return json(404, { message: 'Not Found' })
-        if (path === '/user/repos' && method === 'POST') return json(201, repo)
-        if (path.startsWith('/user/repos?')) return json(200, [repo])
-        return json(404, { message: 'Not Found' })
-      }
-      const childProcess = process.mainModule.require('node:child_process')
-      const realExecFile = childProcess.execFile
-      const remotes = { [url]: bare }
-      childProcess.execFile = (file, args, ...rest) => {
-        // Redirect transport only. Keep the real HTTPS origin in the isolated Git config.
-        const remote = Array.isArray(args) && args.find((arg) => Object.hasOwn(remotes, arg))
-        if (remote && args.some((arg) => ['clone', 'fetch', 'push', 'ls-remote'].includes(arg)))
-          return realExecFile(
-            file,
-            ['-c', `url.${remotes[remote]}.insteadOf=${remote}`, ...args],
-            ...rest,
-          )
-        return realExecFile(file, args, ...rest)
-      }
-    },
-    { bare, url: REPO_URL },
-  )
-  const saved = await session.page.evaluate(() =>
-    window.cclinkStudio.gitBackup.saveAccount({ username: 'tester', token: 'test-token' }),
-  )
-  assert(saved.success, JSON.stringify(saved))
-}
-
 const A = await makeHome(root, 'mac-a', { browserAutomationMode: 'legacy-cdp' })
 const B = await makeHome(root, 'mac-b', { browserAutomationMode: 'legacy-cdp' })
 try {
@@ -127,7 +72,7 @@ try {
   await truncate(join(projectA, '演示视频.mov'), 51 * 1024 * 1024)
   await openAt(A, projectA)
   const page = await A.launch()
-  await connectGitHub(A)
+  await connectGitHub(A, bare, REPO_URL)
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
 
   await page.getByLabel('公司显示名称').fill('蜗牛眼镜')
@@ -212,7 +157,7 @@ try {
 
   // Mac B: download from 「从 GitHub 下载项目」 and open it.
   const pageB = await B.launch()
-  await connectGitHub(B)
+  await connectGitHub(B, bare, REPO_URL)
   const welcome = pageB.getByRole('button', { name: '关闭首次使用' })
   if (await welcome.isVisible()) await welcome.click()
   await pageB.getByRole('button', { name: '新建或打开项目' }).click()

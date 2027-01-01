@@ -5,17 +5,6 @@
   :is([data-project-nav-button], .gs-entry, .app-topbar-bot-actions, .app-topbar-agent-actions) {
   display: none;
 }
-.fixed-space-entries {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-  padding: 0 8px;
-  border-right: 1px solid var(--border-color);
-}
-.fixed-space-entries .project-strip-item {
-  flex-shrink: 0;
-}
 .fixed-space-overlay {
   position: fixed;
   inset: 0;
@@ -69,31 +58,6 @@
   background: var(--accent-color, #007acc);
   color: white;
 }
-.fixed-space-candidates {
-  display: grid;
-  gap: 8px;
-  margin: 18px 0;
-  max-height: 260px;
-  overflow: auto;
-}
-.fixed-space-candidates label {
-  display: flex;
-  gap: 12px;
-  padding: 14px;
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  cursor: pointer;
-}
-.fixed-space-candidates label.selected {
-  border-color: var(--accent-color, #007acc);
-  background: var(--bg-tertiary);
-}
-.fixed-space-candidates span {
-  min-width: 0;
-  display: grid;
-  gap: 6px;
-}
-.fixed-space-candidates small,
 .fixed-space-path {
   overflow-wrap: anywhere;
   color: var(--text-secondary);
@@ -109,13 +73,6 @@
   border: 1px solid var(--border-color);
   padding: 10px;
   border-radius: 6px;
-}
-.fixed-space-confirm {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  line-height: 1.6;
-  margin: 16px 0;
 }
 .fixed-space-dialog .fixed-space-error {
   color: var(--error-color, #e86767);

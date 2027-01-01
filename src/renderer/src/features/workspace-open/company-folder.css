@@ -1,0 +1,83 @@
+.company-folder-page {
+  display: grid;
+  grid-template-columns: clamp(156px, 21vw, 250px) minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  outline: none;
+}
+.company-folder-sidebar {
+  background: var(--bg-secondary);
+  border-right: 1px solid var(--border-color);
+  padding: 16px;
+  font-size: 13px;
+}
+.company-folder-sidebar p,
+.company-folder-page .muted {
+  font-size: 13px;
+  color: var(--text-secondary);
+  line-height: 1.7;
+}
+.company-folder-page .company-folder-choice {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+}
+.company-folder-choice strong {
+  display: block;
+  margin-bottom: 6px;
+}
+.company-folder-page .fixed-space-path {
+  padding: 12px;
+  background: var(--bg-tertiary);
+  font-family: monospace;
+}
+.company-folder-page > section {
+  min-width: 0;
+  overflow: auto;
+}
+.company-folder-tab {
+  height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding-left: 14px;
+  font-size: 13px;
+  border-bottom: 1px solid var(--border-color);
+}
+.company-folder-tab button {
+  border: 0;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.company-folder-page .workspace-settings-form {
+  max-width: 760px;
+  margin: 5vh auto;
+  padding: 24px;
+  height: auto;
+}
+.company-folder-page .workspace-form-actions,
+.workspace-settings-path .workspace-form-actions {
+  flex-wrap: wrap;
+}
+.company-folder-dialog {
+  overflow-wrap: anywhere;
+}
+.company-folder-dialog fieldset {
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  margin: 16px 0;
+  padding: 12px;
+}
+.company-folder-dialog label {
+  margin-right: 14px;
+}
+.company-folder-dialog [role='alert'] {
+  color: #efbe64;
+}
+.company-folder-dialog .project-download {
+  max-height: 60vh;
+}

@@ -14,6 +14,7 @@ import { copyTextToClipboard } from '../../utils/clipboard'
 import {
   IconCheck,
   IconDownload,
+  IconExternalLink,
   IconLink,
   IconBrowserBack,
   IconBookmark,
@@ -1416,16 +1417,7 @@ export function BrowserToolbar({
                     void pageAction('open-external')
                   }}
                 >
-                  <svg
-                    viewBox="0 0 16 16"
-                    width="15"
-                    height="15"
-                    stroke="currentColor"
-                    fill="none"
-                    aria-hidden
-                  >
-                    <path d="M7 3H2v11h11V9M9 2h5v5M14 2 6 10" />
-                  </svg>
+                  <IconExternalLink size={15} />
                   在系统浏览器中打开
                 </button>
                 <hr />

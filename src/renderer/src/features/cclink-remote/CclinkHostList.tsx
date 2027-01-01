@@ -1,3 +1,4 @@
+import { forgetMachineDrafts } from '../agent-conversations/remote-conversation-snapshot'
 import { watchCclinkHosts } from './remote-recovery'
 import { useEffect, useState } from 'react'
 import type { CclinkServer } from '@shared/cclink'
@@ -73,7 +74,10 @@ export function CclinkHostList(): React.ReactElement {
     setRemoveBusy(true)
     setRemoveError(null)
     try {
+      const account = useCclinkStore.getState().session.user?.id
       await window.cclinkStudio.cclink.unpairServer(serverId)
+      if (account !== useCclinkStore.getState().session.user?.id) return
+      forgetMachineDrafts('cclink', serverId)
       setRemoving(null)
       const result = await useCclinkStore.getState().refreshServers()
       if (!result || result.some((s) => s.id === serverId))

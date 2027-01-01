@@ -50,7 +50,8 @@ try {
   await btn('CodexHost').waitFor()
   await page.keyboard.press('Escape')
   await btn('更多方式').click()
-  await btn('接回公司资料').waitFor()
+  await btn('进入未归档').waitFor()
+  assert.equal(await btn('接回公司资料').count(), 0)
   await page.keyboard.press('Escape')
   await session.app.evaluate(({ dialog }) => {
     dialog.showOpenDialog = async () => ({ canceled: true, filePaths: [] })

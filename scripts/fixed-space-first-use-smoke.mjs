@@ -2,18 +2,19 @@
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
+import { join, resolve } from 'node:path'
+import { makeHome } from './diary-acceptance-lib.mjs'
 import { seedWorkspaceProfile } from './smoke-workspace-profile.mjs'
 
 const directory = await realpath(await mkdtemp(join(tmpdir(), 'studio-fixed-first-')))
 console.log('ROOT', directory)
-const studio = createDevelopmentSmoke(import.meta.url, { directory })
+process.env.DIARY_BUILD = resolve('out')
+let studio
 try {
+  studio = await makeHome(directory, 'home', { browserAutomationMode: 'legacy-cdp' })
   const local = join(studio.home, 'previous')
-  const profile = join(directory, 'user-data')
+  const profile = studio.profile
   await mkdir(local)
-  await mkdir(profile)
   await seedWorkspaceProfile(profile, local, {
     version: 1,
     personal: null,
@@ -24,27 +25,25 @@ try {
     join(profile, 'settings.json'),
     JSON.stringify({
       componentSetupPageSeenVersion: 99,
+      browserAutomationMode: 'legacy-cdp',
       lastWorkspacePath: local,
       recentWorkspacePaths: [local],
     }),
   )
-  const { page } = await studio.launch()
+  const page = await studio.launch({ HOME: studio.home, CODEX_HOME: join(directory, 'codex') })
   page.setDefaultTimeout(10000)
   const fixed = (name) =>
     page.locator('.project-strip-spaces').getByRole('button', { name, exact: true })
   const original = page.locator(`.project-strip-item[data-project-path="${local}"]`)
-  const composer = page.locator('textarea[aria-label="对话消息"]:visible')
+  const composer = page.locator('[role="textbox"][aria-label="对话消息"]:visible')
   const workspace = () =>
-    page.evaluate(
-      async () =>
-        (await import('/src/stores/workspace-store.ts')).useWorkspaceStore.getState()
-          .activeWorkspaceRef.path,
-    )
+    page.evaluate(async () => (await window.cclinkStudio.workspaceState.getActivation()).ref.path)
   const bindings = () => page.evaluate(() => window.cclinkStudio.workspaceState.getFixedSpaces())
   const checkDraft = async (path, draft) => {
     await page.locator(`.project-strip-item.active[data-project-path="${path}"]`).waitFor()
     assert.equal(await workspace(), path)
-    assert.equal(await composer.inputValue(), draft)
+    await composer.waitFor()
+    assert.equal(await composer.textContent(), draft)
     const target = page.locator('[data-agent-landmark="composer"]:visible')
     assert.equal(await target.getAttribute('data-agent-command-workspace'), path)
     const session = await target.getAttribute('data-agent-command-conversation')
@@ -72,7 +71,7 @@ try {
   await checkDraft(local, 'PREVIOUS_DRAFT')
   console.log('PASS unconfigured Hub owns its workspace and returns to original draft')
 
-  const dialog = page.getByRole('dialog', { name: '连接已有公司，或开始新公司' })
+  const dialog = page.locator('.company-folder-page')
   const setupCompany = async () => {
     await fixed('我的公司').click()
     await dialog.waitFor()
@@ -92,7 +91,7 @@ try {
         .getAttribute('aria-current'),
       'page',
     )
-    assert.equal(await page.locator('.main-window').evaluate((node) => node.inert), true)
+    assert.equal(await page.locator('.main-window').evaluate((node) => node.inert), false)
     assert.equal(await page.locator('.project-strip-item.active').count(), 1)
   }
   await setupCompany()
@@ -103,8 +102,8 @@ try {
   console.log('PASS cancel leaves company unbound and restores original draft')
 
   await setupCompany()
-  await dialog.getByLabel(/启用一份新公司/).check()
-  await dialog.getByRole('button', { name: '启用新公司', exact: true }).click()
+  await dialog.getByRole('button', { name: '新建公司', exact: true }).click()
+  await page.getByRole('button', { name: '创建并打开', exact: true }).click()
   await dialog.waitFor({ state: 'detached' })
   await page.locator('.company-heading:visible').waitFor()
   const company = (await bindings()).company.workspacePath
@@ -123,7 +122,7 @@ try {
   await checkDraft(local, 'PREVIOUS_DRAFT')
   await rename(company, company + '-moved')
   await fixed('我的公司').click()
-  const recovery = page.getByRole('dialog', { name: '找回原公司资料' })
+  const recovery = page.locator('.company-folder-page')
   await recovery.waitFor()
   assert.equal(await composer.count(), 0)
   assert.equal(await page.locator('.workspace-sidebar-shell:visible').count(), 0)
@@ -137,7 +136,7 @@ try {
   )
 } finally {
   try {
-    await studio.stop()
+    await studio?.close()
   } finally {
     await rm(directory, { recursive: true, force: true, maxRetries: 3 })
     console.log('CLEAN', directory)

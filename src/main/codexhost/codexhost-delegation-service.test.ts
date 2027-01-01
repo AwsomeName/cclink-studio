@@ -62,7 +62,7 @@ describe('CodexHostDelegationService', () => {
   })
 
   it('supports follow-up, interrupt, waiting_approval surfacing, and parallel multi-host wait', async () => {
-    const { service, allowed, views, emit } = createHarness()
+    const { service, allowed, views, emit, sessions } = createHarness()
     allowed.add(LINUX_C)
 
     // Launch two tasks in parallel without blocking (wait: false)
@@ -127,6 +127,10 @@ describe('CodexHostDelegationService', () => {
       wait: false,
     })
     expect(followUp.status).toBe('running')
+    expect(sessions.createSession).toHaveBeenCalledWith(
+      expect.objectContaining({ studioDelegation: true }),
+    )
+    expect(vi.mocked(sessions.sendMessage).mock.calls[0]![0]).not.toHaveProperty('studioDelegation')
 
     const stopped = await service.interruptSession({ ...authorized, sessionId: s1.sessionId })
     expect(stopped.status).toBe('interrupted')
@@ -654,7 +658,10 @@ it('notifies once per remote approval or question and still wakes after read and
     })
     view.approval = { mode: 'strict', owned: true, outcome: '需确认' }
     await refresh()
-    expect(notifyRemoteWaiting).toHaveBeenCalledWith(sessionId, 'waiting_approval')
+    expect(notifyRemoteWaiting).toHaveBeenCalledWith(sessionId, 'waiting_approval', {
+      turn: 'turn-1',
+      requests: [1],
+    })
     expect((await service.readSessionSnapshot({ sessionId, caller: c })).status).toBe(
       'waiting_approval',
     )
@@ -672,7 +679,10 @@ it('notifies once per remote approval or question and still wakes after read and
     )
     open.wake.run((await state.finishRun(c.id, c.runId, 'succeeded'))!)
     await refresh()
-    expect(notifyRemoteWaiting).toHaveBeenLastCalledWith(sessionId, 'waiting_question')
+    expect(notifyRemoteWaiting).toHaveBeenLastCalledWith(sessionId, 'waiting_question', {
+      turn: 'turn-1',
+      requests: [2],
+    })
     expect(notifyRemoteWaiting).toHaveBeenCalledTimes(3)
     expect(pinned.get(MAC_B)).toBe(1)
     expect(startStudioRun).not.toHaveBeenCalled()

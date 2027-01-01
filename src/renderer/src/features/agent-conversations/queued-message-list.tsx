@@ -1,13 +1,13 @@
 import type { ReactElement } from 'react'
 import { editableBoundText } from './bound-tab-context'
-import { waitingForStop, type QueueMessage } from './conversation-queue'
+import { waitingForStop, type TerminalQueueMessage } from './conversation-queue'
 import { parseMessageParts, parseProductMessage, productTargetLabel } from '@shared/message-parts'
 import { IconSend } from '../../components/common/Icons'
 import './queued-message-list.css'
 
 export interface QueueFacts {
   conversationId?: string
-  items: Array<QueueMessage & { missingImages?: boolean }>
+  items: TerminalQueueMessage[]
   pauseReason?: string | null
   waitReason?: string
   dispatchId?: string | null
@@ -87,6 +87,8 @@ export function QueuedMessageList({
                   </small>
                 ) : null}
                 {model.dispatchId === item.id ? <small>正在发送</small> : null}
+                {item.needsReview && <small>送达待核对</small>}
+                {item.missingTerminal && <small>终端需重新挂载</small>}
                 {item.pendingImages.length || item.missingImages ? (
                   <small>
                     {item.missingImages ? '图片需重新添加' : `${item.pendingImages.length} 张图片`}

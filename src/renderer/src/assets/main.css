@@ -1205,13 +1205,6 @@ input:focus {
   filter: drop-shadow(0 0.5px 1px rgba(0, 20, 40, 0.5));
 }
 
-.project-affair-pending {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent-color, #3794ff);
-}
-
 .project-strip {
   min-width: 0;
   flex: 1;
@@ -1275,6 +1268,7 @@ input:focus {
 }
 
 .project-strip-item {
+  --strip-item-bg: var(--bg-titlebar);
   max-width: 200px;
   justify-content: center;
 }
@@ -1285,17 +1279,18 @@ input:focus {
 
 /* 固定空间：仅激活项显示名称 */
 .project-strip-spaces {
+  --space-bg: color-mix(in srgb, #000 22%, var(--bg-titlebar));
   flex-shrink: 0;
   display: inline-flex;
   gap: 2px;
   padding: 2px;
   border-radius: 8px;
-  background: color-mix(in srgb, #000 22%, transparent);
+  background: var(--space-bg);
   -webkit-app-region: no-drag;
 }
 
 [data-theme='light'] .project-strip-spaces {
-  background: color-mix(in srgb, #000 7%, transparent);
+  --space-bg: color-mix(in srgb, #000 7%, var(--bg-titlebar));
 }
 
 .project-history-divider {
@@ -1305,6 +1300,7 @@ input:focus {
 }
 
 .project-strip-item.project-strip-space {
+  --strip-item-bg: var(--space-bg);
   height: 26px;
   min-width: 28px;
   padding: 0 7px;
@@ -1312,7 +1308,8 @@ input:focus {
 }
 
 .project-strip-item.project-strip-space.active {
-  background: color-mix(in srgb, var(--text-active) 14%, var(--bg-titlebar));
+  --strip-item-bg: color-mix(in srgb, var(--text-active) 14%, var(--bg-titlebar));
+  background: var(--strip-item-bg);
   color: var(--text-active);
 }
 
@@ -1452,35 +1449,52 @@ input:focus {
   text-overflow: ellipsis;
 }
 
-.project-strip-run-status {
-  flex: 0 0 auto;
+.project-status-icon {
+  position: relative;
   display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--text-primary);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
+  flex: none;
 }
 
-.project-strip-run-dot {
-  width: 7px;
-  height: 7px;
-  flex: 0 0 7px;
+.project-status-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
-  background: var(--status-success, #3fb950);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--status-success, #3fb950) 18%, transparent);
+  background: var(--dot-color);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--dot-color) var(--dot-halo), transparent);
+}
+
+.project-status-dot[data-dot='unread'] {
+  --dot-color: #4ea1ff;
+  --dot-halo: 24%;
+}
+
+.project-status-dot[data-dot='running'] {
+  --dot-color: #3fb950;
+  --dot-halo: 20%;
+}
+
+.project-status-icon > .project-status-dot {
+  position: absolute;
+  top: -2px;
+  right: -2.5px;
+  width: 5.5px;
+  height: 5.5px;
+  box-shadow: 0 0 0 1.6px var(--strip-item-bg);
 }
 
 .project-strip-item:hover,
 .project-strip-history-button:hover,
 .project-strip-history-button.active {
   border-color: var(--border-color);
-  background: var(--bg-hover);
+  --strip-item-bg: var(--bg-hover);
+  background: var(--strip-item-bg);
   color: var(--text-primary);
 }
 
 .project-strip-item.active {
-  background: color-mix(in srgb, var(--text-active) 11%, var(--bg-titlebar));
+  --strip-item-bg: color-mix(in srgb, var(--text-active) 11%, var(--bg-titlebar));
+  background: var(--strip-item-bg);
   color: var(--text-active);
 }
 
@@ -1497,7 +1511,8 @@ input:focus {
 
 /* 已点击、目标还没显示：保持可见反馈，避免误以为没点中 */
 .project-strip-item.pending {
-  background: var(--bg-hover);
+  --strip-item-bg: var(--bg-hover);
+  background: var(--strip-item-bg);
   color: var(--text-primary);
   cursor: progress;
 }
@@ -7362,6 +7377,23 @@ summary.agent-panel-activity-heading {
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
   background: var(--bg-secondary);
+}
+
+.agent-question-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.agent-question-actions .agent-question-skip {
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  padding: 3px 10px;
+}
+
+.agent-question-actions .agent-question-hint {
+  margin-top: 0;
 }
 
 .agent-question-item,

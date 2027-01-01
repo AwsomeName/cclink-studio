@@ -1,4 +1,4 @@
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -32,7 +32,7 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true })
 })
 
-function service() {
+function service(afterUpdate?: () => Promise<void>) {
   const sections: Record<string, unknown> = {}
   const state = {
     listLocalWorkspaces: () => [{ workspacePath: root, projectId: 'p' }],
@@ -48,7 +48,7 @@ function service() {
   return new GitWorkspaceService(state, {
     assertPrivateRepository: async () => ({ fullName: 'me/library' }),
     resolveAuthentication: async () => ({ username: 'me', token: 't' }),
-    projectHooks: async () => ({}),
+    projectHooks: async () => ({ afterUpdate }),
     companyPreview: async () => {
       throw Error('no such table: customer_cases https://user:secret@example.org')
     },
@@ -56,6 +56,42 @@ function service() {
 }
 
 describe('project sync failure reporting', () => {
+  it('registers the checkout before import and keeps it openable on company data failure', async () => {
+    const path = join(root, 'copy')
+    const url = 'https://github.com/me/library.git'
+    let registered
+    const git = service(async () => {
+      registered = await git.getProjectSyncState(path)
+      throw new SyncDataError('unsupported company version')
+    })
+    transferRepository.mockImplementationOnce(async () => {
+      await mkdir(join(path, '.git/info'), { recursive: true })
+      return { workspacePath: path, branch: 'main', head: 'abc' }
+    })
+    const copy = await git.transfer({
+      action: 'clone',
+      projectSync: true,
+      url,
+      destinationParent: root,
+      destinationName: 'copy',
+    })
+    expect(registered).toMatchObject({
+      remoteUrl: url,
+      workspacePath: path,
+      originRef: 'refs/heads/main',
+    })
+    expect(copy).toMatchObject({
+      remoteUrl: url,
+      workspacePath: path,
+      companyImportError: 'COMPANY_DATA_ERROR',
+    })
+    expect(await git.getProjectSyncState(path)).toEqual(copy)
+    expect((await git.listSyncEvents(path)).at(-1)).toMatchObject({
+      outcome: 'failed',
+      reasonCode: 'COMPANY_DATA_ERROR',
+    })
+  })
+
   it.each([
     [new SyncDataError('no such table: customer_cases'), 'COMPANY_DATA_ERROR'],
     [new SyncDataError('正在同步时读取失败'), 'COMPANY_DATA_ERROR'],

@@ -2514,6 +2514,15 @@ export class FileService {
     }
   }
 
+  /** 复制到系统剪贴板前，确认条目仍在所属工作空间内。 */
+  async resolveClipboardEntry(workspacePath: string, path: string): Promise<string> {
+    const { targetPath } = await this.validateWorkspaceTarget(workspacePath, path, {
+      allowWorkspaceRoot: true,
+    })
+    await lstat(targetPath)
+    return targetPath
+  }
+
   /** 复制文件或目录；目标同名时生成不覆盖的“副本”名称。 */
   async copyEntry(input: FsCopyEntryInput, checkFileCopy?: () => void): Promise<FsCopyEntryResult> {
     const sourceScope = await this.validateWorkspaceTarget(

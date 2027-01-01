@@ -1,3 +1,6 @@
+import { useToastStore } from '../../components/common/Toast'
+import { registerDraftWriter } from '../agent-conversations/remote-draft-flush'
+import { cloudSnapshot, restoreCloud } from '../agent-conversations/remote-conversation-snapshot'
 import {
   startImageImport,
   cancelImageImport,
@@ -271,6 +274,43 @@ describe('remote conversation message queue', () => {
     store().handleRealtimeEvent({ ...row, submissionId, message: { ...row.message, id: 'ours' } })
     expect(queue().acceptedSubmission).toBeUndefined()
     expect(store().messages[key]).toHaveLength(2)
+  })
+
+  it('checkpoints before sending and blocks every retry path after a missing receipt', async () => {
+    const write = deferred<void>()
+    const unregister = registerDraftWriter('cclink', () => write.promise)
+    try {
+      api.sendAgentMessage.mockRejectedValueOnce(new Error('IPC interrupted'))
+      submit('first')
+      submit('next')
+      await settle()
+      expect(api.sendAgentMessage).not.toHaveBeenCalled()
+      expect(cloudSnapshot().entries[0].items[0]).toMatchObject({
+        content: 'first',
+        needsReview: true,
+      })
+      write.resolve()
+      await settle()
+      expect(api.sendAgentMessage).toHaveBeenCalledOnce()
+      const snapshot = cloudSnapshot()
+      useCclinkStore.setState({ remoteMessageQueues: {} })
+      restoreCloud(snapshot)
+      const id = queue().items[0].id
+      store().pauseRemoteMessageQueue(key, null)
+      await store().dispatchRemoteMessage(key, undefined, id)
+      await settle()
+      expect(api.sendAgentMessage).toHaveBeenCalledOnce()
+      expect(queue().pauseReason).toContain('核对')
+      store().removeRemoteQueuedMessage(key, id)
+      store().pauseRemoteMessageQueue(key, null)
+      await settle()
+      expect(api.sendAgentMessage).toHaveBeenLastCalledWith(
+        expect.objectContaining({ content: 'next' }),
+      )
+      expect(cloudSnapshot().entries).toEqual([])
+    } finally {
+      unregister()
+    }
   })
 
   it('queues only later messages during a direct submission and waits for both completion and the receipt', async () => {
@@ -1227,4 +1267,68 @@ it('sends a scoped command through the same queue without attaching the current 
   expect(store().remoteAgentDrafts[key]).toBe('未提交草稿')
   event('completed')
   expect(queue().lastTerminal).toBe('completed')
+})
+
+it('warns but delivers a direct send if the checkpoint fails', async () => {
+  const remove = registerDraftWriter('cclink', async () => {
+    throw Error('disk full')
+  })
+  try {
+    submit('manual')
+    await settle()
+    expect(api.sendAgentMessage).toHaveBeenCalledOnce()
+    expect(useToastStore.getState().message).toMatch(/重启.*标记/)
+  } finally {
+    remove()
+  }
+})
+
+it('pauses automatic sends on disk failure and lets the user continue once', async () => {
+  const remove = registerDraftWriter('cclink', async () => {
+    throw Error('disk full')
+  })
+  try {
+    enqueue('auto')
+    enqueue('next')
+    await settle()
+    expect(api.sendAgentMessage).not.toHaveBeenCalled()
+    expect(queue().pauseReason).toMatch(/保存.*手动继续/)
+    store().pauseRemoteMessageQueue(key, null)
+    await settle()
+    expect(api.sendAgentMessage).toHaveBeenCalledOnce()
+    event('completed')
+    await settle()
+    expect(api.sendAgentMessage).toHaveBeenCalledOnce()
+    expect(queue().items.map((item) => item.content)).toEqual(['next'])
+    expect(queue().pauseReason).toContain('手动继续')
+  } finally {
+    remove()
+  }
+})
+
+it('offers cancel and explicit logout when drafts cannot be written', async () => {
+  const remove = registerDraftWriter('cclink', async () => {
+    throw Error('disk full')
+  })
+  const logout = vi.fn()
+  const showMessageBox = vi
+    .fn()
+    .mockResolvedValueOnce({ response: 0 })
+    .mockResolvedValueOnce({ response: 1 })
+  Object.assign(window.cclinkStudio, { auth: { logout }, dialog: { showMessageBox } })
+  try {
+    store().setRemoteAgentDraft(key, 'keep')
+    await store().logout()
+    expect(showMessageBox).toHaveBeenCalledWith(
+      expect.objectContaining({ buttons: ['取消', '仍然退出'], cancelId: 0 }),
+    )
+    expect(logout).not.toHaveBeenCalled()
+    expect(store().remoteAgentDrafts[key]).toBe('keep')
+    await store().logout()
+    expect(logout).toHaveBeenCalledOnce()
+    expect(store().session.loggedIn).toBe(false)
+    expect(store().remoteAgentDrafts[key]).toBeUndefined()
+  } finally {
+    remove()
+  }
 })

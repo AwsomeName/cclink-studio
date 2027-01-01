@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type { GitHubPrivateRepositorySummary } from '@shared/ipc/git-backup'
 import { IconLock, IconChevronRight } from '../../components/common/Icons'
 import { useTabStore } from '../../stores/tab-store'
-import { cloneAndOpenWorkspace } from '../workspace-open/local-workspace-open'
+import { cloneAndOpenWorkspace, downloadWorkspace } from '../workspace-open/local-workspace-open'
 import { showWorkspaceHome } from '../workspace-open/workspace-home-navigation'
 import { loadProjectSync } from './project-sync-view-state'
 import './project-sync.css'
@@ -13,6 +13,7 @@ import './project-sync.css'
  */
 export function ProjectDownload({
   onOpened,
+  onDownloaded,
   onBusy,
   chosen,
   setChosen,
@@ -20,6 +21,7 @@ export function ProjectDownload({
   chosen: GitHubPrivateRepositorySummary | null
   setChosen: (repo: GitHubPrivateRepositorySummary) => void
   onOpened(): void
+  onDownloaded?: (path: string) => void
   onBusy?: (busy: boolean) => void
 }): React.ReactElement {
   const [repos, setRepos] = useState<GitHubPrivateRepositorySummary[] | null>(null)
@@ -52,13 +54,25 @@ export function ProjectDownload({
     onBusy?.(true)
     setError('')
     try {
-      const { ref, assertCurrent } = await cloneAndOpenWorkspace({
-        action: 'clone',
+      const input = {
+        action: 'clone' as const,
         projectSync: true,
         url: chosen.cloneUrl,
         destinationParent: parent,
         destinationName: name.trim(),
-      })
+      }
+      if (onDownloaded) {
+        const downloaded = await downloadWorkspace(input)
+        if (downloaded.companyImportError)
+          throw Error(
+            '公司资料导入失败。已下载的文件夹保留在 ' +
+              downloaded.workspacePath +
+              '。请作为普通项目打开，在「远程与同步」里重试同步。',
+          )
+        onDownloaded(downloaded.workspacePath)
+        return
+      }
+      const { ref, assertCurrent } = await cloneAndOpenWorkspace(input)
       await loadProjectSync(ref.path)
       assertCurrent()
       showWorkspaceHome(ref)

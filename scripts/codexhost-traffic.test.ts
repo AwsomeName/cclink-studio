@@ -7,13 +7,18 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { expect, it, vi } from 'vitest'
-import { CodexHostSessionService } from '../src/main/codexhost/codexhost-session-service'
+import {
+  CodexHostSessionError,
+  CodexHostSessionService,
+} from '../src/main/codexhost/codexhost-session-service'
+import { CodexHostSessionNotifications } from '../src/main/codexhost/codexhost-session-notifications'
 import { CodexHostSessionStore } from '../src/main/codexhost/codexhost-session-store'
 import { projectSession, sessionKey } from '../src/main/codexhost/codexhost-session-key'
 import {
   startCodexHostSessionSync,
   useCodexHostSessionStore as ui,
 } from '../src/renderer/src/features/codexhost-workspace/codexhost-session-store'
+import { useWorkspaceStore } from '../src/renderer/src/stores/workspace-store'
 import { useOpenProjectsStore } from '../src/renderer/src/stores/open-projects-store'
 import type { CodexHostSessionChangedEvent } from '../src/shared/codexhost-session'
 import type { RemoteWorkspaceRef } from '../src/shared/workspace-ref'
@@ -202,6 +207,7 @@ async function scenario(name: string) {
       harness: 'codex',
     })
     const service = new CodexHostSessionService({
+      notifications: new CodexHostSessionNotifications({ send: () => '', fullAccess: () => false }),
       store,
       connections: { list: () => [], get: () => connection },
       random: () => 0.5,
@@ -222,13 +228,20 @@ async function scenario(name: string) {
             }
           },
           readSession: async ({ sessionId, recent }: { sessionId: string; recent?: boolean }) => {
-            const view = await service.readSession(sessionId, !recent)
-            return { success: true, value: { ...view, session: projectSession(view.session) } }
+            try {
+              const view = await service.readSession(sessionId, !recent)
+              return { success: true, value: { ...view, session: projectSession(view.session) } }
+            } catch (error) {
+              if (!(error instanceof CodexHostSessionError)) throw error
+              return { success: false, error: { code: error.code, message: error.message } }
+            }
           },
         },
       },
     })
     try {
+      // The measured conversation is foreground. Background deltas are intentionally throttled.
+      useWorkspaceStore.setState({ activeWorkspaceRef: refs[0]! })
       startCodexHostSessionSync()
       useOpenProjectsStore.setState({ openRemoteWorkspaceRefs: refs })
       const start = performance.now()
@@ -289,6 +302,7 @@ async function scenario(name: string) {
     } finally {
       service.dispose()
       useOpenProjectsStore.setState({ openRemoteWorkspaceRefs: [] })
+      useWorkspaceStore.setState(useWorkspaceStore.getInitialState(), true)
       ui.setState(ui.getInitialState(), true)
       vi.unstubAllGlobals()
     }

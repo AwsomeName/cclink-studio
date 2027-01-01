@@ -17,7 +17,7 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true })
 })
 it('leaves non-repositories untouched', async () => {
-  await saveCompanyGit(root, ignoreCompanyData)
+  expect(await saveCompanyGit(root, ignoreCompanyData)).toBe(false)
   expect(await inspectCompanyGit(root)).toBeNull()
   await expect(readFile(file())).rejects.toMatchObject({ code: 'ENOENT' })
   await expect(readFile(join(root, '.git', 'config'))).rejects.toMatchObject({ code: 'ENOENT' })
@@ -29,11 +29,12 @@ it('preserves BOM, CRLF, outside edits and tracked files, with real Git exclusio
   git('add', '运营/旧稿')
   const prefix = '\ufeff# 我的规则\r\n*.cache'
   await writeFile(file(), prefix)
-  await saveCompanyGit(root, ignoreCompanyData)
+  expect(await saveCompanyGit(root, ignoreCompanyData)).toBe(true)
   const first = await readFile(file(), 'utf8')
   expect(first.startsWith(prefix + '\r\n')).toBe(true)
   expect(first).not.toMatch(/(?<!\r)\n/)
-  await saveCompanyGit(root, ignoreCompanyData)
+  expect(await saveCompanyGit(root, ignoreCompanyData)).toBe(false)
+  expect(await saveCompanyGit(root, ignoreCompanyData, true)).toBe(false)
   expect(await readFile(file(), 'utf8')).toEqual(first)
   expect(await inspectCompanyGit(root)).toEqual({
     managed: true,

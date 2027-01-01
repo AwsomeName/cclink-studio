@@ -68,7 +68,7 @@ describe('fs-store workspace switching', () => {
           isDirectory: vi.fn().mockResolvedValue(true),
           rename: vi.fn().mockResolvedValue(undefined),
           move: vi.fn().mockResolvedValue(undefined),
-          fileCopyRevision: vi.fn().mockResolvedValue(1),
+          copyFileToClipboard: vi.fn().mockResolvedValue(1),
           pasteFiles: vi.fn().mockResolvedValue(null),
           copyEntry: vi.fn().mockResolvedValue({
             sourcePath: '/Users/apple/project/source',

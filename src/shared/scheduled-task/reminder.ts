@@ -216,7 +216,13 @@ export const reminderEvent = z.discriminatedUnion('kind', [
       runId: z.string().min(1).max(512).optional(),
     })
     .strict(),
-  z.object({ kind: z.literal('codexhost'), id: z.string().regex(/^ch1:[\w-]{43}$/) }).strict(),
+  z
+    .object({
+      kind: z.literal('codexhost'),
+      workspaceKey: scope.optional(),
+      id: z.string().regex(/^ch1:[\w-]{43}$/),
+    })
+    .strict(),
   z.object({ kind: z.literal('unavailable') }).strict(),
   z.object({ kind: z.literal('settings') }).strict(),
 ])

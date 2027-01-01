@@ -1,3 +1,5 @@
+import { registerDraftWriter } from '../agent-conversations/remote-draft-flush'
+import { hostSnapshot, restoreHost } from '../agent-conversations/remote-conversation-snapshot'
 import { useUIStore } from '../../stores/ui-store'
 import { sessionPinKey } from '../agent-conversations/session-pins'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -245,6 +247,49 @@ describe('CodexHost session store', () => {
     value: { ...view(0), epoch: 'e', turns: [{ id: 't', state: 'completed', items: [] }] },
   })
 
+  it('keeps the queued message on disk failure and permits explicit resume', async () => {
+    const { readSession, sendMessage } = activeSession()
+    const store = useCodexHostSessionStore
+    expect(store.getState().draftMachines.th1).toBe(ref.endpointId)
+    const remove = registerDraftWriter('codexhost', async () => {
+      throw Error('disk full')
+    })
+    try {
+      readSession.mockResolvedValue(settledView())
+      await store.getState().loadSession('th1')
+      expect(sendMessage).not.toHaveBeenCalled()
+      expect(store.getState().outboxes.th1.pauseReason).toMatch(/保存.*手动继续/)
+      await store.getState().advance('th1', () => true)
+      expect(sendMessage).toHaveBeenCalledOnce()
+    } finally {
+      remove()
+    }
+  })
+
+  it('keeps restored follow-ups paused even after a matching delivery arrives', async () => {
+    const { readSession, sendMessage } = activeSession()
+    const store = useCodexHostSessionStore
+    const id = store.getState().outboxes.th1.items[0].id
+    store.getState().hold('th1', { queueId: id, messageId: 'receipt' })
+    const saved = hostSnapshot()
+    store.setState({ outboxes: {}, held: {}, drafts: {} })
+    restoreHost(saved)
+    readSession.mockResolvedValue({
+      success: true,
+      value: {
+        ...settledView().value,
+        delivery: { state: 'accepted', messageId: 'receipt', turnId: 't' },
+      },
+    })
+    await store.getState().loadSession('th1')
+    expect(store.getState().held.th1).toBeUndefined()
+    expect(store.getState().outboxes.th1.items.map((i) => i.content)).toEqual(['C'])
+    expect(store.getState().outboxes.th1.pauseReason).toBeTruthy()
+    expect(sendMessage).not.toHaveBeenCalled()
+    await store.getState().advance('th1', () => true)
+    expect(sendMessage).toHaveBeenCalledOnce()
+  })
+
   describe('automatic queue recovery', () => {
     afterEach(() => {
       vi.useRealTimers()
@@ -342,6 +387,7 @@ describe('CodexHost session store', () => {
       link('online')
       receipt.reject(new Error('timeout'))
       await first
+      expect(get().held.th1?.queueId).toBe(get().outboxes.th1.items[0].id)
       await get().loadSession('th1')
       await vi.advanceTimersByTimeAsync(60000)
       expect(sendMessage).toHaveBeenCalledTimes(1)
@@ -1241,6 +1287,24 @@ describe('CodexHost session store', () => {
     expect(get().outboxes.th1!.pauseReason).toBeTruthy()
     expect(sendMessage).not.toHaveBeenCalled()
   })
+  it('allows a manual steer when the checkpoint cannot be written', async () => {
+    const { target } = activeSession()
+    const steer = vi.fn().mockResolvedValue({ success: true, value: { status: 'received' } })
+    Object.assign(window.cclinkStudio.codexHostWorkspace, { steer })
+    const remove = registerDraftWriter('codexhost', async () => {
+      throw Error('disk full')
+    })
+    try {
+      await steerCodexHost(
+        { ...target, kind: 'codexhost-thread', workspaceKey: workspaceRefKey(ref)! },
+        'supplement',
+        useCodexHostSessionStore.getState().outboxes.th1.items[0].id,
+      )
+      expect(steer).toHaveBeenCalledOnce()
+    } finally {
+      remove()
+    }
+  })
   it('steers with only the selected row and leaves draft and pause intact', async () => {
     const { target, sendMessage } = activeSession()
     const store = useCodexHostSessionStore.getState
@@ -1829,7 +1893,7 @@ describe('CodexHost session store', () => {
   })
 
   describe('first session list interrupted by a reconnect', () => {
-    async function firstLoad(listOnly = false) {
+    async function firstLoad(listOnly: boolean | null = false) {
       vi.resetModules()
       let emit!: (event: CodexHostSessionChangedEvent) => void
       const lists: Array<(sessions: CodexHostSessionView['session'][] | Error) => void> = []
@@ -1869,7 +1933,8 @@ describe('CodexHost session store', () => {
       projects.useOpenProjectsStore.setState({ openRemoteWorkspaceRefs: [ref] })
       store.setState({ links: { [ref.endpointId]: 'online' } })
       startCodexHostSessionSync()
-      void store.getState().loadWorkspace(ref, listOnly)
+      if (listOnly === null) await Promise.resolve()
+      else void store.getState().loadWorkspace(ref, listOnly)
       expect(listSessions).toHaveBeenCalledTimes(1)
       const send = (event: Partial<CodexHostSessionChangedEvent>) =>
         emit({ machineId: ref.endpointId, link: 'online', sessionIds: 'all', ...event })
@@ -1901,6 +1966,62 @@ describe('CodexHost session store', () => {
         expect(listSessions).toHaveBeenCalledTimes(2)
       },
     )
+
+    it('lists restored refs once without opening, switching or advancing the saved cursor', async () => {
+      const { store, lists, listSessions, readSession, entry } = await firstLoad(null)
+      const { useWorkspaceStore } = await import('../../stores/workspace-store')
+      const { useOpenProjectsStore } = await import('../../stores/open-projects-store')
+      const before = useWorkspaceStore.getState().activeWorkspaceRef
+      const current = view(0)
+      current.turns = [{ id: 'new', state: 'completed', items: [] }]
+      readSession.mockResolvedValue({ success: true, value: current })
+      useOpenProjectsStore.setState({ openRemoteWorkspaceRefs: [{ ...ref }] })
+      lists[0]!([{ ...own, seenTurnId: 'old' }])
+      await settle()
+      useOpenProjectsStore.setState({ openRemoteWorkspaceRefs: [ref] })
+      await settle()
+      expect(listSessions).toHaveBeenCalledOnce()
+      expect(entry().selectedSessionId).toBe('th1')
+      expect(store.getState().views).toEqual({})
+      expect(store.getState().seenTurns.th1).toBe('old')
+      expect(window.cclinkStudio.codexHostWorkspace.updateSession).not.toHaveBeenCalled()
+      expect(useWorkspaceStore.getState().activeWorkspaceRef).toEqual(before)
+      const activate = store.getState().loadWorkspace(ref)
+      lists[1]!([own])
+      await activate
+      expect(store.getState().views.th1).toBeDefined()
+    })
+
+    it('retries a failed background first list on reconnect only', async () => {
+      const { lists, listSessions, send, store } = await firstLoad(null)
+      lists[0]!(Error('offline'))
+      await settle()
+      expect(listSessions).toHaveBeenCalledOnce()
+      send({ link: 'reconnecting', sessionIds: [] })
+      send({})
+      lists[1]!([own])
+      await settle()
+      expect(listSessions).toHaveBeenCalledTimes(2)
+      expect(store.getState().activities.th1).toBeDefined()
+      expect(store.getState().views).toEqual({})
+    })
+
+    it('rechecks a listed background run after disconnect even with an unchanged directory', async () => {
+      const { store, lists, readSession, send } = await firstLoad(true)
+      const current = view(0)
+      current.turns = [{ id: 'turn', state: 'running', items: [] }]
+      readSession.mockResolvedValue({ success: true, value: current })
+      lists[0]!([current.session])
+      await settle()
+      expect(store.getState().activities.th1.state).toBe('running')
+      send({ link: 'reconnecting', sessionIds: [] })
+      current.turns = [{ id: 'turn', state: 'completed', items: [] }]
+      send({})
+      lists[1]!([current.session])
+      await settle()
+      expect(store.getState().activities.th1.state).toBe('completed')
+      expect(store.getState().views.th1).toBeUndefined()
+    })
 
     it('keeps a new conversation chosen while loading and does not refresh the list twice', async () => {
       const { store, lists, listSessions, send, entry } = await firstLoad()

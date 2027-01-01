@@ -1,3 +1,5 @@
+import type { RemoteConversationDrafts } from './remote-conversation-drafts'
+import { remoteDraftRequestSchema } from '../../shared/ipc/remote-conversation-drafts'
 import { gitIpcContracts, type RemoteGitResult } from '../../shared/git'
 import { captureForegroundWorkspace } from '../ipc/trusted-renderer-guard'
 import { projectRemoteText } from './text-preview'
@@ -280,5 +282,20 @@ export function registerRemoteProviderIpc(
       const remoteError = unavailableError(request.ref.transport)
       return { success: false, unavailable: true, error: remoteError.message, remoteError }
     },
+  )
+}
+
+export function registerRemoteConversationDraftIpc(
+  conversationDrafts: RemoteConversationDrafts,
+  guard: TrustedRendererGuard,
+) {
+  registerTrustedIpcContract(
+    bindIpcParser(remoteIpc.conversationDrafts, (args) => {
+      const request = remoteDraftRequestSchema.safeParse(args[0])
+      if (args.length !== 1 || !request.success) throw Error('远程会话草稿格式无效或超过容量限制')
+      return [request.data] as const
+    }),
+    guard,
+    (_event, input) => conversationDrafts.access(input),
   )
 }

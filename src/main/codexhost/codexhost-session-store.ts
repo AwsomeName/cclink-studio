@@ -64,6 +64,7 @@ const notesSchema = z.object({
           boundaryTurnId: z.string().min(1).max(512),
         })
         .optional(),
+      studioDelegated: z.literal(true).optional(),
       seenTurnId: z.string().max(512).optional(),
     }),
   ),
@@ -286,6 +287,7 @@ export class CodexHostSessionStore {
       ...(title ? { title } : {}),
       ...(annotation ? { annotation } : {}),
       ...(archivedAt ? { archivedAt } : {}),
+      ...(line.some((note) => note?.studioDelegated) ? { studioDelegated: true as const } : {}),
       ...(seenTurnId !== undefined ? { seenTurnId } : {}),
     }
   }

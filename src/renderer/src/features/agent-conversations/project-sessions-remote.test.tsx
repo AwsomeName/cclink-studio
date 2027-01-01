@@ -378,7 +378,7 @@ it('shows a handed-off conversation as one row and takes all of it along', async
   expect(bySelector('.dock-session-open').dataset.conversationId).toBe('two')
   expect(bySelector('.dock-session-open').title).toContain('接手 Codex → Claude Code')
   expect(bySelector('.dock-track.waiting')).toBeTruthy()
-  expect(bySelector('.dock-heading span').textContent).toBe('1')
+  expect(bySelector('.dock-filters button:first-child .dock-count').textContent).toBe('1')
   // An older pin sits on the first segment: the row shows and clears it.
   act(() => {
     store.setState({ activities: {} })
@@ -803,10 +803,39 @@ it('counts each hidden descendant once and keeps the highest priority badge on e
   )
   const summary = () => bySelector('.session-group-summary')
   expect(summary().textContent).toBe('1 待确认')
-  expect(summary().title).toContain('共 4 个派生子任务 · 1 待确认 · 2 运行中 · 1 未读')
+  expect(summary().title).toBe('共 4 个派生子任务 · 1 待确认 · 2 运行中 · 点击展开')
   await click('.session-group-summary')
   expect(summary().textContent).toBe('1 待确认')
-  expect(summary().title).toContain('共 2 个派生子任务 · 1 待确认 · 1 未读')
+  expect(summary().title).toBe('共 2 个派生子任务 · 1 待确认 · 点击展开')
+})
+
+it('keeps unread results on their own rows across both levels of folding', async () => {
+  const store = mountNestedDock()
+  const completed = { state: 'completed' as const, turnId: 't', waiting: false, preview: '' }
+  act(() => store.setState({ activities: { one: completed, deep: completed } }))
+  const summary = () => bySelector('.session-group-summary')
+  expect(summary().textContent).toBe('4 派生')
+  expect(summary().getAttribute('aria-label')).not.toContain('未读')
+  expect(bySelector('.session-group-caret').title).not.toContain('未读')
+  expect(bySelector('.session-group .dock-track.completed').textContent).toBe('未读')
+
+  act(() => store.getState().markSeen('one', 't'))
+  act(() =>
+    store.setState({ activities: { one: completed, deep: { ...completed, turnId: 'next' } } }),
+  )
+  expect(bySelector('.session-group .completed')).toBeNull()
+  expect(summary().textContent).toBe('4 派生')
+  await click('.session-group-summary')
+  expect(summary().textContent).toBe('2 派生')
+  expect(bySelector('.session-node-branch .completed')).toBeNull()
+  await click('.session-node-branch .session-group-summary')
+  expect(
+    bySelector('[data-conversation-id="deep"] ~ .dock-more .dock-track.completed').textContent,
+  ).toBe('未读')
+  expect(store.getState().seenTurns).toEqual({ one: 't' })
+  await click('[data-conversation-id="deep"]')
+  act(() => store.getState().markSeen('deep', 'next'))
+  expect(bySelector('.depth-2 .dock-track.completed')).toBeNull()
 })
 
 it('forces only matching descendants open and restores the original folds on clearing search', async () => {
@@ -859,7 +888,12 @@ it('keeps newly delegated and pinned tasks folded in both lists until manually e
     useAgentStore.setState((state) => ({
       conversations: {
         ...state.conversations,
-        deep: { ...state.conversations.deep, loading: false },
+        deep: {
+          ...state.conversations.deep,
+          loading: false,
+          runStatus: 'completed',
+          lastRunEventAt: Date.now(),
+        },
       },
     }))
     useUIStore.getState().setSessionPin(sessionPinKey(localWorkspace, 'deep'), 1)
@@ -871,6 +905,8 @@ it('keeps newly delegated and pinned tasks folded in both lists until manually e
   expect(summaries()).toEqual(['1 派生', '1 派生'])
   await click('.session-list-parent .session-group-summary')
   expect(host.querySelectorAll('.depth-2')).toHaveLength(2)
+  expect(bySelector('.depth-2 .dock-track.completed').textContent).toBe('未读')
+  expect(bySelector('.depth-2 .session-sidebar-row').textContent).toContain('新完成')
   act(() => useUIStore.getState().setSessionPin(sessionPinKey(localWorkspace, 'deep'), null))
   expect(host.querySelectorAll('.depth-2')).toHaveLength(2)
   await click('.project-sessions-dock .session-group-caret')
@@ -898,9 +934,11 @@ it('preserves manual expansion through run and connection changes and shows fold
   expect(task()).toBeNull()
   expect(bySelector('.session-group-summary.running').textContent).toBe('1 运行中')
   run('completed')
-  expect(bySelector('.session-group-summary.completed').textContent).toBe('1 未读')
+  expect(bySelector('.session-group-summary').textContent).toBe('4 派生')
+  expect(bySelector('.session-group-summary.completed')).toBeNull()
   expect(useSessionGroupExpansion.getState().expanded).toEqual({})
   await click('.session-group-summary')
+  expect(bySelector('.session-node-branch .dock-track.completed').textContent).toBe('未读')
   run('running')
   expect(task()).toBeTruthy()
   link('checking')
@@ -1204,7 +1242,7 @@ it('hangs delegated sessions below their parent in the dock and the right-hand l
   expect(bySelector('.session-group-summary.waiting').textContent).toBe('1 待确认')
   // Waiting sessions add no filter of their own.
   expect(Array.from(host.querySelectorAll('.dock-filters button'), (b) => b.textContent)).toEqual([
-    '全部',
+    '全部2',
     '归档0',
   ])
   // A match deep in a folded group still shows below its root.
@@ -1519,7 +1557,7 @@ it.each(['cclink', 'codexhost'] as const)(
     expect(bySelector('.dock-pin')).toBeTruthy()
     await action('archive')
     expect(Array.from(host.querySelectorAll('.dock-filters button'), (b) => b.textContent)).toEqual(
-      ['全部', '归档1'],
+      ['全部0', '归档1'],
     )
     await click('.dock-filters [aria-label="已归档 1"]')
     await click('.dock-session-open')
@@ -1604,6 +1642,50 @@ const listWorkspaces = {
   codexhost: hostWorkspace,
   cclink: remoteWorkspaceRef(ref),
 }
+
+it.each(['local', 'codexhost', 'cclink'] as const)(
+  'keeps the %s dock filters and counts in the header independently of folding',
+  async (kind) => {
+    listCases[kind]()
+    mount(listWorkspaces[kind])
+    const heading = 'header > .dock-heading'
+    const filters = 'header > .dock-filters[role="group"]'
+    const all = filters + ' button:first-child'
+    const archived = filters + ' button:last-child'
+    const titles = () =>
+      Array.from(host.querySelectorAll('.dock-session-title'), (item) => item.textContent)
+    expect(bySelector(heading).textContent).toBe('项目会话')
+    expect(bySelector('#project-sessions-body .dock-filters')).toBeNull()
+    for (const [selector, name] of [
+      [heading, '项目会话 2'],
+      [all, '全部未归档会话 2'],
+      [archived, '已归档 1'],
+    ]) {
+      expect(bySelector(selector).title).toBe(name)
+      expect(bySelector(selector).getAttribute('aria-label')).toBe(name)
+    }
+    expect(bySelector(all).textContent).toBe('全部2')
+    expect(bySelector(archived).textContent).toBe('归档1')
+    expect(bySelector(all).getAttribute('aria-pressed')).toBe('true')
+    expect(titles()).toEqual(['甲 空闲', '乙 运行'])
+    await click(archived)
+    expect(bySelector(heading).getAttribute('aria-expanded')).toBe('true')
+    expect(bySelector(all).getAttribute('aria-pressed')).toBe('false')
+    expect(bySelector(archived).getAttribute('aria-pressed')).toBe('true')
+    expect(titles()).toEqual(['丙 归档'])
+    await click(heading)
+    expect(bySelector('.dock-filters')).toBeNull()
+    expect(bySelector(heading + ' .dock-count').textContent).toBe('2')
+    expect(bySelector('.dock-counts .dock-badge').textContent).toBe('1')
+    await click(heading)
+    expect(bySelector(heading).textContent).toBe('项目会话')
+    expect(bySelector(archived).getAttribute('aria-pressed')).toBe('true')
+    expect(titles()).toEqual(['丙 归档'])
+    await click(all)
+    expect(titles()).toEqual(['甲 空闲', '乙 运行'])
+  },
+)
+
 const listed = () =>
   Array.from(
     host.querySelectorAll<HTMLElement>('.conversation-managed-row [data-conversation-id]'),
@@ -1997,7 +2079,9 @@ it.each(['thread', 'codexhost-thread'] as const)(
     }
     useSessionGroupExpansion.setState({ expanded: { [sessionPinKey(workspace, 'one')]: true } })
     const check = (independent: boolean) => {
-      expect(bySelector('.dock-heading span').textContent).toBe(independent ? '2' : '1')
+      expect(bySelector('.dock-filters button:first-child .dock-count').textContent).toBe(
+        independent ? '2' : '1',
+      )
       for (const selector of [left, right]) {
         expect(Boolean(bySelector(selector).closest('.depth-1'))).toBe(!independent)
         expect(bySelector(selector).querySelector('.session-origin-tag')).toBeNull()

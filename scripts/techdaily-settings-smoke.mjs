@@ -76,14 +76,42 @@ try {
   await section.locator(':scope > summary').click()
   await section.getByText('还没有设置文件', { exact: false }).waitFor()
   await section.getByText('共 54 个搜索词', { exact: false }).waitFor()
-  assert(await section.getByLabel('使用 DeepSeek 联网搜索').isChecked())
-  await section.getByText(/自动和手动生成均仅使用 DeepSeek/).waitFor()
-  await section.getByText('✗ 联网搜索未启用', { exact: false }).first().waitFor()
+  const studio = section.getByLabel('跟随 Studio 联网搜索')
+  assert(await studio.isChecked())
+  assert.equal(await section.locator('input[name="techdaily-provider"]').count(), 2)
+  await section.getByText('自动和手动生成默认跟随 Studio 联网搜索', { exact: false }).waitFor()
+  await section.getByText('✗ 联网搜索未启用', { exact: false }).waitFor()
+  assert(await section.getByRole('button', { name: '试采一轮' }).isDisabled())
   await section.scrollIntoViewIfNeeded()
-  await page.screenshot({ path: join(shots, 'T1-settings-deepseek.png') })
-  step(
-    'section shows Argus word list (9 domains, 54 queries) and DeepSeek selected until explicit change',
+  await page.screenshot({ path: join(shots, 'T1-settings-studio.png') })
+  step('fresh space: Argus word list and Studio selected before saving')
+
+  const yamlPath = join(space, '科技日报', '设置.yaml')
+  const save = section.getByRole('button', { name: '保存科技日报设置' })
+  const savedNotice = section.getByText('已保存到 科技日报/设置.yaml', { exact: false })
+  await save.click()
+  await savedNotice.waitFor()
+  const defaults = await readFile(yamlPath, 'utf8')
+  assert.match(defaults, /^search_provider: web_search$/m)
+  const legacy = defaults
+    .replace('search_provider: web_search', 'search_provider: deepseek')
+    .replace('daily_call_limit: 80', 'daily_call_limit: 7')
+  await writeFile(yamlPath, legacy)
+  await section.getByRole('button', { name: '重新读取' }).click()
+  await section.locator('input[aria-label="单轮上游请求预算"][value="7"]').waitFor()
+  assert(await studio.isChecked())
+  assert.equal(await readFile(yamlPath, 'utf8'), legacy)
+  const status = await page.evaluate(
+    async (workspacePath) => window.cclinkStudio.techDaily.getStatus({ workspacePath }),
+    space,
   )
+  assert.equal(status.data.provider, 'web_search')
+  assert.deepEqual(Object.keys(status.data.providers).sort(), ['searxng', 'web_search'])
+  await section.getByLabel('单轮上游请求预算').fill('5')
+  await save.click()
+  await savedNotice.waitFor()
+  assert.match(await readFile(yamlPath, 'utf8'), /^search_provider: web_search$/m)
+  step('legacy YAML follows Studio immediately and changes on explicit save only')
 
   // SearXNG: wrong credential first, then the right one.
   await section.getByLabel('使用 SearXNG 远程服务').check()
@@ -124,9 +152,8 @@ try {
 
   await section.getByLabel('开启科技日报').check()
   await section.getByLabel('单轮上游请求预算').fill('3')
-  await section.getByRole('button', { name: '保存科技日报设置' }).click()
-  await section.getByText('已保存到 科技日报/设置.yaml', { exact: false }).waitFor()
-  const yamlPath = join(space, '科技日报', '设置.yaml')
+  await save.click()
+  await savedNotice.waitFor()
   const yaml = await readFile(yamlPath, 'utf8')
   assert(yaml.includes('# 科技日报设置') && yaml.includes('Kimi MiniMax 混元'))
   assert(/^enabled: true$/m.test(yaml) && /^search_provider: searxng$/m.test(yaml))

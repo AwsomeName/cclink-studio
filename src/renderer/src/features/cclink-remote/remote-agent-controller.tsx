@@ -1,3 +1,4 @@
+import { queueBlock, recoveryNotice } from '../agent-conversations/remote-draft-recovery'
 import type { ComposerEditorHandle as ComposerHandle } from '../../features/agent-composer/composer-handle'
 import { RemoteBoundPanel } from '../agent-conversations/use-bound-tab-agent'
 import { remoteScopes, remoteTitle } from '../remote-session/project-session-bindings'
@@ -10,7 +11,7 @@ import { useAgentStore } from '../../stores/agent-store'
 import { sameWorkspaceIdentity, workspaceRefKey } from '@shared/workspace-ref'
 import { cclinkTerminalTarget } from './terminal-target'
 import { useRemoteTerminalMounts } from '../agent-conversations/remote-terminal-mounts'
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import type { CclinkRealtimeStatus } from '@shared/ipc/cclink'
 import type { CclinkRemoteSession } from '@shared/cclink'
 import type { RemoteWorkspaceRef } from '@shared/workspace-ref'
@@ -196,17 +197,29 @@ export function RemoteAgentController({
   // An unavailable pinned tab must never bind the new-session draft during a refresh.
   const remoteWorkspaceKey = remoteAgentComposerKey(workspaceRef, sessionId ?? activeSessionId)
   const stopping = Boolean(controlStates[remoteWorkspaceKey]?.submitting)
+  // A pinned tab may disappear while the main process is acknowledging its reply.
+  // Keep the receipt in the session store, but only notify the originating panel.
+  const liveComposerKey = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    liveComposerKey.current = remoteWorkspaceKey
+    return () => {
+      liveComposerKey.current = null
+    }
+  }, [remoteWorkspaceKey])
   const draft = useCclinkStore((state) => state.remoteAgentDrafts[remoteWorkspaceKey] ?? '')
   const pendingImages = useCclinkStore((state) =>
     selectRemoteAgentImages(state.remoteAgentImages, remoteWorkspaceKey),
   )
+  const missing = useCclinkStore((s) => s.remoteMissingAttachments[remoteWorkspaceKey])
   const queue = useCclinkStore((state) => state.remoteMessageQueues[remoteWorkspaceKey])
   const questionControl = useCclinkStore(
     (state) => state.remoteQuestionControls[remoteWorkspaceKey],
   )
   const latestQuestion = findReplyableRemoteQuestion(activeMessages)
   const pendingQuestion =
-    activeSession?.status === 'active' || latestQuestion?.status === 'expired'
+    latestQuestion &&
+    questionControl?.replyTexts[remoteQuestionKey(latestQuestion)] !== null &&
+    (activeSession?.status === 'active' || latestQuestion.status === 'expired')
       ? latestQuestion
       : null
   const replying = Boolean(questionControl?.submitting)
@@ -404,8 +417,28 @@ export function RemoteAgentController({
     const accepted = await useCclinkStore
       .getState()
       .answerRemoteQuestion(workspaceRef, activeSession.id, remoteQuestionKey(message), source)
+    const state = useCclinkStore.getState()
+    if (
+      liveComposerKey.current !== remoteWorkspaceKey ||
+      !currentComposer() ||
+      !isWorkspaceTargetCurrent(workspaceTarget) ||
+      state.session.user?.id !== account ||
+      !state.session.loggedIn
+    )
+      return
+    if (accepted && source.kind === 'skip') {
+      const latest = state.messages[remoteWorkspaceKey]?.find(
+        (item) =>
+          item.type === 'userQuestion' && remoteQuestionKey(item) === remoteQuestionKey(message),
+      )
+      showToast(
+        latest?.type === 'userQuestion' && latest.resolution === 'new_turn'
+          ? '已跳过本次提问，远端以新一轮继续'
+          : '已跳过本次提问',
+        'info',
+      )
+    }
     if (!accepted) {
-      const state = useCclinkStore.getState()
       const control = state.remoteQuestionControls[remoteWorkspaceKey]
       if (
         control?.questionKey === remoteQuestionKey(message) &&
@@ -424,6 +457,7 @@ export function RemoteAgentController({
         return []
       const questionKey = remoteQuestionKey(message)
       const current = questionControl?.questionKey === questionKey
+      const skipped = questionControl?.replyTexts[questionKey] === null
       return [
         {
           kind: 'question',
@@ -431,16 +465,22 @@ export function RemoteAgentController({
           question: {
             id: message.id,
             title: 'Agent 需要你的选择',
-            answered: message.answered,
+            answered: message.answered || skipped,
             status: message.status,
             resolution: message.resolution,
             submitting: replying && current,
+            skipping: current && questionControl.skipping,
             disabled: !agentAvailable || stopping || replying,
             error: current ? questionControl.error : null,
-            replyText: questionControl?.replyTexts[questionKey],
+            replyText: questionControl?.replyTexts[questionKey] ?? undefined,
+            skipped,
+            onSkip:
+              pendingQuestion === message && !message.status
+                ? () => void answerQuestion(message, { kind: 'skip' })
+                : undefined,
             maxAnswerLength: 4096,
             onReplyInComposer:
-              pendingQuestion?.id === message.id && agentAvailable && !stopping
+              pendingQuestion === message && agentAvailable && !stopping
                 ? () => inputRef.current?.focus()
                 : undefined,
             questions: message.questions,
@@ -564,6 +604,11 @@ export function RemoteAgentController({
         diagnostics,
         context: { activeWorkspaceRef: workspaceRef },
         notices: [
+          ...recoveryNotice(missing, () =>
+            useCclinkStore.setState((s) => ({
+              remoteMissingAttachments: { ...s.remoteMissingAttachments, [remoteWorkspaceKey]: {} },
+            })),
+          ),
           ...activeMessages.flatMap((message) =>
             message.type === 'agentTool' &&
             message.tool.managedApproval &&
@@ -643,7 +688,11 @@ export function RemoteAgentController({
             }),
             dispatchId: queue?.dispatchId || (replying ? questionControl?.queuedMessageId : null),
             sendNow: {
-              reason: () => (running ? '远程任务执行中，暂不支持直接补充' : null),
+              reason: (id) =>
+                queueBlock(
+                  queue?.items ?? [],
+                  queue?.items.find((i) => i.id === id),
+                ) ?? (running ? '远程任务执行中，暂不支持直接补充' : null),
               send: (id) => {
                 if (!running && canRespond() && currentComposer())
                   void useCclinkStore
@@ -664,6 +713,7 @@ export function RemoteAgentController({
                       !parseMessageParts(item.content).files.length &&
                       !parseMessageParts(item.content).refs.length &&
                       !item.pendingImages.length &&
+                      !queueBlock(queue?.items ?? [], item) &&
                       queue?.dispatchId !== id,
                     )
                   },

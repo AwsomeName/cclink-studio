@@ -120,7 +120,7 @@ import {
   settingsAgentYields,
   useAppPageStore,
 } from './stores/app-page-store'
-import { CompanySpaceDialog } from './features/workspace-open/CompanySpaceDialog'
+import { CompanyFolder } from './features/workspace-open/CompanyFolder'
 import { PersonalFirstUseOverlay } from './features/workspace-open/PersonalFirstUseOverlay'
 import {
   workspacePage,
@@ -633,7 +633,7 @@ function MainLayout(): React.ReactElement {
   }
 
   return (
-    <div className="main-window" data-fixed-setup={fixedSetup} inert={fixedSetup === 'company'}>
+    <div className="main-window" data-fixed-setup={fixedSetup}>
       <div
         className="app-topbar"
         inert={fixedSetup === 'personal' && firstUseBusy}
@@ -892,7 +892,7 @@ function MainLayout(): React.ReactElement {
       <HostsRuntime />
       <WechatConnectionContext.Provider value={wechat}>
         <WechatInbox visible={inWechat} entryRef={wechatEntry} connection={wechat} />
-        <CompanySpaceDialog suspended={inWechat} />
+        <CompanyFolder suspended={inWechat} />
         <CapabilityDialog />
         <PersonalFirstUseOverlay visible={fixedSetup === 'personal'} />
         <HubProvider active={hubWorkspace}>

@@ -432,6 +432,7 @@ export function registerCodexHostSessionIpc(
             requestId: codexHostRequestIdSchema,
             actionId: z.string().min(1).max(128),
             epoch: z.string().max(512).optional(),
+            questionTurnId: sessionIdSchema.optional(),
             answers: z
               .record(z.string().max(512), z.array(z.string().max(8000)).max(64))
               .refine((v) => Object.keys(v).length <= 32)

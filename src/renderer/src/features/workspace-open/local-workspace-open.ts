@@ -50,9 +50,12 @@ export function beginLocalWorkspaceOpen() {
   return { assertPending, open }
 }
 
-export async function cloneAndOpenWorkspace(input: GitTransferInput & { action: 'clone' }) {
-  const request = beginLocalWorkspaceOpen()
+export async function downloadWorkspace(input: GitTransferInput & { action: 'clone' }) {
   const result = await window.cclinkStudio.git.transfer(input)
   if (!result.success) throw Error(result.error.message)
-  return request.open(result.snapshot.workspacePath, true)
+  return result.snapshot
+}
+export async function cloneAndOpenWorkspace(input: GitTransferInput & { action: 'clone' }) {
+  const request = beginLocalWorkspaceOpen()
+  return request.open((await downloadWorkspace(input)).workspacePath, true)
 }

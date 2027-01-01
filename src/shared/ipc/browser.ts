@@ -967,6 +967,7 @@ export interface BrowserApiContract {
   reload: (tabId: string) => Promise<void>
   /** 清理当前登录环境的网页缓存并重新加载；不清 Cookie、本地存储和登录状态。 */
   clearCacheAndReload: (tabId: string) => Promise<void>
+  openConversationLink: (url: string) => Promise<boolean>
   pageAction: (tabId: string, action: BrowserPageAction) => Promise<boolean>
   previewScreenshot: (tabId: string, scope: ScreenshotScope) => Promise<ScreenshotPreview>
   outputScreenshot: (tabId: string, token: string, output: ScreenshotOutput) => Promise<void>
@@ -1068,6 +1069,7 @@ export const browserIpc = {
   goForward: defineIpcCall<[string], void>('browser:goForward'),
   reload: defineIpcCall<[string], void>('browser:reload'),
   clearCacheAndReload: defineIpcCall<[string], void>('browser:clearCacheAndReload'),
+  openConversationLink: defineIpcCall<[string], boolean>('browser:openConversationLink', 'session'),
   pageAction: defineIpcCall<[string, BrowserPageAction], boolean>('browser:pageAction'),
   previewScreenshot: defineIpcCall<[string, ScreenshotScope], ScreenshotPreview>(
     'browser:previewScreenshot',

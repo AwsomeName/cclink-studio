@@ -27,6 +27,7 @@ import { UpdateAssetVerificationError, type VerifiedDmgInspector } from './mac-d
 import { logVerificationFailure, verificationFailure } from './update-verification-error'
 import {
   UpdateInstallFlushError,
+  UpdateQuitCancelled,
   type UpdateInstallFlushFailureCode,
   type UpdateInstaller,
   type UpdateInstallLifecycle,
@@ -665,7 +666,9 @@ export class UpdateService {
     let release: (() => void) | undefined
     try {
       release = await lifecycle.acquire?.()
-    } catch {
+    } catch (error) {
+      if (error instanceof UpdateQuitCancelled)
+        throw new UpdateOperationError('install_blocked', '已取消退出，更新尚未安装。', true)
       throw new UpdateOperationError(
         'install_blocked',
         '有任务刚刚开始，请等待任务结束后重试安装。',

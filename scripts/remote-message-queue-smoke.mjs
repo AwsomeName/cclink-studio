@@ -58,45 +58,47 @@ try {
       { timeout: 180000, polling: 1000 },
     )
   }
-  await page.evaluate(
-    async ({ ref, real }) => {
-      const queueModule = await (
-        await fetch('/src/features/cclink-remote/remote-message-queue.ts')
-      ).text()
-      const storeUrl = queueModule.match(/from "([^"]*\/cclink-store\.ts[^"]*)"/)[1]
-      const { useCclinkStore } = await import(storeUrl)
-      const { useWorkspaceStore } = await import('/src/stores/workspace-store.ts')
-      const { useUIStore } = await import('/src/stores/ui-store.ts')
-      await useCclinkStore.getState().initialize()
-      if (real) {
-        if (!useCclinkStore.getState().session.loggedIn)
-          throw new Error('请先在 Studio 登录 CCLink')
-        if (!(await useCclinkStore.getState().connectRealtime()))
-          throw new Error('CCLink 实时连接未就绪')
-        const { openWorkspaceRef } =
-          await import('/src/features/workspace-open/workspace-open-controller.ts')
-        await openWorkspaceRef(ref)
-        await useCclinkStore.getState().createSession(ref, '消息队列验收（纯文本）')
-      } else {
-        const session = await window.cclinkStudio.cclink.createSession({ ref, name: '队列验收' })
-        useCclinkStore.setState({
-          initialized: true,
-          realtime: { state: 'online' },
-          session: { loggedIn: true, user: { id: 'fixture-account' } },
-          sessions: [session],
-          selectedSessionId: session.id,
-          activeSessionsRef: ref,
-          connectRealtime: async () => {
-            useCclinkStore.setState({ realtime: { state: 'online' } })
-            return true
-          },
-        })
-        useWorkspaceStore.getState().commitActiveWorkspace(ref)
-      }
-      useUIStore.getState().setAgentPanelMode('right', 'user')
-    },
-    { ref, real },
-  )
+  const connectPanel = () =>
+    page.evaluate(
+      async ({ ref, real }) => {
+        const queueModule = await (
+          await fetch('/src/features/cclink-remote/remote-message-queue.ts')
+        ).text()
+        const storeUrl = queueModule.match(/from "([^"]*\/cclink-store\.ts[^"]*)"/)[1]
+        const { useCclinkStore } = await import(storeUrl)
+        const { useWorkspaceStore } = await import('/src/stores/workspace-store.ts')
+        const { useUIStore } = await import('/src/stores/ui-store.ts')
+        await useCclinkStore.getState().initialize()
+        if (real) {
+          if (!useCclinkStore.getState().session.loggedIn)
+            throw new Error('请先在 Studio 登录 CCLink')
+          if (!(await useCclinkStore.getState().connectRealtime()))
+            throw new Error('CCLink 实时连接未就绪')
+          const { openWorkspaceRef } =
+            await import('/src/features/workspace-open/workspace-open-controller.ts')
+          await openWorkspaceRef(ref)
+          await useCclinkStore.getState().createSession(ref, '消息队列验收（纯文本）')
+        } else {
+          const session = await window.cclinkStudio.cclink.createSession({ ref, name: '队列验收' })
+          useCclinkStore.setState({
+            initialized: true,
+            realtime: { state: 'online' },
+            session: { loggedIn: true, user: { id: 'fixture-account' } },
+            sessions: [session],
+            selectedSessionId: session.id,
+            activeSessionsRef: ref,
+            connectRealtime: async () => {
+              useCclinkStore.setState({ realtime: { state: 'online' } })
+              return true
+            },
+          })
+          useWorkspaceStore.getState().commitActiveWorkspace(ref)
+        }
+        useUIStore.getState().setAgentPanelMode('right', 'user')
+      },
+      { ref, real },
+    )
+  await connectPanel()
   const panel = page.locator('[data-agent-panel-runtime="remote"]').first()
   const input = panel.locator('.agent-input')
   const queue = panel.getByRole('region', { name: '待发送消息' })
@@ -364,6 +366,70 @@ try {
       .getByRole('button', { name: '删除', exact: true })
       .last()
       .click()
+    await queue.waitFor({ state: 'hidden' })
+    await input.fill('重启前已接收')
+    await input.press('Enter')
+    await panel.getByRole('button', { name: '停止', exact: true }).waitFor()
+    for (const text of ['重启排队一', '重启排队二']) {
+      await input.fill(text)
+      await input.press('Enter')
+      await queue.getByText(text, { exact: true }).waitFor()
+    }
+    // Also exercise the independent CodexHost store without pairing or running a Host.
+    const hostDraft = async (write) =>
+      page.evaluate(async (write) => {
+        const { useCodexHostSessionStore: host, codexHostDraftKey } =
+          await import('/src/features/codexhost-workspace/codexhost-session-store.ts')
+        const key = codexHostDraftKey(
+          {
+            kind: 'remote',
+            transport: 'codexhost',
+            endpointId: 'demo',
+            workspaceId: '/project',
+            path: '/project',
+          },
+          null,
+        )
+        if (write) host.getState().updateDraft(key, () => ({ text: 'Host 草稿', images: [] }))
+        return host.getState().drafts[key]?.text
+      }, write)
+    await hostDraft(true)
+    await input.fill('退出前最后一行')
+    const restart = async () => {
+      const next = await studio.launch()
+      page = next.page
+      await page.getByRole('button', { name: '关闭首次使用', exact: true }).click()
+      await next.fixture('scenario:install', ref)
+      await connectPanel()
+      return next
+    }
+    const reopened = await restart()
+    const restored = page.locator('[data-agent-panel-runtime="remote"]').first()
+    const paused = restored.getByRole('region', { name: '待发送消息' })
+    await paused.getByRole('button', { name: '继续队列' }).waitFor()
+    assert.deepEqual(await paused.locator('.agent-message-queue-content span').allTextContents(), [
+      '重启排队一',
+      '重启排队二',
+    ])
+    assert.equal(await composerValue(restored.locator('.agent-input')), '退出前最后一行')
+    assert.equal(await reopened.fixture('scenario:count'), 0)
+    assert.equal(await hostDraft(false), 'Host 草稿')
+    await reopened.fixture('scenario:holdNextSend')
+    await paused.getByRole('button', { name: '继续队列' }).click()
+    await paused.getByText('正在发送', { exact: true }).waitFor()
+    await page.waitForFunction(async () => {
+      const { useCclinkStore } = await import('/src/stores/cclink-store.ts')
+      return Object.values(useCclinkStore.getState().remoteMessageQueues).some(
+        (q) => q.awaitingCompletion,
+      )
+    })
+    assert.equal(await reopened.fixture('scenario:last'), '重启排队一')
+    const interrupted = await restart()
+    const review = page.getByRole('region', { name: '待发送消息' })
+    await review.getByText('送达待核对', { exact: true }).waitFor()
+    await review.getByRole('button', { name: '继续队列' }).click()
+    assert.equal(await interrupted.fixture('scenario:count'), 0)
+    assert.equal(await review.locator('li').count(), 2)
   }
   await writeFile(
     join(runDir, 'result.json'),

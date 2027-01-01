@@ -73,7 +73,8 @@ export async function attachHostFiles(
           scope: draftKey,
           editor: target.editor(),
           value: store.drafts[draftKey]?.text ?? '',
-          write: (text) => store.updateDraft(draftKey, (draft) => ({ ...draft, text })),
+          write: (text) =>
+            store.updateDraft(draftKey, (draft) => ({ ...draft, text }), ref.endpointId),
           validate: (value) =>
             remoteReferenceError(value, mounted, workspaceRefKey(ref)!, ref.transport),
         },

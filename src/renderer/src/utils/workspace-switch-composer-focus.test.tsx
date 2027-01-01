@@ -14,7 +14,7 @@ import {
   type ProjectSession,
 } from '../components/agent-panel/project-conversation'
 import { registerFloatingSurface } from '../components/common/floating-surface-registry'
-import { CompanySpaceDialog } from '../features/workspace-open/CompanySpaceDialog'
+import { CompanyFolder } from '../features/workspace-open/CompanyFolder'
 import { useFixedSpacesStore } from '../features/workspace-open/fixed-spaces-store'
 import { WorkspaceOpenSurface } from '../features/workspace-open/WorkspaceOpenSurface'
 import { useWorkspaceOpenStore } from '../features/workspace-open/workspace-open-store'
@@ -171,7 +171,6 @@ beforeEach(() => {
         }),
         setSection: vi.fn().mockResolvedValue({ success: true }),
         getSettings: vi.fn().mockResolvedValue(null),
-        listCompanySpaces: vi.fn().mockResolvedValue([]),
       },
       browser: { reconcileViews: vi.fn().mockResolvedValue(undefined) },
       terminal: { listSessions: vi.fn().mockResolvedValue([]) },
@@ -403,7 +402,7 @@ describe('workspace switch composer focus', () => {
     expect(document.activeElement).not.toBe(session.input.textareaRef.current?.element)
   })
 
-  it('does not let CompanySpaceDialog restore previous focus after switching projects, but still restores on cancel', async () => {
+  it('does not let CompanyFolder restore previous focus after switching projects, but still restores on cancel', async () => {
     const session = makeSession(projectB)
     const trigger = document.body.appendChild(document.createElement('button'))
 
@@ -411,7 +410,7 @@ describe('workspace switch composer focus', () => {
       root.render(
         <>
           <AgentComposerHarness session={session} />
-          <CompanySpaceDialog />
+          <CompanyFolder />
         </>,
       ),
     )

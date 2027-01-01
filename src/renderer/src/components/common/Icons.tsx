@@ -771,6 +771,10 @@ export function IconMic(p: IconProps = defaults): React.ReactElement {
 
 /* ====== 通用 ====== */
 
+export function IconExternalLink(p: IconProps = defaults): React.ReactElement {
+  return I(p, <path d="M7 3H2v11h11V9M9 2h5v5M14 2 6 10" stroke="currentColor" />)
+}
+
 /** 链接 */
 export function IconLink(p: IconProps = defaults): React.ReactElement {
   return I(

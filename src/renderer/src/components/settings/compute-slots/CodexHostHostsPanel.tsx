@@ -1,3 +1,4 @@
+import { forgetMachineDrafts } from '../../../features/agent-conversations/remote-conversation-snapshot'
 import { CodexHostRoutesDialog } from './CodexHostRoutesDialog'
 import { ExternalToolCard } from '../../external-tools/ExternalToolCard'
 import {
@@ -210,6 +211,7 @@ export function CodexHostHostsPanel({
             const nodeId = removing.nodeId
             void run(nodeId, () => api.removeNode({ nodeId })).then((ok) => {
               if (!ok) return
+              forgetMachineDrafts('codexhost', nodeId.slice('codexhost:'.length))
               setRemoving(null)
               setCompleted(null)
               // A removed local CodexHost can be imported again: look for it afresh.

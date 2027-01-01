@@ -12,7 +12,6 @@ import {
   type TechDailySettingsSnapshot,
   type TechDailyStatus,
 } from '@shared/techdaily/techdaily-types'
-import { WEB_SEARCH_PRICE_PER_CALL_USD } from '@shared/web-search/web-search-types'
 import type { WorkspaceRef } from '@shared/workspace-ref'
 import { useTabStore } from '../../stores/tab-store'
 import './techdaily-settings.css'
@@ -74,14 +73,6 @@ function summaryWarning(
   )
     return '设置与当前状态不一致，请重新读取'
   return null
-}
-
-function Merged({ children }: { children: string }): React.ReactElement {
-  return (
-    <span className="techdaily-merged" title={children}>
-      合并
-    </span>
-  )
 }
 
 function SearxngTest({ result }: { result: SearxngTestResult }): React.ReactElement {
@@ -231,6 +222,7 @@ export function TechDailySettingsSection({
   const load = useCallback(async () => {
     const version = ++readVersion.current
     setError('')
+    setNotice('')
     try {
       const [next, nextStatus, nextSearxng] = await Promise.all([
         unwrap(api.getSettings({ workspacePath })),
@@ -325,8 +317,10 @@ export function TechDailySettingsSection({
       error ? <p role="alert">{error}</p> : <p role="status">正在读取科技日报设置…</p>,
     )
 
-  const set = <K extends keyof TechDailyOptions>(key: K, value: TechDailyOptions[K]) =>
+  const set = <K extends keyof TechDailyOptions>(key: K, value: TechDailyOptions[K]) => {
+    setNotice('')
     setOptions({ ...options, [key]: value })
+  }
   const dirty = JSON.stringify(options) !== JSON.stringify(optionsOf(snapshot))
   const searxngInput = (): SearxngConfigInput => ({
     baseUrl: baseUrl.trim(),
@@ -349,7 +343,6 @@ export function TechDailySettingsSection({
   const plannedCalls =
     options.daily_call_limit > 0 ? Math.min(queryCount, options.daily_call_limit) : queryCount
   const provider: TechDailyProvider = options.search_provider
-  const deepseek = status?.providers.deepseek
   const studio = status?.providers.web_search
   const budget = options.daily_call_limit
     ? `单轮最多 ${options.daily_call_limit} 次上游请求`
@@ -413,9 +406,7 @@ export function TechDailySettingsSection({
     const cost =
       provider === 'web_search'
         ? `跟随 Studio 联网搜索，当前路由为 ${studio?.route ?? '已启用渠道'}。实际按发送时的配置和冷却状态顺延，各渠道可能计费`
-        : provider === 'deepseek'
-          ? `约 ${plannedCalls} 次 DeepSeek 搜索，约 $${(plannedCalls * WEB_SEARCH_PRICE_PER_CALL_USD).toFixed(3)}`
-          : `约 ${plannedCalls} 次 SearXNG 搜索，每次间隔 3.5 秒，约 ${Math.ceil((plannedCalls * 3.5) / 60)} 分钟`
+        : `约 ${plannedCalls} 次 SearXNG 搜索，每次间隔 3.5 秒，约 ${Math.ceil((plannedCalls * 3.5) / 60)} 分钟`
     if (
       !window.confirm(
         `试采一轮：最多搜索 ${plannedCalls} 个词，只过滤和合并网址，不生成日报。\n${cost}。\n${budget}，含失败顺延与重试。继续？`,
@@ -508,8 +499,12 @@ export function TechDailySettingsSection({
       <fieldset>
         <legend>搜索服务</legend>
         {snapshot.status === 'missing' && (
+          <small>自动和手动生成默认跟随 Studio 联网搜索。保存设置后可试采。</small>
+        )}
+        {snapshot.status === 'saved' && dirty && !warning && (
           <small>
-            尚未保存设置，自动和手动生成均仅使用 DeepSeek。保存后才会应用下方选择并开放试采。
+            修改尚未保存，生成时仍使用「
+            {TECHDAILY_PROVIDER_LABELS[snapshot.settings.search_provider]}」。
           </small>
         )}
         <label className="techdaily-radio">
@@ -532,40 +527,15 @@ export function TechDailySettingsSection({
                 ? studio.ready
                   ? `✓ 可用 · ${studio.route ?? ''}`
                   : `✗ ${studio.reason}`
-                : '正在读取渠道状态…'}{' '}
+                : statusResult === 'failed'
+                  ? '渠道状态读取失败'
+                  : '正在读取渠道状态…'}{' '}
               {provider === 'web_search' && (
                 <button type="button" onClick={openWebSearch}>
                   打开联网搜索设置
                 </button>
               )}
             </small>
-          </span>
-        </label>
-        <label className="techdaily-radio">
-          <input
-            type="radio"
-            name="techdaily-provider"
-            aria-label="使用 DeepSeek 联网搜索"
-            checked={provider === 'deepseek'}
-            onChange={() => set('search_provider', 'deepseek')}
-          />
-          <span>
-            <strong>
-              DeepSeek 联网搜索 · 旧版兼容{' '}
-              <Merged>沿用 Studio 设置 · 联网搜索的 Key 与每月上限</Merged>
-            </strong>
-            <small>
-              沿用“Studio 设置 · API Key 与连接 · 联网搜索”的 Key 和每月上限，不另填。每次搜索约 $
-              {WEB_SEARCH_PRICE_PER_CALL_USD}。
-            </small>
-            {provider === 'deepseek' && (
-              <small className={deepseek && (deepseek.ready ? 'techdaily-ok' : 'techdaily-bad')}>
-                {deepseek && (deepseek.ready ? '✓ 可用' : `✗ ${deepseek.reason}`)}{' '}
-                <button type="button" onClick={openWebSearch}>
-                  打开联网搜索设置
-                </button>
-              </small>
-            )}
           </span>
         </label>
         <label className="techdaily-radio">

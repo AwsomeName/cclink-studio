@@ -82,22 +82,17 @@ describe('SearXNG provider', () => {
   })
 })
 
-describe('DeepSeek provider', () => {
+describe('Studio provider', () => {
   it('goes through the web search port with source techdaily', async () => {
     const search = vi.fn(async () => [
       { title: 'T', url: 'https://a.com', snippet: '', summary: 'S', date: '2026-11-24' },
     ])
-    const items = await studioProvider({ search }, 'deepseek', vi.fn()).search(
-      'LLM release',
-      'en',
-      15,
-    )
+    const items = await studioProvider({ search }, vi.fn()).search('LLM release', 'en', 15)
     expect(search).toHaveBeenCalledWith(
       { query: 'LLM release', count: 15 },
       {
         source: 'techdaily',
         signal: undefined,
-        choice: { strategy: 'single', providers: ['deepseek'] },
         consumeRequest: expect.any(Function),
       },
     )

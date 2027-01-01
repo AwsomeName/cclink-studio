@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 const exec = promisify(execFile)
 import assert from 'node:assert/strict'
-import { cp, mkdtemp, mkdir, writeFile, readFile, realpath } from 'node:fs/promises'
+import { cp, rm, mkdtemp, mkdir, writeFile, readFile, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron } from 'playwright-core'
@@ -47,6 +47,7 @@ await writeFile(
   JSON.stringify({
     markdownAutoSave: false,
     componentSetupPageSeenVersion: 2,
+    browserAutomationMode: 'legacy-cdp',
     claudeRuntimeSource: 'system',
     lastWorkspacePath: workspace,
     recentWorkspacePaths: [workspace],
@@ -83,6 +84,7 @@ async function launch() {
     args: [launcher],
     env: {
       ...process.env,
+      HOME: profile === join(root, 'profile') ? home : join(home, '新电脑家目录'),
       STUDIO_SIMULATED_HOME: profile === join(root, 'profile') ? home : join(home, '新电脑家目录'),
       ELECTRON_RUN_AS_NODE: '',
       ELECTRON_RENDERER_URL: '',
@@ -206,7 +208,16 @@ try {
   await page.getByLabel('项目内日记目录（随项目配置保存）', { exact: true }).check()
   await page.getByLabel('项目内日记目录', { exact: true }).fill('000-个人计划')
   await page.getByRole('button', { name: '保存项目设置', exact: true }).click()
-  await page.getByText('项目设置已保存；原文件与任务保持原位。', { exact: true }).waitFor()
+  await page
+    .getByText('项目设置已保存，首页与侧栏已切换为日记类型；原文件与任务保持原位。', {
+      exact: true,
+    })
+    .waitFor()
+  const saved = JSON.parse(
+    await readFile(join(workspace, '.cclink-studio/workspace-settings.json'), 'utf8'),
+  )
+  assert.equal(saved.type, 'diary')
+  assert.equal(saved.diary.directory, '000-个人计划')
   await page.locator('[data-home-tab]').first().click()
   await page.getByText('原日记保持不变', { exact: true }).waitFor()
   await page.screenshot({ path: join(root, 'diary-navigation.png') })
@@ -284,7 +295,10 @@ try {
   assert.equal(await page.getByRole('group', { name: '常用工具', exact: true }).count(), 0)
   await page.getByLabel('公司显示名称', { exact: true }).fill('模拟公司')
   await page.getByRole('button', { name: '开始使用', exact: true }).click()
-  await page.getByRole('heading', { name: '项目首页', exact: true }).waitFor()
+  await page
+    .locator('.company-overview-heading')
+    .getByRole('heading', { name: '模拟公司', exact: true })
+    .waitFor()
   const companyTab = page.locator(`.project-strip-item[data-project-path="${company}"]`)
   assert.equal(
     await page
@@ -300,12 +314,22 @@ try {
   await history.click()
   await page.locator('.project-strip-history-wrap').getByText('模拟公司', { exact: true }).waitFor()
   await history.click()
-  await page.getByRole('button', { name: '新建或打开项目', exact: true }).click()
-  await page.getByRole('button', { name: '更多方式' }).click()
-  await page.getByRole('button', { name: /接回公司资料/ }).click()
-  await page.getByRole('dialog').getByText('模拟公司', { exact: true }).click()
-  await page.locator('.fixed-space-dialog footer button').last().click()
-  await companyTab.waitFor()
+  await pick(company)
+  await page
+    .locator('.project-strip-spaces')
+    .getByRole('button', { name: '我的公司', exact: true })
+    .click()
+  await page.getByRole('button', { name: '选择本机文件夹', exact: true }).click()
+  await page.locator(`.project-strip-space.active[data-project-path="${company}"]`).waitFor()
+  assert.equal(
+    await page.evaluate(
+      async () => (await window.cclinkStudio.workspaceState.getFixedSpaces()).company.workspacePath,
+    ),
+    company,
+  )
+  console.log(
+    'PASS project settings persisted and fixed company reopened from the selected local folder',
+  )
   assert.equal(await companyTab.innerText(), '我的公司')
   assert.equal(await companyTab.evaluate((button) => button.draggable), false)
   await companyTab.click({ button: 'right' })
@@ -391,7 +415,10 @@ try {
   await page.screenshot({ path: join(root, 'engineering-model-layout.png') })
   await activate(companyTab)
   await page.locator('[data-home-tab]').first().click()
-  await page.getByRole('heading', { name: '项目首页', exact: true }).waitFor()
+  await page
+    .locator('.company-overview-heading')
+    .getByRole('heading', { name: '模拟公司', exact: true })
+    .waitFor()
   await page.screenshot({ path: join(root, 'navigation-company.png') })
   await page
     .locator('.project-strip')
@@ -502,7 +529,10 @@ try {
   await page.getByText('项目设置已保存；原文件与任务保持原位。', { exact: true }).waitFor()
   await activate(companyTab)
   await page.locator('[data-home-tab]').first().click()
-  await page.getByRole('heading', { name: '项目首页', exact: true }).waitFor()
+  await page
+    .locator('.company-overview-heading')
+    .getByRole('heading', { name: '模拟公司', exact: true })
+    .waitFor()
   await navigation()
   await selectCapability(page, '业务项目')
   await page.locator('.company-link').getByText('智能眼镜', { exact: true }).waitFor()
@@ -534,7 +564,11 @@ try {
   await mkdir(profile)
   await writeFile(
     join(profile, 'settings.json'),
-    JSON.stringify({ componentSetupPageSeenVersion: 2, claudeRuntimeSource: 'system' }),
+    JSON.stringify({
+      componentSetupPageSeenVersion: 2,
+      browserAutomationMode: 'legacy-cdp',
+      claudeRuntimeSource: 'system',
+    }),
   )
   page = await launch()
   await closeFirstUseDialog(page)
@@ -664,6 +698,10 @@ try {
   console.log('ROOT', root)
   throw error
 } finally {
-  if (app) await app.close()
-  server.close()
+  try {
+    if (app) await app.close()
+  } finally {
+    server.close()
+    await rm(root, { recursive: true, force: true, maxRetries: 4 })
+  }
 }

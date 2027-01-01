@@ -345,6 +345,7 @@ export function registerCclinkRemoteIpc(
           z
             .object({
               ...controlBase,
+              currentTurnOnly: z.literal(true).optional(),
               answers: z.record(z.string().min(1).max(256), z.string().max(4_096)),
             })
             .strict(),

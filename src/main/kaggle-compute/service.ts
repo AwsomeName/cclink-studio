@@ -146,6 +146,7 @@ export class KaggleComputeService {
   private account?: string
   private state: Omit<KaggleSnapshot, 'jobs'> = { health: 'idle', revision: 0 }
   private frozen = false
+  private quitting = false
   private generation = 0
   private detection = 0
   private probing = false
@@ -218,6 +219,18 @@ export class KaggleComputeService {
     this.stopStreams()
     await Promise.allSettled([...this.pending])
     await this.queue.drain()
+  }
+  setQuitting(value: boolean) {
+    this.quitting = value
+  }
+  get outstandingKernels() {
+    // Include other accounts without exposing their names, paths or logs.
+    return this.rows.filter(
+      ({ job }) =>
+        ['PUSHING', 'SUBMIT_UNKNOWN', 'TRACKING'].includes(job.phase) &&
+        !job.kernelDeleted &&
+        !terminal(job.status),
+    ).length
   }
   private schedule(ms = this.interval) {
     clearTimeout(this.timer)
@@ -494,6 +507,8 @@ export class KaggleComputeService {
     let revision = r.job.jobRevision
     const authorize = () => {
       try {
+        // A create may have been packaging or waiting for its journal write at quit.
+        if (op === 'push' && this.quitting) throw Error('Studio 正在退出，未推送任务')
         this.gate(r, signal, binding, op === 'deleteKernel' || op === 'deleteDataset', revision)
       } catch (e) {
         throw Object.assign(e as Error, { unsubmitted: true })
@@ -1277,6 +1292,7 @@ export class KaggleComputeService {
     try {
       signal.throwIfAborted()
       const input = kaggleRequest.parse(raw)
+      if (input.action === 'create' && this.quitting) throw Error('Studio 正在退出，未提交任务')
       if (input.action === 'refresh') {
         if (binding.agent) await this.refreshForAgent(root, binding.targetId, project)
         else await this.refresh()

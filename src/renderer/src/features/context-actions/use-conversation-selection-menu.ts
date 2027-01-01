@@ -2,7 +2,11 @@ import { useEffect } from 'react'
 import { useCommandStore } from '../../stores/command-store'
 import { useToastStore } from '../../components/common/Toast'
 import { useContextMenuStore } from './context-menu-store'
-import { readTextSelection, resolveConversationSelection } from './conversation-selection'
+import {
+  captureConversationLink,
+  readTextSelection,
+  resolveConversationSelection,
+} from './conversation-selection'
 
 export function useConversationSelectionMenu(): void {
   useEffect(() => {
@@ -20,7 +24,10 @@ export function useConversationSelectionMenu(): void {
       event.preventDefault()
       event.stopPropagation()
       useContextMenuStore.getState().show({
-        target,
+        target:
+          target.kind === 'conversation-selection'
+            ? { ...target, resolveLinkUrl: captureConversationLink(origin) }
+            : target,
         x: event.clientX,
         y: event.clientY,
         focusReturn: origin instanceof HTMLElement ? origin : null,

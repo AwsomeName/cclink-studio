@@ -8,7 +8,10 @@ import { protectManagedDrafts } from '../features/personal-app/protect-managed-d
 import { useCustomNavigation } from '../features/personal-app/custom-navigation'
 import { tabMatchesWorkspace } from '@shared/tab-workspace'
 import { briefDrafts, protectBriefDraft } from '../features/workspace-open/workspace-brief-draft'
-import type { WorkspaceStateSnapshot } from '@shared/ipc/workspace-state'
+import type {
+  WorkspaceActivationRequest,
+  WorkspaceStateSnapshot,
+} from '@shared/ipc/workspace-state'
 import type { BrowserViewBinding } from '@shared/ipc/browser'
 import type { WorkspaceRef } from '../../../shared/workspace-ref'
 import { workspaceRefKey, sameWorkspaceIdentity } from '../../../shared/workspace-ref'
@@ -358,7 +361,7 @@ async function bindBrowserRuntimeToWorkspace(
 
 export async function prepareWorkspaceRuntimeTransition(
   ref: WorkspaceRef,
-  options: { persistCurrent?: boolean; generation?: number } = {},
+  options: { persistCurrent?: boolean; generation?: number; recoveringFrom?: string } = {},
 ): Promise<WorkspaceRuntimeTransition> {
   const generation = options.generation ?? beginWorkspaceRuntimeTransition()
   if (committing) await committing
@@ -377,23 +380,32 @@ export async function prepareWorkspaceRuntimeTransition(
     // Optional view snapshots may degrade; editor content is guarded separately above.
     if (!isWorkspaceRuntimeTransitionCurrent(generation))
       throw new Error('工作空间已发生变化，请重试')
-    const layout = traceSwitchSyncStep('采样当前布局', () => captureWorkspaceLayout())
-    // Each writer captures its own workspace and value before yielding. Leave its
-    // acknowledgement in the existing queues for a rapid return and shutdown.
-    void traceSwitchStep(
-      '后台保存原项目现场',
-      async () => {
-        const [result] = await Promise.all([
-          persistRuntimeSections(currentKey, currentRef, { skipDrafts: true }),
-          persistCapturedWorkspaceLayout(layout),
-        ])
-        if (!result.success) throw new Error(result.failures.map((f) => f.section).join('、'))
-      },
-      { timeoutMs: null },
-    ).catch((error: unknown) => {
-      console.error('[WorkspaceSwitch] 原项目后台保存失败', error)
-      useToastStore.getState().show('原项目部分状态保存失败，请检查磁盘空间并重试保存', 'error')
-    })
+    // After a move there is no destination for the old layout. Keep the normal
+    // draft protection above and only skip optional writes to a verified missing path.
+    const moved =
+      options.recoveringFrom &&
+      currentRef.kind === 'local' &&
+      currentRef.path === options.recoveringFrom &&
+      (await isOutgoingLocalWorkspaceMissing())
+    if (!moved) {
+      const layout = traceSwitchSyncStep('采样当前布局', () => captureWorkspaceLayout())
+      // Each writer captures its own workspace and value before yielding. Leave its
+      // acknowledgement in the existing queues for a rapid return and shutdown.
+      void traceSwitchStep(
+        '后台保存原项目现场',
+        async () => {
+          const [result] = await Promise.all([
+            persistRuntimeSections(currentKey, currentRef, { skipDrafts: true }),
+            persistCapturedWorkspaceLayout(layout),
+          ])
+          if (!result.success) throw new Error(result.failures.map((f) => f.section).join('、'))
+        },
+        { timeoutMs: null },
+      ).catch((error: unknown) => {
+        console.error('[WorkspaceSwitch] 原项目后台保存失败', error)
+        useToastStore.getState().show('原项目部分状态保存失败，请检查磁盘空间并重试保存', 'error')
+      })
+    }
   }
 
   const ownerKey = getWorkspaceStateOwnerKey()
@@ -438,7 +450,12 @@ export async function prepareWorkspaceRuntimeTransition(
 
 export async function applyWorkspaceRuntimeTransition(
   transition: WorkspaceRuntimeTransition,
-  options: { hydrate?: boolean; flush?: boolean; commitProjection?: () => void } = {},
+  options: {
+    hydrate?: boolean
+    flush?: boolean
+    commitProjection?: () => void
+    companySwitch?: WorkspaceActivationRequest['companySwitch']
+  } = {},
 ): Promise<boolean> {
   if (transition.ownerKey !== undefined && transition.ownerKey !== getWorkspaceStateOwnerKey())
     throw Error('工作空间所有者已切换')
@@ -582,7 +599,12 @@ export async function applyWorkspaceRuntimeTransition(
         api.setActiveLocalWorkspace(
           ref.kind === 'local' ? ref.path : null,
           ref.kind === 'remote' ? 'remote' : 'selection',
-          { requestId, expected, ...(ref.kind === 'remote' ? { remote: ref } : {}) },
+          {
+            requestId,
+            expected,
+            ...(options.companySwitch ? { companySwitch: options.companySwitch } : {}),
+            ...(ref.kind === 'remote' ? { remote: ref } : {}),
+          },
         ),
       )
     } catch (error) {
@@ -599,6 +621,7 @@ export async function applyWorkspaceRuntimeTransition(
       }
     }
     if (!result.success || !result.activeWorkspace) {
+      if (options.companySwitch) throw Error(result.error || '公司目录切换失败')
       console.warn('[WorkspaceTransition] 主进程工作空间提交失败:', result.error)
       return false
     }

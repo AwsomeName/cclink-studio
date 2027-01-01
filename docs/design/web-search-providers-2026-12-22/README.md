@@ -32,7 +32,7 @@
 - [服务商与密钥](../../../src/main/credentials/model-connections.ts) 当前查找已关联的 DeepSeek 密钥。扩展现有服务商与用途约束，新增搜索凭证只用于对应服务，无密钥连接不创建虚假凭证。沿用 CredentialService 的本地受限权限文件，不在项目、普通设置、诊断、Agent 或远程设备间传递密钥。服务地址固定，不能把一家密钥发给另一家。
 - [WebSearchService](../../../src/main/web-search/web-search-service.ts) 继续统一管理启停、验证、超时、取消、并发占额、用量和持久化。提供商只负责请求和结果转换。独立记录每家的周期和本机调用量，保留原记录及调用总上限。验证也占用预算。空结果、失败和费用不明的请求不能套用 DeepSeek 的免费假设。服务商余额未知时显示未知，本机上限无法保证外部账号零扣费。
 - [工具模块](../../../src/main/mcp/modules/web-search/index.ts) 保留 web_search 与 web_fetch、宿主授权、可视浏览器任务隔离和来源标记。You.com 只作为内部连接，避免额外向 Agent 暴露一整组外部工具。内容按不可信文本处理，保留 URL 校验、长度限制和错误脱敏。服务不可用只阻断相关联网请求。工具传递任务搜索意图，主进程统一执行策略、限制并发并记录实际调用的服务。
-- [Bot 调研](../../../src/main/owner/web-evidence.ts) 已使用公共服务。[科技日报](../../../src/main/techdaily/search-providers.ts) 目前区分 DeepSeek 和 SearXNG。保留旧选择与日限，新增「跟随 Studio 联网搜索」需明确选择。日报与工具中的来源、费用展示不能再写死 DeepSeek。
+- [Bot 调研](../../../src/main/owner/web-evidence.ts) 已使用公共服务。[科技日报](../../../src/main/techdaily/search-providers.ts) 默认跟随 Studio 联网搜索，读取旧 `deepseek` 配置时也使用全局顺序。自建 SearXNG 仍可单独选择。两种模式都受单轮请求预算约束。
 - 真机验收时分别验证四家能搜能读、用量和服务商后台一致、重启可恢复、取消不串服务、禁用后不可见，复验原有 DeepSeek 和 SearXNG。先用公开资料做小样本。四家实际可用性、延迟和账号余量仍需实测。
 
 ## 历史设计

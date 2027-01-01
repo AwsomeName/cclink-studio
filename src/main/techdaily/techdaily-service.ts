@@ -84,7 +84,7 @@ export interface TechDailyServiceDependencies {
   dataDirectory: string
   personalRoot: () => string | null
   webSearch: StudioSearchPort & {
-    readiness(id: Exclude<TechDailyProvider, 'searxng'>): TechDailyStatus['providers']['web_search']
+    readiness(): TechDailyStatus['providers']['web_search']
   }
   credentials: TechDailyCredentialPort
   credentialId: string
@@ -250,8 +250,7 @@ export class TechDailyService {
     const { settings } = snapshot
     const provider = settings.search_provider
     const providers = {
-      web_search: this.deps.webSearch.readiness('web_search'),
-      deepseek: this.deps.webSearch.readiness('deepseek'),
+      web_search: this.deps.webSearch.readiness(),
       searxng: await this.readiness('searxng'),
     }
     const reason =
@@ -272,7 +271,7 @@ export class TechDailyService {
   }
 
   private async readiness(provider: TechDailyProvider) {
-    if (provider !== 'searxng') return this.deps.webSearch.readiness(provider)
+    if (provider !== 'searxng') return this.deps.webSearch.readiness()
     const file = await this.readSearxngFile()
     return file ? { ready: true } : { ready: false, reason: 'SearXNG 服务地址未配置' }
   }
@@ -435,7 +434,7 @@ export class TechDailyService {
     provider: TechDailyProvider,
     consumeRequest: () => void,
   ): Promise<SearchProvider> {
-    if (provider !== 'searxng') return studioProvider(this.deps.webSearch, provider, consumeRequest)
+    if (provider !== 'searxng') return studioProvider(this.deps.webSearch, consumeRequest)
     const file = await this.readSearxngFile()
     if (!file) throw new Error('SearXNG 服务地址未配置')
     return searxngProvider(
@@ -941,12 +940,10 @@ export class TechDailyService {
           try {
             texts.set(
               p.slot,
-              (
-                await this.deps.fetchPage(
-                  p.url,
-                  dailyOptions(settings.search_provider, budget.consume, signal),
-                )
-              ).slice(0, 1500),
+              (await this.deps.fetchPage(p.url, dailyOptions(budget.consume, signal))).slice(
+                0,
+                1500,
+              ),
             )
             read++
           } catch (error) {

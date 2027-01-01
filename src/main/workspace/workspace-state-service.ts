@@ -1,3 +1,8 @@
+import { archiveRetentionMs } from '../../shared/ipc/workspace-state'
+import {
+  ignoreCompanyData,
+  type CompanyGitPolicy,
+} from '../../shared/company-workspace/company-git'
 import { inspectCompanyGit, saveCompanyGit } from '../company-workspace/company-git'
 import { diaryYearFolder, diaryMonthFolder, diaryEntryName } from './diary-entry-path'
 import { machineBrowseGuard } from '../fs/machine-browse'
@@ -44,7 +49,7 @@ import {
 import { accessDiaryDocument } from './personal-diary-files'
 import { app } from 'electron'
 import { createHash, randomUUID } from 'crypto'
-import { copyFile, lstat, mkdir, readdir, realpath, rm, stat } from 'fs/promises'
+import { access, copyFile, lstat, mkdir, readdir, realpath, rm, stat } from 'fs/promises'
 import { constants, watchFile, unwatchFile } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'path'
 import { isDeepStrictEqual } from 'node:util'
@@ -55,13 +60,14 @@ import {
   type RemoteWorkspaceRef,
 } from '../../shared/workspace-ref'
 import type {
+  ArchivedConversationInfo,
   DiaryImportPreview,
   DiaryImportResult,
   FixedSpaceRef,
   FixedSpaces,
   CompanySpaceCandidate,
-  ConnectCompanySpaceInput,
-  ConnectCompanySpaceResult,
+  PrepareCompanySpaceInput,
+  PreparedCompanySpace,
   WorkspaceRecoveryTraceEntry,
   WorkspaceRecoveryTraceEvent,
   WorkspaceStateDiagnostics,
@@ -743,7 +749,15 @@ export class WorkspaceStateService {
   }
 
   private readonly hubSession: ProjectHubSession
-  constructor(private readonly githubToken: () => string | null = () => null) {
+  constructor(
+    private readonly githubToken: () => string | null = () => null,
+    private readonly archiveChecks?: {
+      owner: () => string | null
+      references: () => Promise<Set<string>>
+      bot: (id: string) => boolean | undefined
+      busy: (id: string) => boolean
+    },
+  ) {
     this.stateFilePath = join(app.getPath('userData'), 'workspace-state.json')
     this.backupFilePath = `${this.stateFilePath}.bak`
     this.recoveryDiagnostics = new WorkspaceRecoveryDiagnostics(
@@ -867,7 +881,7 @@ export class WorkspaceStateService {
         (ref) => ref?.workspacePath === workspacePath || ref?.workspacePath === resolvedPath,
       )
       if (bound && bound.workspacePath !== resolvedPath)
-        throw Error('固定空间目录指向已变化，请恢复原目录')
+        throw Error('工作空间目录指向已变化，请恢复原目录')
       if (bound) await this.inspectFixedIdentity(resolvedPath, bound.projectId)
       return { valid: true, workspacePath: resolvedPath }
     } catch (error: unknown) {
@@ -1115,6 +1129,10 @@ export class WorkspaceStateService {
   }
 
   private async hasProjectSyncTarget(root: string) {
+    return !!(await this.projectSyncTarget(root))?.remoteUrl
+  }
+
+  private async projectSyncTarget(root: string) {
     // Snapshot recovery can migrate state and install Git excludes. Reading the
     // brief only needs the existing ownerless section under its mutation queue.
     const manifestPath = join(root, PROJECT_METADATA_DIR, PROJECT_MANIFEST_FILE)
@@ -1125,7 +1143,7 @@ export class WorkspaceStateService {
         ? manifest.value.projectId
         : await this.recoverProjectIdFromStateFiles(root)
     if (manifest.status === 'invalid' && !projectId) throw manifest.error
-    if (projectId && (await this.findExistingProjectIdConflict(projectId, root))) return false
+    if (projectId && (await this.findExistingProjectIdConflict(projectId, root))) return null
     const projectRead =
       projectId &&
       (await this.readProjectSnapshotWithSource(
@@ -1143,10 +1161,10 @@ export class WorkspaceStateService {
     const sections = projectRead
       ? projectRead.snapshot.sections
       : this.state.workspaces[getWorkspaceId(root)]?.sections
-    const state = sections?.[PROJECT_SYNC_SECTION] as {
+    return sections?.[PROJECT_SYNC_SECTION] as {
       remoteUrl?: string
+      companyImportError?: string
     } | null
-    return Boolean(state?.remoteUrl)
   }
   private recordBrief(snapshot: WorkspaceBriefSnapshot, generation: number) {
     if (
@@ -1526,64 +1544,105 @@ export class WorkspaceStateService {
     return root
   }
 
-  async inspectCompanySpace(path: string): Promise<CompanySpaceCandidate> {
-    try {
-      const fresh = await this.freshCompanyRoot(path)
-      if (fresh) return { workspacePath: fresh, projectId: null, state: 'empty' }
-      const ref = await this.inspectFixedIdentity(path)
-      const company = await CompanyWorkspaceService.describeExisting({
-        workspacePath: ref.workspacePath,
-        workspaceId: ref.projectId,
-      })
-      this.assertBoundCompanyDatabase(ref, company)
-      let relatedData: CompanySpaceCandidate['relatedData']
-      if (!company) {
-        for (const [suffix, kind] of [
-          ['.cclink-studio/company-accounts/accounts.sqlite', 'ledger'],
-          ['运营/原稿', 'manuscripts'],
-        ] as const) {
-          const info = await lstat(join(ref.workspacePath, suffix)).catch(
-            (error: NodeJS.ErrnoException) => {
-              if (error.code === 'ENOENT') return null
-              throw error
-            },
-          )
-          if (info) {
-            relatedData = kind
-            break
-          }
-        }
-      }
-      return {
-        ...ref,
-        state: company ? 'company' : 'empty',
-        ...company,
-        ...(relatedData ? { relatedData } : {}),
-      }
-    } catch (error) {
-      return {
-        workspacePath: path,
-        projectId: null,
-        state: 'unavailable',
-        error: error instanceof Error ? error.message : String(error),
+  private checkCompanyLocation(root: string) {
+    const fixed = this.getFixedSpaces()
+    for (const other of fixedSpaceRefs(fixed)) {
+      if (other.workspacePath === fixed.company?.workspacePath && root === other.workspacePath)
+        continue
+      try {
+        this.assertSeparateRoots(root, other.workspacePath)
+      } catch {
+        throw Error('这个文件夹已被其他空间占用，或与其目录重叠。请选择独立目录。')
       }
     }
   }
 
-  async listCompanySpaces(): Promise<CompanySpaceCandidate[]> {
-    this.assertCentralStateAvailable()
-    const paths = new Set(
-      Object.values(this.state.localWorkspaces).map((entry) => entry.workspacePath),
-    )
-    const fixed = this.getFixedSpaces()
-    if (fixed.company) paths.add(fixed.company.workspacePath)
-    if (fixed.legacyDefaultPath) paths.add(fixed.legacyDefaultPath)
-    const result: CompanySpaceCandidate[] = []
-    for (const path of paths) {
-      const candidate = await this.inspectCompanySpace(path)
-      if (candidate.state !== 'empty' || candidate.relatedData) result.push(candidate)
+  async inspectCompanySpace(
+    path: string,
+    authorize?: (root: string) => void,
+  ): Promise<CompanySpaceCandidate> {
+    let phase = '文件夹'
+    try {
+      const root = await this.resolveLocalWorkspacePath(path)
+      authorize?.(root)
+      this.checkCompanyLocation(root)
+      await access(root, constants.R_OK | constants.W_OK | constants.X_OK)
+      const hasFiles = (await readdir(root)).length > 0
+      phase = '项目身份'
+      const fresh = await this.freshCompanyRoot(root)
+      const ref = fresh ? null : await this.inspectFixedIdentity(root)
+      phase = '公司数据库'
+      if (ref && (await this.projectSyncTarget(root))?.companyImportError)
+        return {
+          state: 'unavailable',
+          workspacePath: root,
+          projectId: ref.projectId,
+          error: '公司资料导入失败，请先在项目设置里重试同步。',
+        }
+      const company =
+        ref &&
+        (await CompanyWorkspaceService.describeExisting({
+          workspacePath: root,
+          workspaceId: ref.projectId,
+        }))
+      if (ref) this.assertBoundCompanyDatabase(ref, company)
+      if (company && ref) return { ...ref, state: 'company', ...company }
+      const exists = async (suffix: string) => {
+        let current = root
+        for (const segment of suffix.split('/')) {
+          current = join(current, segment)
+          const info = await lstat(current).catch((error: NodeJS.ErrnoException) => {
+            if (error.code === 'ENOENT') return null
+            throw error
+          })
+          if (!info) return false
+          if (info.isSymbolicLink()) throw Error('资料路径不能是符号链接')
+        }
+        return true
+      }
+      const ledger = await exists('.cclink-studio/company-accounts/accounts.sqlite')
+      const manuscripts = await exists('运营/原稿')
+      return {
+        workspacePath: root,
+        projectId: ref?.projectId ?? null,
+        state: 'empty',
+        hasFiles,
+        relatedData: ledger
+          ? manuscripts
+            ? 'both'
+            : 'ledger'
+          : manuscripts
+            ? 'manuscripts'
+            : undefined,
+      }
+    } catch (e) {
+      const { code, message } = e as NodeJS.ErrnoException
+      const error =
+        code === 'EACCES' || code === 'EPERM' || code === 'EROFS'
+          ? '没有权限读写这个文件夹，请检查访问权限。'
+          : phase === '文件夹'
+            ? code === 'ENOENT'
+              ? '找不到文件夹，可能已移动或删除。'
+              : message
+            : phase + '损坏或不可用，未新建公司。' + message
+      return { workspacePath: path, projectId: null, state: 'unavailable', error }
     }
-    return result
+  }
+
+  async updateCompanyGit(path: string, policy: CompanyGitPolicy, authorize: () => void) {
+    return this.enqueueFixedOperation(async () => {
+      const ref = this.getFixedSpaces().company
+      if (!ref || path !== ref.workspacePath || this.activeLocalWorkspace.workspacePath !== path)
+        throw Error('请在当前公司项目设置中修改')
+      await this.inspectFixedIdentity(path, ref.projectId)
+      const status = await this.inspectCompanyGit(path)
+      if (!status || status.projectSyncEnabled) throw Error('仅手动 Git 仓库可修改隔离规则')
+      authorize()
+      await saveCompanyGit(path, policy)
+      const result = await this.inspectCompanyGit(path)
+      if (!result) throw Error('无法核验 Git 隔离规则')
+      return result
+    })
   }
 
   private assertSeparateRoots(first: string, second: string): void {
@@ -1592,11 +1651,11 @@ export class WorkspaceStateService {
       return !rel || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`))
     }
     if (contains(first, second) || contains(second, first))
-      throw Error('固定空间必须使用独立目录，不能是目录别名或相互包含的目录')
+      throw Error('工作空间必须使用独立目录，不能是目录别名或相互包含的目录')
   }
 
   private assertIndependent(first: FixedSpaceRef, second: FixedSpaceRef): void {
-    if (first.projectId === second.projectId) throw Error('固定空间必须使用独立目录和身份')
+    if (first.projectId === second.projectId) throw Error('工作空间必须使用独立目录和身份')
     this.assertSeparateRoots(first.workspacePath, second.workspacePath)
   }
 
@@ -1704,9 +1763,16 @@ export class WorkspaceStateService {
     const ref = this.getFixedSpaces()[role]
     if (!ref)
       throw new Error(role === 'company' ? '请先选择已有公司或启用新公司' : '我的空间尚未初始化')
+    if (role === 'company') {
+      const inspected = await this.inspectCompanySpace(ref.workspacePath)
+      if (inspected.state === 'unavailable') throw Error(inspected.error)
+      if (inspected.projectId !== ref.projectId || inspected.workspacePath !== ref.workspacePath)
+        throw Error('原公司目录身份不一致，请检查原目录')
+      if (inspected.state === 'company') return inspected.workspacePath
+    }
     const verified = await this.inspectFixedIdentity(ref.workspacePath, ref.projectId)
     if (verified.workspacePath !== ref.workspacePath)
-      throw Error('固定空间目录指向已变化，请恢复原目录')
+      throw Error('工作空间目录指向已变化，请恢复原目录')
     if (
       role === 'company' &&
       (ref.requireCompanyData !== false ||
@@ -1852,23 +1918,30 @@ export class WorkspaceStateService {
     return join(root, current?.settings.diary?.directory ?? defaultDiaryDirectory)
   }
 
-  async connectCompanySpace(
-    input: ConnectCompanySpaceInput,
+  async prepareCompanySpace(
+    input: PrepareCompanySpaceInput,
     configure: (
       target: { workspacePath: string; workspaceId: string },
       name: string,
     ) => Promise<void>,
     authorize?: (root: string) => void,
-  ): Promise<ConnectCompanySpaceResult> {
+  ): Promise<PreparedCompanySpace> {
     return this.fixedWriteOperation(async (edit) => {
       const fixed = this.getFixedSpaces()
+      if ((fixed.company?.workspacePath ?? null) !== input.expectedCompany)
+        throw Error('公司文件夹已更改，请重新选择')
+      if (input.workspacePath && input.expectedProjectId !== undefined) {
+        const candidate = await this.inspectCompanySpace(input.workspacePath, authorize)
+        if (candidate.state === 'unavailable') throw Error(candidate.error)
+        if (candidate.projectId !== input.expectedProjectId)
+          throw Error('所选文件夹身份已变化，请重新选择')
+      }
       if (!input.workspacePath && !input.initializeName) throw new Error('请填写公司名称')
       // A broken bound company must never be replaced by an automatically created empty root.
-      if (!input.workspacePath && fixed.company)
-        throw new Error('已关联公司，请定位原目录或明确选择另一份已有公司')
+      if (!input.workspacePath && fixed.company) throw new Error('请重新选择原目录')
       let path =
         input.workspacePath ?? (await this.initializeDefaultWorkspace(edit, '', '我的公司'))
-      if (input.workspacePath && input.initializeName && !input.shortcutOnly) {
+      if (input.workspacePath && input.initializeName) {
         const fresh = await this.freshCompanyRoot(path)
         if (fresh) {
           authorize?.(fresh)
@@ -1887,25 +1960,6 @@ export class WorkspaceStateService {
         workspaceId: company.projectId,
       })
       this.assertBoundCompanyDatabase(company, description)
-      if (input.shortcutOnly) {
-        if (!input.workspacePath || input.initializeName)
-          throw Error('快捷入口关联必须明确选择已有项目')
-        if (
-          !description &&
-          (await readWorkspaceSettings(company.workspacePath)).settings.type === 'company'
-        )
-          throw Error('请先在公司首页明确启用公司，再关联固定入口')
-        if (fixed.personal) this.assertIndependent(fixed.personal, company)
-        return this.commitFixedSpaces(
-          {
-            ...fixed,
-            company: { ...company, requireCompanyData: !!description },
-          },
-          true,
-          edit,
-        )
-      }
-
       if (!description && !input.initializeName)
         throw new Error('此目录尚未启用公司，请填写名称并明确启用')
       const personal = fixed.personal
@@ -1915,42 +1969,43 @@ export class WorkspaceStateService {
       )
         throw new Error('这是我的空间的目录，不能用作公司；请选择其他目录')
       if (personal) this.assertIndependent(personal, company)
-      if (!description) {
+      this.checkCompanyLocation(company.workspacePath)
+      let gitIsolationWritten = false
+      try {
+        // Project sync owns its own exclusions. A broken manual block must not prevent import.
+        const status = (await this.hasProjectSyncTarget(company.workspacePath))
+          ? null
+          : await inspectCompanyGit(company.workspacePath)
+        if (status && !status.managed) {
+          gitIsolationWritten = await saveCompanyGit(company.workspacePath, ignoreCompanyData, true)
+          const verified = await inspectCompanyGit(company.workspacePath)
+          if (!verified?.managed || !Object.values(verified.ignored).every(Boolean))
+            throw Error('请检查 .gitignore')
+        }
+      } catch (error) {
+        throw Error('Git 隔离未生效，已取消切换。' + String(error))
+      }
+      const enableImport =
+        description &&
+        !description.enabled &&
+        input.initializeName &&
+        (await this.hasProjectSyncTarget(company.workspacePath))
+      if (!description || enableImport) {
         await edit.prepare()
         await configure(
           { workspacePath: company.workspacePath, workspaceId: company.projectId },
-          input.initializeName!,
+          enableImport
+            ? (await readWorkspaceSettings(company.workspacePath)).settings.name
+            : input.initializeName!,
         )
       }
-      // Check again after the domain operation; an existing company is never configured here.
-      await this.inspectFixedIdentity(company.workspacePath, company.projectId)
-      const result: ConnectCompanySpaceResult = await this.commitFixedSpaces(
-        { ...fixed, personal, company },
-        true,
-        edit,
-      )
-      const policy = input.gitPolicy
-      if (policy)
-        edit.afterCommit.push(async () => {
-          try {
-            const current = await this.inspectFixedIdentity(
-              company.workspacePath,
-              company.projectId,
-            )
-            if (current.workspacePath !== company.workspacePath) throw Error('公司目录已变化')
-            if (input.workspacePath) authorize?.(current.workspacePath)
-            await saveCompanyGit(current.workspacePath, policy)
-            const status = await inspectCompanyGit(current.workspacePath)
-            if (!status) throw Error('Git 不可用或目录已不是仓库')
-            if (status.conflicts?.length)
-              result.gitError =
-                '已绑定，Git 规则冲突，以下路径仍被忽略：' + status.conflicts.join('、')
-          } catch (error) {
-            result.gitError = '已绑定，隔离未生效。请检查后重试。' + String(error)
-          }
-        })
-      return result
+      return { ...company, gitIsolationWritten }
     })
+  }
+
+  private companyActivation?: Promise<ActiveLocalWorkspaceSnapshot>
+  async settleCompanyActivation() {
+    await this.companyActivation?.catch(() => {})
   }
 
   getActiveLocalWorkspace(): ActiveLocalWorkspaceSnapshot {
@@ -2073,6 +2128,57 @@ export class WorkspaceStateService {
       this.assertActivation(request.expected)
       if (canonicalPath !== workspacePath || !authorizeCommit?.()) throw Error('项目切换请求已失效')
     }
+    if (this.companyActivation) throw Error('公司文件夹正在切换')
+    const change = request?.companySwitch
+    if (change) {
+      if (!canonicalPath || remote) throw Error('请选择本机公司目录')
+      const commit = this.fixedWriteOperation(async (edit) => {
+        const fixed = this.getFixedSpaces()
+        if ((fixed.company?.workspacePath ?? null) !== change.previous)
+          throw Error('公司文件夹已变化')
+        const company = await this.inspectFixedIdentity(canonicalPath, change.projectId)
+        this.checkCompanyLocation(canonicalPath)
+        if (
+          !(await CompanyWorkspaceService.describeExisting({
+            workspacePath: canonicalPath,
+            workspaceId: company.projectId,
+          }))
+        )
+          throw Error('公司资料已变化')
+        await this.commitFixedSpaces({ ...fixed, company }, true, edit)
+        const key = getWorkspaceId(null, null)
+        const global = edit.state.workspaces[key]
+        const strip = global?.sections.projectStrip as Record<string, unknown> | undefined
+        if (strip && change.previous && change.previous !== canonicalPath) {
+          const next = { ...strip }
+          for (const field of ['openProjectPaths', 'workspaceOrder', 'pinnedWorkspaceKeys']) {
+            const list = strip[field]
+            if (Array.isArray(list)) next[field] = list.filter((item) => item !== change.previous)
+          }
+          edit.state.workspaces[key] = {
+            ...global,
+            sections: { ...global.sections, projectStrip: next },
+          }
+        }
+        edit.afterCommit.unshift(() => {
+          this.publishActivation(canonicalPath, remote, request)
+        })
+      }).then(() => this.getActiveLocalWorkspace())
+      this.companyActivation = commit
+      try {
+        return await commit
+      } finally {
+        this.companyActivation = undefined
+      }
+    }
+    return this.publishActivation(canonicalPath, remote, request)
+  }
+
+  private publishActivation(
+    canonicalPath: string | null,
+    remote: boolean,
+    request?: WorkspaceActivationRequest,
+  ) {
     const before = this.openLocalProjects()
     const previous = this.activeLocalWorkspace.workspacePath
     this.activeLocalWorkspace = {
@@ -2453,6 +2559,54 @@ export class WorkspaceStateService {
     return new Set(ids.filter((id) => order.has(id)))
   }
 
+  private archiveBlock(id: string, references: Set<string>): ArchivedConversationInfo['blocked'] {
+    const bot = this.archiveChecks?.bot(id)
+    if (bot === undefined) throw Error('Bot 服务暂不可用')
+    if (bot || id.startsWith('bot-worker-')) return 'bot'
+    if (references.has(id)) return 'affair'
+    if (this.archiveChecks?.busy(id)) return 'busy'
+  }
+
+  async inspectArchived(
+    activation: WorkspaceActivation,
+    ownerKey: string,
+    ids: string[],
+  ): Promise<ArchivedConversationInfo[]> {
+    this.assertActivation(activation)
+    if (activation.ref.kind !== 'local' || this.archiveChecks?.owner() !== ownerKey)
+      throw Error('项目或用户已切换')
+    const root = activation.ref.path
+    const index = await this.verifiedConversationIndex(root, ownerKey)
+    if (!index?.dir || !isSplitConversationIndex(index.section)) throw Error('项目会话索引不可用')
+    const order = new Set(normalizeStringOrder(index.section.conversationOrder))
+    const dir = index.dir
+    const sizes = await Promise.all(
+      ids.map(async (id) => {
+        if (!order.has(id)) return null
+        const path = conversationFilePath(dir, id)
+        let bytes: number | null = null
+        try {
+          const primary = await lstat(path)
+          const backup = await lstat(path + '.bak').catch((error: unknown) => {
+            if (!isMissingFileError(error)) throw error
+            return null
+          })
+          if (primary.isFile() && (!backup || backup.isFile()))
+            bytes = primary.size + (backup?.size ?? 0)
+        } catch {
+          // A missing size is independent of ownership and reference checks.
+        }
+        return { id, bytes }
+      }),
+    )
+    const references = await this.archiveChecks.references()
+    this.assertActivation(activation)
+    if (this.archiveChecks.owner() !== ownerKey) throw Error('用户已切换')
+    return sizes.flatMap((row) =>
+      row ? [{ ...row, blocked: this.archiveBlock(row.id, references) }] : [],
+    )
+  }
+
   // A missing or recovered index cannot prove absence. Check both body locations
   // too: a failed migration can leave an authoritative copy in either store.
   async conversationAbsent(root: string, ownerKey: string, id: string) {
@@ -2462,67 +2616,101 @@ export class WorkspaceStateService {
 
   private async verifiedConversationIndex(root: string, ownerKey: string, absentId?: string) {
     const path = await this.resolveLocalWorkspacePath(root)
-    const key = getWorkspaceId(path, ownerKey)
     return this.trackOperation(
-      this.enqueueWorkspaceMutation(projectQueueKey(path, ownerKey), async () => {
-        await this.assertWorkspaceOrigin(path)
-        const entry = this.state.localWorkspaces[key]
-        const manifest = await readProjectManifestFile(
-          join(path, PROJECT_METADATA_DIR, PROJECT_MANIFEST_FILE),
-        )
-        let snapshot: WorkspaceStateSnapshot | undefined
-        let backup = false
-        if (entry?.storage === 'fallback') {
-          const stored = this.state.workspaces[key]
-          if (
-            !stored ||
-            entry.workspacePath !== path ||
-            entry.ownerKey !== ownerKey ||
-            stored.ownerKey !== ownerKey ||
-            (stored.workspaceKey ?? stored.workspacePath) !== path ||
-            (entry.directoryIdentity &&
-              entry.directoryIdentity !== workspaceDirectoryIdentity(path)) ||
-            (entry.projectId
-              ? manifest.status !== 'ok' || manifest.value.projectId !== entry.projectId
-              : !entry.directoryIdentity || manifest.status !== 'missing')
-          )
-            return undefined
-          snapshot = stored
-        } else if (manifest.status === 'ok') {
-          const { projectId } = manifest.value
-          if (await this.findExistingProjectIdConflict(projectId, path)) return undefined
-          const project = await this.readProjectSnapshotWithSource(
-            path,
-            ownerKey,
-            { workspacePath: path, projectId, writable: false },
-            false,
-            true,
-          )
-          snapshot = project?.snapshot
-          backup = project?.source === 'project-backup'
-        }
-        const section = snapshot?.sections.agentConversations
-        if (
-          !absentId ||
-          backup ||
-          path !== root ||
-          !isSplitConversationIndex(section) ||
-          !Array.isArray(section.conversationOrder) ||
-          !section.conversationOrder.every(
-            (id) => typeof id === 'string' && id && id !== absentId,
-          ) ||
-          section.activeConversationId === absentId
-        )
-          return { section }
-        for (const dir of [
-          this.getCentralConversationsDirPath(key),
-          this.getProjectConversationsDirPath(path, ownerKey),
-        ]) {
-          if (await hasConversationBody(dir, absentId)) return { section }
-        }
-        return { section, absent: true }
-      }),
+      this.enqueueWorkspaceMutation(projectQueueKey(path, ownerKey), () =>
+        this.readVerifiedConversationIndex(path, root, ownerKey, absentId),
+      ),
     )
+  }
+
+  // Caller holds the workspace queue. A destructive edit must not migrate,
+  // repair or normalize an unverified snapshot as part of its own commit.
+  private async readVerifiedConversationIndex(
+    path: string,
+    root: string,
+    ownerKey: string,
+    absentId?: string,
+  ) {
+    const key = getWorkspaceId(path, ownerKey)
+    await this.assertWorkspaceOrigin(path)
+    const entry = this.state.localWorkspaces[key]
+    const manifest = await readProjectManifestFile(
+      join(path, PROJECT_METADATA_DIR, PROJECT_MANIFEST_FILE),
+    )
+    let snapshot: WorkspaceStateSnapshot | undefined
+    let backup = false
+    if (entry?.storage === 'fallback') {
+      const stored = this.state.workspaces[key]
+      if (
+        !stored ||
+        entry.workspacePath !== path ||
+        entry.ownerKey !== ownerKey ||
+        stored.ownerKey !== ownerKey ||
+        (stored.workspaceKey ?? stored.workspacePath) !== path ||
+        (entry.directoryIdentity && entry.directoryIdentity !== workspaceDirectoryIdentity(path)) ||
+        (entry.projectId
+          ? manifest.status !== 'ok' || manifest.value.projectId !== entry.projectId
+          : !entry.directoryIdentity ||
+            (manifest.status !== 'missing' &&
+              !(
+                manifest.status === 'unavailable' &&
+                (manifest.error as NodeJS.ErrnoException).code === 'ENOTDIR'
+              )))
+      )
+        return undefined
+      snapshot = stored
+    } else if (manifest.status === 'ok') {
+      const { projectId } = manifest.value
+      if (await this.findExistingProjectIdConflict(projectId, path)) return undefined
+      const project = await this.readProjectSnapshotWithSource(
+        path,
+        ownerKey,
+        { workspacePath: path, projectId, writable: false },
+        false,
+        true,
+      )
+      snapshot = project?.snapshot
+      backup = project?.source === 'project-backup'
+    }
+    const section = snapshot?.sections.agentConversations
+    const dir =
+      snapshot &&
+      !backup &&
+      path === root &&
+      (snapshot.workspaceKey ?? snapshot.workspacePath) === path &&
+      snapshot.ownerKey === ownerKey
+        ? entry?.storage === 'fallback'
+          ? this.getCentralConversationsDirPath(key)
+          : this.getProjectConversationsDirPath(path, ownerKey)
+        : undefined
+    if (
+      !absentId ||
+      backup ||
+      path !== root ||
+      !isSplitConversationIndex(section) ||
+      !Array.isArray(section.conversationOrder) ||
+      !section.conversationOrder.every((id) => typeof id === 'string' && id && id !== absentId) ||
+      section.activeConversationId === absentId
+    )
+      return {
+        section,
+        dir,
+        snapshot,
+        projectId:
+          entry?.storage === 'fallback'
+            ? entry.projectId
+            : manifest.status === 'ok'
+              ? manifest.value.projectId
+              : null,
+        fallback: entry?.storage === 'fallback',
+      }
+    for (const dir of [
+      this.getCentralConversationsDirPath(key),
+      this.getProjectConversationsDirPath(path, ownerKey),
+    ]) {
+      if (await hasConversationBody(dir, absentId)) return { section }
+    }
+    return { section, absent: true }
   }
 
   /** Resolve storage under the normal workspace queue, release it before reading any bodies. */
@@ -2573,6 +2761,20 @@ export class WorkspaceStateService {
     ownerKey?: string | null,
     options?: WorkspaceStateSetSectionOptions,
   ): Promise<WorkspaceStateSnapshot> {
+    const mutation = options?.conversationHistoryMutation
+    if (
+      mutation?.type === 'delete-conversation' &&
+      mutation.expectedArchivedAt !== undefined &&
+      (!workspaceKey ||
+        !isAbsolute(workspaceKey) ||
+        !ownerKey ||
+        section !== 'agentConversations' ||
+        options?.clearActiveConversationId !== undefined ||
+        mutation.expectedGeneration !== this.getActivation().generation ||
+        workspaceKey !== this.getActiveLocalWorkspace().workspacePath ||
+        this.archiveChecks?.owner() !== ownerKey)
+    )
+      throw Error('项目或归档状态已变化')
     let deleted: ConversationDeleted | undefined
     const key = getWorkspaceId(workspaceKey, ownerKey)
     let publish: ((snapshot?: WorkspaceStateSnapshot) => void) | undefined
@@ -3341,13 +3543,37 @@ export class WorkspaceStateService {
     deleted: DeletionListener,
     publish?: (snapshot?: WorkspaceStateSnapshot) => void,
   ): Promise<WorkspaceStateSnapshot> {
-    const local = await this.getLocalIndexSnapshot(
-      edit,
-      workspacePath,
-      ownerKey,
-      legacyWorkspaceKey,
-      false,
-    )
+    const mutation = options?.conversationHistoryMutation
+    const guarded =
+      mutation?.type === 'delete-conversation' && mutation.expectedArchivedAt !== undefined
+    let local: LocalIndexSnapshotRead
+    if (guarded) {
+      const index =
+        ownerKey &&
+        (await this.readVerifiedConversationIndex(workspacePath, legacyWorkspaceKey, ownerKey))
+      if (
+        !index ||
+        !index.dir ||
+        !index.snapshot ||
+        !isSplitConversationIndex(index.section) ||
+        !index.section.conversationOrder.includes(mutation.conversationId)
+      )
+        throw Error('项目或归档状态已变化')
+      local = {
+        snapshot: index.snapshot,
+        projectId: index.projectId ?? null,
+        storage: index.fallback ? 'fallback' : 'project',
+        source: index.fallback ? 'fallback' : 'project-primary',
+      }
+    } else {
+      local = await this.getLocalIndexSnapshot(
+        edit,
+        workspacePath,
+        ownerKey,
+        legacyWorkspaceKey,
+        false,
+      )
+    }
     const workspaceId = getWorkspaceId(workspacePath, ownerKey)
     publish?.(local.relocatedFromPaths?.length ? undefined : local.snapshot)
     const useProjectDir = local.storage === 'project' && Boolean(local.projectId)
@@ -3355,6 +3581,60 @@ export class WorkspaceStateService {
       ? this.getProjectConversationsDirPath(workspacePath, ownerKey)
       : this.getCentralConversationsDirPath(workspaceId)
     const readOptions = useProjectDir ? undefined : { allowNullProjectId: true }
+    let verifiedVersion: string | undefined
+    const verifyDeletion = async () => {
+      if (!guarded) return
+      const id = mutation.conversationId
+      const expectedDir = useProjectDir
+        ? convDir
+        : join(await realpath(app.getPath('userData')), WORKSPACE_CONVERSATIONS_DIR, workspaceId)
+      if (
+        (await realpath(convDir)) !== expectedDir ||
+        !(await lstat(conversationFilePath(convDir, id))).isFile()
+      )
+        throw Error('无法核验归档正文，已保留会话')
+      // A partially migrated copy can otherwise revive on the next merge.
+      const otherDir = useProjectDir
+        ? this.getCentralConversationsDirPath(workspaceId)
+        : this.getProjectConversationsDirPath(workspacePath, ownerKey)
+      if ((useProjectDir || local.projectId) && (await hasConversationBody(otherDir, id)))
+        throw Error('会话仍有迁移副本，请重新打开项目后重试')
+      // Parse a potentially large body once. The workspace queue excludes other
+      // Studio writes. Recheck its file version after each asynchronous check.
+      if (!verifiedVersion) {
+        verifiedVersion = await conversationBodyVersion(convDir, id, local.projectId)
+        const body = await readConversationBody(convDir, id, local.projectId, { deferText: true })
+        if (!verifiedVersion || body.status !== 'ok' || body.source !== 'primary')
+          throw Error('无法核验归档正文，已保留会话')
+        const chat = body.conversation
+        const runtime = chat.runtime
+        const ref = isPlainObject(runtime) ? runtime.workspaceRef : undefined
+        if (
+          (chat.id !== undefined && chat.id !== id) ||
+          (runtime !== undefined && (!isPlainObject(runtime) || runtime.location !== 'local')) ||
+          (ref !== undefined &&
+            (!isPlainObject(ref) || ref.kind !== 'local' || ref.path !== workspacePath)) ||
+          (chat.hubSource ?? null) !== (mutation.expectedHubSource ?? null) ||
+          chat.managedBy === 'bot' ||
+          chat.supervisorRef ||
+          chat.archivedAt !== mutation.expectedArchivedAt
+        )
+          throw Error('项目或归档状态已变化')
+      }
+      const references = await this.archiveChecks?.references()
+      if (
+        verifiedVersion !== (await conversationBodyVersion(convDir, id, local.projectId)) ||
+        !references ||
+        !ownerKey ||
+        this.archiveChecks?.owner() !== ownerKey ||
+        this.archiveBlock(id, references) ||
+        mutation.expectedGeneration !== this.getActivation().generation ||
+        workspacePath !== this.getActiveLocalWorkspace().workspacePath ||
+        Date.now() - mutation.expectedArchivedAt! <= archiveRetentionMs
+      )
+        throw Error('项目或归档状态已变化')
+    }
+    if (guarded) await verifyDeletion()
     const previousOrder = isPlainObject(local.snapshot.sections.agentConversations)
       ? toStoredConversationIndex(local.snapshot.sections.agentConversations).conversationOrder
       : undefined
@@ -3364,7 +3644,8 @@ export class WorkspaceStateService {
       current: local.snapshot,
       workspaceKey: workspacePath,
       ownerKey,
-      value,
+      // Keep the committed order and unrelated bodies, even for a stale renderer.
+      value: guarded ? {} : value,
       options,
       convDir,
       projectId: local.projectId,
@@ -3391,12 +3672,21 @@ export class WorkspaceStateService {
             if (!hasBodyWrites && !deleteTargetId && !indexChanged) return null
             await writeProjectSnapshot(workspacePath, ownerKey, local.projectId, nextIndexSnapshot)
             deletingBody = !!deleteTargetId
+            if (guarded) await verifyDeletion()
             const deletedFromDisk = deleteTargetId
               ? await deleteConversationBody(convDir, deleteTargetId)
               : false
             return { source: 'project-primary', deletedFromDisk }
           } catch (error: unknown) {
-            if (deletingBody) throw error
+            if (deletingBody) {
+              if (guarded)
+                await writeProjectSnapshot(workspacePath, ownerKey, local.projectId, local.snapshot)
+              throw error
+            }
+            if (guarded)
+              throw Error('项目目录写入失败，原会话文件可能仍在，请检查权限后重试', {
+                cause: error,
+              })
             console.warn('[WorkspaceStateService] 项目目录不可写，切换到全局 fallback:', error)
           }
         }
@@ -3436,19 +3726,39 @@ export class WorkspaceStateService {
           )
         }
         if (deleteTargetId)
-          edit.afterCommit.push(() => deleteConversationBody(fallbackDir, deleteTargetId))
+          edit.afterCommit.push(async () => {
+            try {
+              if (guarded) await verifyDeletion()
+              await deleteConversationBody(fallbackDir, deleteTargetId)
+            } catch (error) {
+              // Still holding saveQueue. Restore only this owner’s index before
+              // reporting failure so a restart and the retry see the same row.
+              if (guarded) {
+                const rollback = this.copyCentralState()
+                rollback.workspaces[workspaceId] = local.snapshot
+                await writeStateFile(
+                  this.stateFilePath,
+                  rollback,
+                  await readCentralWriteSource(this.stateFilePath),
+                )
+                this.state = rollback
+              }
+              throw error
+            }
+          })
         const fallbackSnapshot = copyIncomplete
           ? preserveIndexOrderOnIncompleteCopy(nextIndexSnapshot, previousOrder, deleteTargetId)
           : nextIndexSnapshot
         edit.state.workspaces[workspaceId] = fallbackSnapshot
-        await this.recordLocalWorkspace(
-          edit,
-          workspacePath,
-          ownerKey,
-          fallbackSnapshot.updatedAt,
-          'fallback',
-          local.projectId,
-        )
+        if (!guarded)
+          await this.recordLocalWorkspace(
+            edit,
+            workspacePath,
+            ownerKey,
+            fallbackSnapshot.updatedAt,
+            'fallback',
+            local.projectId,
+          )
         return {
           source: 'fallback',
           deletedFromDisk: Boolean(deleteTargetId),

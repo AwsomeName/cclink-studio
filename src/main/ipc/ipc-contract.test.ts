@@ -248,7 +248,8 @@ describe('IPC invoke contracts', () => {
     expect(() =>
       fsIpcContracts.pasteFiles.parseArgs([{ ...pasteTarget, sourcePath: '/other' }]),
     ).toThrow()
-    expect(() => fsIpcContracts.fileCopyRevision.parseArgs(['extra'])).toThrow()
+    expect(() => fsIpcContracts.copyFileToClipboard.parseArgs(['/workspace'])).toThrow()
+    expect(() => fsIpcContracts.writeClipboardText.parseArgs([1])).toThrow()
     expect(fsIpcContracts.readFile.parseArgs(['/workspace/note.md'])).toEqual([
       '/workspace/note.md',
     ])

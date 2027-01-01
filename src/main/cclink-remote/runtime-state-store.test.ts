@@ -178,6 +178,7 @@ describe('CclinkRuntimeStateStore', () => {
         id: `question-${index}`,
         timestamp: 1,
         requestId: `request-${index}`,
+        traceId: `turn-${index}`,
         toolUseId: `tool-${index}`,
         questions: [{ id: 'market', question: '哪个市场？' }],
         status: status as 'expired' | 'resolved' | 'cancelled' | 'ended',

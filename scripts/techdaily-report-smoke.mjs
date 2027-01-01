@@ -9,11 +9,14 @@
 import { pinSidebarEntries, selectCapability } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
-import { makeRoot, makeHome, firstUse } from './diary-acceptance-lib.mjs'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { makeHome, firstUse } from './diary-acceptance-lib.mjs'
 
-const shots = resolve('docs/design/techdaily-2026-11-25/acceptance')
+const root = await mkdtemp(join(tmpdir(), 'cclink-techdaily-report-'))
+console.log('TechDaily report smoke profile', root)
+const shots = join(root, 'shots')
 await mkdir(shots, { recursive: true })
 const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date())
 const [y, m, d] = today.split('-')
@@ -42,11 +45,13 @@ const server = createServer((req, res) => {
 await new Promise((r) => server.listen(0, '127.0.0.1', r))
 const base = `http://127.0.0.1:${server.address().port}`
 
-const root = await makeRoot('.cclink-techdaily-report-')
-const s = await makeHome(root, 'report')
+const s = await makeHome(root, 'report', {
+  background: true,
+  browserAutomationMode: 'legacy-cdp',
+})
 const step = (name) => console.log('PASS ' + name)
 try {
-  let page = await s.launch()
+  const page = await s.launch({ HOME: s.home, CODEX_HOME: join(root, 'codex') })
   const space = await firstUse(s)
   await pinSidebarEntries(s.page, '科技日报')
   // Configure through the real settings IPC (the settings page itself is covered by
@@ -61,6 +66,8 @@ try {
       })
       if (!saved.success) throw new Error(saved.error)
       const current = await td.getSettings({ workspacePath: space })
+      if (current.data.settings.search_provider !== 'web_search')
+        throw new Error('expected Studio default')
       const result = await td.saveSettings({
         workspacePath: space,
         revision: current.data.revision,
@@ -186,4 +193,6 @@ try {
   await s.fail(error)
 } finally {
   server.close()
+  await s.close()
+  await rm(root, { recursive: true })
 }

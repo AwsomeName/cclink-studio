@@ -62,15 +62,14 @@ export class ColabComputeService {
   private lifetime = new AbortController()
   private tasks = new Map<Promise<unknown>, AbortController>()
   private draining = false
-  private quitting?: Promise<boolean>
+  private quitting = false
   private pendingCreate?: { account: string; name: string }
   private get blocked() {
-    return this.draining || !!this.quitting || this.exiting || this.lifetime.signal.aborted
+    return this.draining || this.quitting || this.lifetime.signal.aborted
   }
   private busy = new Set<string>()
   private polling = false
   private allocating = 0
-  private exiting = false
 
   constructor(
     private directory: string,
@@ -98,11 +97,10 @@ export class ColabComputeService {
   }
   get needsQuitGuard() {
     return (
-      !this.exiting &&
-      (this.allocating > 0 ||
-        !!this.state.unverified ||
-        this.state.instances.some(isGpu) ||
-        this.state.jobs.some((j) => j.status === 'cleanup_failed' || j.status === 'running'))
+      this.allocating > 0 ||
+      !!this.state.unverified ||
+      this.state.instances.some(isGpu) ||
+      this.state.jobs.some((j) => j.status === 'cleanup_failed' || j.status === 'running')
     )
   }
   private get file() {
@@ -150,19 +148,17 @@ export class ColabComputeService {
   private serial<T>(fn: () => Promise<T>) {
     return this.queue.run(fn)
   }
-  private async who() {
-    const result = parseWhoami(await this.cli(['whoami'], this.lifetime.signal))
+  private async who(signal = this.lifetime.signal) {
+    const result = parseWhoami(await this.cli(['whoami'], signal))
     if (!result.authenticated)
       throw new ColabError('AUTH_REQUIRED', '请在本机终端运行 colab whoami 重新登录')
     return result.email
   }
-  private async checkAccount(identity?: string) {
-    if (!identity || (await this.who()) !== identity)
+  private async checkAccount(identity?: string, signal?: AbortSignal) {
+    if (!identity || (await this.who(signal)) !== identity)
       throw new ColabError('ACCOUNT_CHANGED', 'Colab 账号已变化，请刷新后重试')
   }
-  private async probe() {
-    const signal = this.lifetime.signal
-    let observed: ReturnType<typeof parseSessions> | undefined
+  private async probe(signal = this.lifetime.signal) {
     try {
       const version = await this.cli(['--version'], signal).catch((e) => {
         if (
@@ -174,7 +170,8 @@ export class ColabComputeService {
         throw e
       })
       this.state.cliVersion = parseVersion(version)
-      const email = await this.who()
+      const email = await this.who(signal)
+      let observed: ReturnType<typeof parseSessions>
       try {
         observed = parseSessions(await this.cli(['sessions'], signal))
       } catch (error) {
@@ -187,6 +184,8 @@ export class ColabComputeService {
         }
         throw error
       }
+      // Keep positive evidence even if the quit deadline expires during usage.
+      if (observed.some(isGpu)) this.state.unverified = true
       const usage = parseUsage(await this.cli(['usage'], signal))
       if (observed.length !== usage.assignments) {
         if (usage.assignments > 0) this.state.unverified = true
@@ -218,7 +217,6 @@ export class ColabComputeService {
       })
     } catch (e) {
       // An incomplete probe must never erase a known card or authorize a new target.
-      if (observed?.some(isGpu)) this.state.unverified = true
       const { code, error } = failure(e)
       this.state.probe =
         code === 'CLI_UNAVAILABLE'
@@ -236,15 +234,14 @@ export class ColabComputeService {
   refresh() {
     return this.serial(() => this.probe())
   }
-  private async ready(expected = this.identity, drain = false) {
+  private async ready(expected = this.identity, drain = false, signal?: AbortSignal) {
     if (!drain && this.blocked) throw Error('正在释放实例或退出')
-    const snapshot = await this.probe()
+    const snapshot = await this.probe(signal)
     if (snapshot.probe !== 'ready')
       throw new ColabError(snapshot.probe, snapshot.diagnostic ?? 'Colab 未就绪')
     if (expected && this.identity !== expected)
       throw new ColabError('ACCOUNT_CHANGED', 'Colab 账号已变化，请刷新后重试')
-    if ((!drain && this.blocked) || this.exiting || this.lifetime.signal.aborted)
-      throw Error('Studio 正在退出')
+    if ((!drain && this.blocked) || this.lifetime.signal.aborted) throw Error('Studio 正在退出')
     return this.identity!
   }
   private target(name: string) {
@@ -272,9 +269,9 @@ export class ColabComputeService {
       return { command: executable(), args: ['ssh', '-s', s.name], env: {} }
     })
   }
-  private async stopNamed(id: string) {
+  private async stopNamed(id: string, signal?: AbortSignal) {
     try {
-      await this.cli(['stop', '-s', id])
+      await this.cli(['stop', '-s', id], signal)
     } catch (e) {
       // run can remove its own session. Both callers also verify server absence.
       if (!missingSession(failure(e).error, id)) throw e
@@ -282,11 +279,11 @@ export class ColabComputeService {
     }
     return true
   }
-  private async stopOne(instance: ColabInstance) {
+  private async stopOne(instance: ColabInstance, signal?: AbortSignal) {
     const account = this.identity
     const id = instance.orphan ? instance.endpoint : instance.name
-    await this.stopNamed(id)
-    const snapshot = await this.probe()
+    await this.stopNamed(id, signal)
+    const snapshot = await this.probe(signal)
     if (
       this.identity !== account ||
       snapshot.probe !== 'ready' ||
@@ -345,15 +342,15 @@ export class ColabComputeService {
       this.polling = false
     }
   }
-  private async releaseAll() {
+  private async releaseAll(signal: AbortSignal) {
     const account = this.identity
     const before = this.state.instances
-    await this.cli(['stop', '--all'])
+    await this.cli(['stop', '--all'], signal)
     // The CLI may only visit locally named sessions. Never target a newly discovered orphan.
-    const after = await this.probe()
+    const after = await this.probe(signal)
     if (this.identity !== account || after.probe !== 'ready') throw Error('未能核实全部释放结果')
     for (const s of after.instances) {
-      if (s.orphan && before.some((i) => i.endpoint === s.endpoint)) await this.stopOne(s)
+      if (s.orphan && before.some((i) => i.endpoint === s.endpoint)) await this.stopOne(s, signal)
     }
     if (this.state.instances.length || this.state.usage?.assignments)
       throw Error('仍有活跃实例，请重新检测并释放')
@@ -413,15 +410,15 @@ export class ColabComputeService {
   private async drain(active: AbortSignal, account = this.identity) {
     this.draining = true
     try {
-      const expected = await this.serial(() => this.ready(account, true))
+      const expected = await this.serial(() => this.ready(account, true, active))
       active.throwIfAborted()
       // Allow job cleanup to re-enter the queue before the final account-wide stop.
       for (const cancel of this.tasks.values()) cancel.abort()
       await Promise.allSettled(this.tasks.keys())
       return await this.serial(async () => {
-        await this.checkAccount(expected)
+        await this.checkAccount(expected, active)
         active.throwIfAborted()
-        await this.releaseAll()
+        await this.releaseAll(active)
         return this.snapshot
       })
     } finally {
@@ -660,31 +657,25 @@ export class ColabComputeService {
     }
     return { ok: audit.status === 'succeeded', job: publicAudit(audit), output, error }
   }
-  confirmQuit(choose: () => Promise<number>) {
-    if (this.exiting) return Promise.resolve(true)
-    if (this.quitting) return this.quitting
-    if (this.draining) return Promise.reject(Error('正在释放实例，请完成后再退出'))
-    this.quitting = this.decideQuit(choose).finally(() => {
-      this.quitting = undefined
-    })
-    return this.quitting
+  setQuitting(value: boolean) {
+    this.quitting = value
   }
-  private async decideQuit(choose: () => Promise<number>) {
-    // Fence new allocations before waiting on any already admitted create or cleanup.
+  async inspectForQuit(signal: AbortSignal) {
+    // Include external sessions even when Studio has no local allocation.
     await this.serial(async () => {
-      if (!this.needsQuitGuard) await this.probe()
+      if (!this.needsQuitGuard && !signal.aborted)
+        await this.probe(AbortSignal.any([signal, this.lifetime.signal]))
     })
-    if (this.needsQuitGuard) {
-      const expected = this.identity
-      const choice = await choose()
-      if (choice !== 0 && choice !== 1) return false
-      if (choice === 0) {
-        if (expected !== this.identity) throw Error('Colab 账号已变化，请重试')
-        await this.drain(this.lifetime.signal, expected)
-        if (this.needsQuitGuard) throw Error('仍有未核实的 Colab 任务或实例')
-      }
+  }
+  get quitImpact() {
+    if (!this.needsQuitGuard) return
+    const expected = this.identity
+    const release = async (signal: AbortSignal) => {
+      if (this.draining) throw Error('正在释放实例，请完成后再退出')
+      if (expected !== this.identity) throw Error('Colab 账号已变化，请重试')
+      await this.drain(AbortSignal.any([signal, this.lifetime.signal]), expected)
+      if (this.needsQuitGuard) throw Error('仍有未核实的 Colab 任务或实例')
     }
-    this.exiting = true
-    return true
+    return { release, unverified: this.state.probe !== 'ready' || this.state.unverified }
   }
 }

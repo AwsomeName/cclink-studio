@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { BrowserWindow, dialog, shell } from 'electron'
 import { registerBrowserIpc } from './browser-ipc'
 
 const mockIpcMain = vi.hoisted(() => ({
@@ -14,7 +15,9 @@ const mockIpcMain = vi.hoisted(() => ({
 
 vi.mock('electron', () => ({
   ipcMain: mockIpcMain,
-  dialog: { showSaveDialog: vi.fn() },
+  BrowserWindow: { fromWebContents: vi.fn() },
+  dialog: { showSaveDialog: vi.fn(), showMessageBox: vi.fn() },
+  shell: { openExternal: vi.fn() },
 }))
 
 describe('registerBrowserIpc', () => {
@@ -121,6 +124,64 @@ describe('registerBrowserIpc', () => {
     expect(store.listDownloads).not.toHaveBeenCalled()
     finish()
     await expect(pending).resolves.toEqual(['restored'])
+  })
+
+  it('opens only a confirmed conversation URL without creating or navigating a view', async () => {
+    let generation = 7
+    const manager = { ...createBrowserManager(), createView: vi.fn() }
+    const guard = {
+      ...createGuard('trusted'),
+      workspaceActivation: () => ({ generation, workspacePath: null }),
+    }
+    registerBrowserIpc(manager as never, guard as never)
+    const open = mockIpcMain.handlers.get('browser:openConversationLink')!
+    const sender = { sender: 'trusted' }
+    const address = 'https://example.org/family?lang=zh#account'
+    const parent = { isDestroyed: () => false } as BrowserWindow
+    vi.mocked(BrowserWindow.fromWebContents).mockReturnValue(parent)
+    const confirm = vi.mocked(dialog.showMessageBox)
+    expect(() => open({ sender: 'web-page' }, generation, address)).toThrow('untrusted')
+    expect(() => open(sender, generation - 1, address)).toThrow('工作空间')
+    for (const url of [
+      'file:///a',
+      'javascript:void(0)',
+      address + 'x'.repeat(32768),
+      'https://example.org/?token=test',
+      'https://example.org/logout?id_token_hint=test',
+      'https://example.org/#/logout?id_token_hint=test',
+      'https://example.org/#/auth?access_token=test&next=/home?page=1',
+      'https://example.org/oauth/callback',
+    ]) {
+      await expect(open(sender, generation, url)).rejects.toThrow()
+    }
+    for (const invalid of ['https://user:pass@example.org', 'not a url']) {
+      await expect(open(sender, generation, invalid)).rejects.toThrow(
+        '链接无效、过长或包含明文凭证，不能交给系统浏览器',
+      )
+    }
+    await expect(open(sender, generation, address, true)).rejects.toThrow()
+    expect(confirm).not.toHaveBeenCalled()
+    confirm.mockResolvedValueOnce({ response: 0, checkboxChecked: false })
+    await expect(open(sender, generation, address)).resolves.toBe(false)
+    expect(confirm).toHaveBeenCalledWith(
+      parent,
+      expect.objectContaining({
+        message: expect.stringContaining('example.org'),
+        detail: expect.stringContaining(address),
+        defaultId: 0,
+      }),
+    )
+    confirm.mockResolvedValue({ response: 1, checkboxChecked: false })
+    const pending = open(sender, generation, address)
+    generation++
+    await expect(pending).rejects.toThrow('变化')
+    expect(shell.openExternal).not.toHaveBeenCalled()
+    await expect(open(sender, generation, address)).resolves.toBe(true)
+    expect(shell.openExternal).toHaveBeenCalledExactlyOnceWith(address)
+    vi.mocked(shell.openExternal).mockRejectedValueOnce(Error('OS failure'))
+    await expect(open(sender, generation, address)).rejects.toThrow('无法打开系统浏览器')
+    expect(manager.createView).not.toHaveBeenCalled()
+    expect(manager.navigate).not.toHaveBeenCalled()
   })
 
   it('checks the trusted sender before allowing a page action or screenshot', () => {

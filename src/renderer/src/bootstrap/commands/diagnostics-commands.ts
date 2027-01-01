@@ -14,7 +14,7 @@ async function copyWorkspaceDiagnostics(): Promise<void> {
     const diagnostics = await window.cclinkStudio.workspaceState.diagnostics()
     const contextActionDiagnostics = useContextActionDiagnosticsStore.getState().events
     const text = `${formatWorkspaceDiagnosticsMarkdown(diagnostics)}${formatContextActionDiagnosticsMarkdown(contextActionDiagnostics)}`
-    await navigator.clipboard.writeText(text)
+    await copyTextToClipboard(text)
     showToast(`工作台状态诊断已复制 · ${diagnostics.workspaceCount} 个工作空间`, 'success')
   } catch (error) {
     showToast(

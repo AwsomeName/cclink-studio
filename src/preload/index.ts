@@ -265,6 +265,7 @@ const remoteApi: RemoteApiContract = {
   createFile: (request) => invokeIpcContract(remoteIpc.createFile, request),
   renameFile: (request) => invokeIpcContract(remoteIpc.renameFile, request),
   deleteFile: (request) => invokeIpcContract(remoteIpc.deleteFile, request),
+  conversationDrafts: (input) => invokeIpcContract(remoteIpc.conversationDrafts, input),
   getDraft: (input) => invokeIpcContract(remoteIpc.getDraft, input),
   saveDraft: (draft) => invokeIpcContract(remoteIpc.saveDraft, draft),
   deleteDraft: (input) => invokeIpcContract(remoteIpc.deleteDraft, input),

@@ -123,6 +123,8 @@ export interface GitTransferSnapshot {
   pendingRemoteUrl?: string
   previousSuccessAt?: string
   newCopy?: boolean
+  /** The checkout and sync target are usable, but the company copy needs a sync retry. */
+  companyImportError?: 'COMPANY_DATA_ERROR'
   diaryMapping?: { directory: string; timezone: string }
   /** Project sync: files left out of this round (too large, likely secrets, nested repositories). */
   skipped?: ProjectSyncSkippedFile[]

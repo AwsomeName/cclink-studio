@@ -185,6 +185,9 @@ export interface AgentPanelQuestionModel {
   error?: string | null
   replyText?: string
   onReplyInComposer?(): void
+  onSkip?(): void
+  skipped?: boolean
+  skipping?: boolean
   questions: Array<{
     id: string
     header?: string
@@ -1038,6 +1041,8 @@ function QuestionCard({
   const disabled = answered || ended || model.submitting || model.disabled
   // Only correlate events within this mounted card. Never log request IDs, labels or answers.
   const card = useId()
+  const skipped = answered && model.skipped
+  const canSkip = model.onSkip && !answered && !ended && fields.length > 0
   const activeMulti = !answered && !ended && fields.some(({ question }) => question.multiSelect)
   const checkedCount = fields.reduce(
     (count, field) => count + (field.question.multiSelect ? field.selected.length : 0),
@@ -1059,12 +1064,18 @@ function QuestionCard({
         data-question-card={activeMulti ? card : undefined}
         data-checked-count={activeMulti ? checkedCount : undefined}
       >
-        <strong>{model.title}</strong>
+        <strong>
+          {skipped
+            ? model.resolution === 'new_turn'
+              ? '已跳过 · 远端已开启新一轮'
+              : '已跳过'
+            : model.title}
+        </strong>
         {fields.map(({ field, question, options, selected, freeText, text }) => (
           <div key={field} className="agent-question-item">
             <span>{question.header || question.question}</span>
             {question.header ? <small>{question.question}</small> : null}
-            {options.length && question.multiSelect ? (
+            {skipped ? null : options.length && question.multiSelect ? (
               <span className="agent-question-options">
                 {options.map((option) => (
                   <label key={option.key}>
@@ -1105,7 +1116,7 @@ function QuestionCard({
                 ))}
               </select>
             ) : null}
-            {freeText && (
+            {freeText && !skipped && (
               <input
                 maxLength={model.maxAnswerLength}
                 disabled={disabled}
@@ -1122,27 +1133,47 @@ function QuestionCard({
             )}
           </div>
         ))}
-        <button
-          type="button"
-          disabled={unanswered.length > 0 || model.questions.length === 0 || disabled}
-          onClick={() =>
-            model.onSubmit(
-              Object.fromEntries(fields.map(({ question, values }) => [question.id, values])),
-            )
-          }
-        >
-          {answered
-            ? model.resolution === 'new_turn'
-              ? '已提交为新一轮消息'
-              : '已回答'
-            : ended
-              ? '问题已结束'
-              : model.submitting
-                ? '等待 Agent 确认…'
-                : model.status === 'expired'
-                  ? '提交答案并继续'
-                  : '提交回答'}
-        </button>
+        {!skipped && (
+          <div className="agent-question-actions">
+            <button
+              type="button"
+              disabled={unanswered.length > 0 || model.questions.length === 0 || disabled}
+              onClick={() =>
+                model.onSubmit(
+                  Object.fromEntries(fields.map(({ question, values }) => [question.id, values])),
+                )
+              }
+            >
+              {answered
+                ? model.resolution === 'new_turn'
+                  ? '已提交为新一轮消息'
+                  : '已回答'
+                : ended
+                  ? '问题已结束'
+                  : model.submitting && !model.skipping
+                    ? '等待 Agent 确认…'
+                    : model.status === 'expired'
+                      ? '提交答案并继续'
+                      : '提交回答'}
+            </button>
+            {canSkip && (
+              <>
+                <button
+                  type="button"
+                  className="agent-question-skip"
+                  disabled={disabled}
+                  onClick={model.onSkip}
+                  title="跳过本次提问，让 Agent 根据已有信息继续执行"
+                >
+                  {model.skipping ? '跳过中…' : '跳过'}
+                </button>
+                <span className="agent-question-hint" role="status">
+                  {model.skipping ? '等待 Agent 确认…' : '跳过不提交草稿'}
+                </span>
+              </>
+            )}
+          </div>
+        )}
         {/* Status changes must never insert a row above the option under the pointer. */}
         {model.status === 'expired' && !answered ? (
           <div className="agent-question-hint" role="status">
@@ -1153,7 +1184,7 @@ function QuestionCard({
             该问题已{model.status === 'cancelled' ? '取消' : '结束'}，请在下方消息框中继续对话。
           </div>
         ) : null}
-        {!answered && !ended && !model.submitting && unanswered.length > 0 ? (
+        {!canSkip && !answered && !ended && !model.submitting && unanswered.length > 0 ? (
           <div className="agent-question-hint" role="status">
             按选项回答时，请先完成：
             {unanswered.map(({ question }) => question.header || question.question).join('、')}

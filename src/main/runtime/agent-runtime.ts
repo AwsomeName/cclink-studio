@@ -149,7 +149,11 @@ export async function bootstrapAgentRuntime(runtime: CclinkStudioRuntimeState): 
             runtime.botSupervisor?.onRunStatus(run)
             runtime.sessionOpenCoordinator?.wake.run(run)
             runtime.sessionOpenCoordinator?.runChanged()
-            runtime.scheduledTaskService?.reminders?.notifications.run(run)
+            runtime.scheduledTaskService?.reminders?.notifications.run(
+              run,
+              run.status === 'succeeded' &&
+                !!runtime.sessionOpenCoordinator?.records.knownParent(run.conversationId),
+            )
             if (run.status !== 'running' && run.status !== 'cancelling') {
               runtime.productRuns?.releaseMirror(run.runId)
               runtime.toolHost?.finishRun(run.conversationId, run.runId)

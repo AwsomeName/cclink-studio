@@ -4,18 +4,26 @@ import { sidebarEntry, selectCapability } from './sidebar-entry-lib.mjs'
 // Build first; CCLINK_FIXED_SPACES_BUILD_ROOT can select an isolated electron-vite outDir.
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { mkdir, mkdtemp, readFile, readdir, realpath, rename, writeFile } from 'node:fs/promises'
+import {
+  mkdir,
+  rm,
+  copyFile,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rename,
+  writeFile,
+} from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron } from 'playwright-core'
 import electronPath from 'electron'
+import { seedWorkspaceProfile } from './smoke-workspace-profile.mjs'
 import { createFromTabMenu } from './tab-create-menu.mjs'
 
 const repository = resolve(import.meta.dirname, '..')
-const build = resolve(
-  repository,
-  process.env.CCLINK_FIXED_SPACES_BUILD_ROOT || '.cache/fixed-spaces-build',
-)
+const build = resolve(repository, process.env.CCLINK_FIXED_SPACES_BUILD_ROOT || 'out')
 const root = await realpath(await mkdtemp(join(homedir(), '.cclink-fixed-spaces-smoke-')))
 const fixture = createServer((_req, res) => {
   res.writeHead(200, { 'content-type': 'text/html;charset=utf-8' })
@@ -42,7 +50,8 @@ async function prepare(name, settings = {}) {
   await writeFile(
     join(userData, 'settings.json'),
     JSON.stringify({
-      componentSetupPageSeenVersion: 2,
+      componentSetupPageSeenVersion: 99,
+      browserAutomationMode: 'legacy-cdp',
       claudeRuntimeSource: 'system',
       ...settings,
     }),
@@ -66,6 +75,7 @@ async function launch(profile) {
     cwd: repository,
     env: {
       ...process.env,
+      HOME: profile.home,
       ELECTRON_RUN_AS_NODE: '',
       ELECTRON_RENDERER_URL: '',
       CCLINK_STUDIO_TEST_USER_DATA_PATH: profile.userData,
@@ -87,7 +97,7 @@ async function close() {
   app = null
 }
 async function company() {
-  await page.getByRole('button', { name: '公司经营', exact: true }).click()
+  await clickFixed('我的公司')
 }
 async function companySnapshot(path) {
   return page.evaluate(
@@ -109,12 +119,18 @@ async function switchTo(path) {
     .getByRole('button', { name: '关闭打开工作空间', exact: true })
     .waitFor({ state: 'hidden' })
 }
+async function pickCompany(path, label = '更换文件夹…') {
+  await app.evaluate(({ dialog }, path) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
+  }, path)
+  await page.getByRole('button', { name: label, exact: true }).click()
+}
 async function fixed() {
   return page.evaluate(() => window.cclinkStudio.workspaceState.getFixedSpaces())
 }
 async function clickFixed(role) {
   await page
-    .locator('.fixed-space-entries')
+    .locator('.project-strip-spaces')
     .getByRole('button', { name: role, exact: true })
     .click()
 }
@@ -133,12 +149,14 @@ try {
     lastWorkspacePath: landingProject,
   })
   await mkdir(landingProject)
+  await seedWorkspaceProfile(landingProfile.userData, landingProject)
   await launch(landingProfile)
   await page
     .locator('.status-bar-workspace')
     .filter({ hasText: '专项研发' })
     .waitFor({ state: 'attached' })
   await clickFixed('我的空间')
+  await page.getByRole('button', { name: '进入我的空间', exact: true }).click()
   await page.getByRole('heading', { name: '我的空间', exact: true }).waitFor()
   await page.getByRole('button', { name: /新建笔记/ }).waitFor()
   await until(
@@ -154,6 +172,7 @@ try {
   await close()
   const profile = await prepare('main', { startupWorkspaceTarget: 'resume', lastWorkspacePath: '' })
   await launch(profile)
+  await page.getByRole('button', { name: '进入我的空间', exact: true }).click()
   await page.getByRole('heading', { name: '我的空间', exact: true }).waitFor()
   await page.screenshot({ path: join(root, 'first-launch.png'), scale: 'css' })
   let bindings = await fixed()
@@ -191,15 +210,10 @@ try {
   await page.locator('.tiptap').filter({ hasText: 'FIXED-SPACES-NOTE' }).waitFor()
   pass('真实编辑器写入个人笔记并保存到独立个人目录')
   await clickFixed('我的公司')
-  await page.getByRole('dialog', { name: '连接已有公司，或开始新公司' }).waitFor()
-  assert.equal(
-    await page.locator('.fixed-space-entries [aria-current="page"]').innerText(),
-    '我的空间',
-  )
-  await page.getByLabel(/启用一份新公司/).check()
+  await page.getByRole('button', { name: '新建公司', exact: true }).click()
   await page.getByLabel('新公司名称').fill('固定入口验收公司')
-  await page.getByRole('button', { name: '启用新公司', exact: true }).click()
-  await page.getByRole('heading', { name: '公司总览', exact: true }).waitFor()
+  await page.getByRole('button', { name: '创建并打开', exact: true }).click()
+  await page.locator('.company-heading:visible').waitFor()
   bindings = await fixed()
   const oldCompany = bindings.company.workspacePath
   assert.notEqual(oldCompany, personal)
@@ -307,13 +321,12 @@ try {
   )
   await launch(profile)
   await page
-    .locator('.fixed-space-entries [aria-current="page"]')
+    .locator('.project-strip-spaces [aria-current="page"]')
     .filter({ hasText: '我的空间' })
     .waitFor()
   await clickFixed('我的公司')
-  await page.getByText('固定入口验收公司', { exact: true }).waitFor()
-  await page.getByRole('button', { name: '使用这份公司资料', exact: true }).click()
-  await page.getByRole('heading', { name: '公司总览', exact: true }).waitFor()
+  await pickCompany(oldCompany, '选择本机文件夹')
+  await page.locator('.company-heading:visible').waitFor()
   assert.deepEqual((await fixed()).company, bindings.company)
   assert.equal(
     await readFile(join(oldCompany, '.cclink-studio/project.json'), 'utf8'),
@@ -361,9 +374,9 @@ try {
   await mkdir(project)
   await switchTo(project)
   await company()
-  await page.getByRole('heading', { name: '公司总览', exact: true }).waitFor()
+  await page.locator('.company-heading:visible').waitFor()
   assert.equal(
-    await page.locator('.fixed-space-entries [aria-current="page"]').innerText(),
+    await page.locator('.project-strip-spaces [aria-current="page"]').innerText(),
     '我的公司',
   )
   await clickFixed('我的空间')
@@ -374,14 +387,14 @@ try {
     .click()
   await page.locator('.tiptap').filter({ hasText: 'FIXED-SPACES-NOTE' }).waitFor()
   await clickFixed('我的公司')
-  await page.getByRole('heading', { name: '公司总览', exact: true }).waitFor()
+  await page.locator('.company-heading:visible').waitFor()
   await close()
   await launch(profile)
   await page
-    .locator('.fixed-space-entries [aria-current="page"]')
+    .locator('.project-strip-spaces [aria-current="page"]')
     .filter({ hasText: '我的公司' })
     .waitFor()
-  await page.getByRole('heading', { name: '公司总览', exact: true }).waitFor()
+  await page.locator('.company-heading:visible').waitFor()
   assert.equal((await companySnapshot(oldCompany)).data.projects[0].id, businessId)
   await clickFixed('我的空间')
   await page.getByRole('heading', { name: '我的空间', exact: true }).waitFor()
@@ -396,16 +409,17 @@ try {
   await rename(oldCompany, oldCompany + '-relocated')
   await launch(profile)
   await clickFixed('我的公司')
-  await page.getByRole('heading', { name: '找回原公司资料', exact: true }).waitFor()
-  assert.equal(await page.getByRole('button', { name: '选择公司资料', exact: true }).count(), 1)
-  assert(await page.getByRole('button', { name: '选择公司资料', exact: true }).isDisabled())
+  await page.getByRole('button', { name: '重新选择文件夹' }).waitFor()
   await assert.rejects(readFile(join(oldCompany, '.cclink-studio/project.json')))
   await app.evaluate(({ dialog }, path) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
   }, oldCompany + '-relocated')
-  await page.getByRole('button', { name: '定位原目录／选择其他公司', exact: true }).click()
-  await page.getByRole('button', { name: '使用这份公司资料', exact: true }).click()
-  await page.getByRole('heading', { name: '公司总览', exact: true }).waitFor()
+  await page.getByRole('button', { name: '重新选择文件夹' }).click()
+  const proceed = page.getByRole('button', { name: '继续切换', exact: true })
+  const restored = page.locator('.company-heading:visible')
+  await proceed.or(restored).first().waitFor()
+  if (await proceed.isVisible()) await proceed.click()
+  await restored.waitFor()
   assert.equal((await fixed()).company.projectId, bindings.company.projectId)
   pass('原路径失效保留关联、拒绝空公司替代，定位原目录后接回同一身份')
   await clickFixed('我的空间')
@@ -425,7 +439,7 @@ try {
     'Home note save',
   )
   await clickFixed('我的公司')
-  await page.getByRole('heading', { name: '公司总览', exact: true }).waitFor()
+  await page.locator('.company-heading:visible').waitFor()
   const layoutResults = []
   for (const width of [1440, 1200, 900]) {
     await app.evaluate(
@@ -445,12 +459,12 @@ try {
             nav: document.querySelector('.activity-bar').getBoundingClientRect().width,
             sidebar: document.querySelector('.workspace-sidebar-shell').getBoundingClientRect()
               .width,
-            fixed: [...document.querySelectorAll('.fixed-space-entries button')].map((e) => ({
+            fixed: [...document.querySelectorAll('.project-strip-spaces button')].map((e) => ({
               text: e.innerText,
               left: e.getBoundingClientRect().left,
               right: e.getBoundingClientRect().right,
             })),
-            selected: document.querySelectorAll('.fixed-space-entries [aria-current="page"]')
+            selected: document.querySelectorAll('.project-strip-spaces [aria-current="page"]')
               .length,
           })),
         (value) => value.width === width && value.sidebar > 0,
@@ -493,7 +507,7 @@ try {
   await projectButton.click({ button: 'right' })
   await page.getByRole('menuitem', { name: /关闭项目/ }).click()
   await page
-    .locator('.fixed-space-entries [aria-current="page"]')
+    .locator('.project-strip-spaces [aria-current="page"]')
     .filter({ hasText: '我的空间' })
     .waitFor()
   pass('关闭最后一个普通空间回到我的空间，固定入口仍保留')
@@ -597,7 +611,7 @@ try {
   await close()
   const multi = await prepare('multiple')
   await launch(multi)
-  const companyPaths = [join(multi.home, '已有公司甲'), join(multi.home, '已有公司乙')]
+  const companyPaths = [join(multi.home, '归档目录'), join(multi.home, '工作目录')]
   for (const path of companyPaths) {
     await mkdir(path)
     await switchTo(path)
@@ -615,39 +629,20 @@ try {
   }
   await clickFixed('我的空间')
   await clickFixed('我的公司')
-  await page.locator('.fixed-space-dialog').getByText('已有公司甲', { exact: true }).waitFor()
-  await page.locator('.fixed-space-dialog').getByText('已有公司乙', { exact: true }).waitFor()
-  assert.equal(await page.locator('.fixed-space-candidates input:checked').count(), 0)
-  assert(await page.getByRole('button', { name: '选择公司资料', exact: true }).isDisabled())
-  await page.screenshot({ path: join(root, 'multiple-companies.png'), scale: 'css' })
-  await page.getByLabel(/已有公司乙/).check()
-  await page.getByRole('button', { name: '使用这份公司资料', exact: true }).click()
-  await page.getByRole('heading', { name: '公司总览', exact: true }).waitFor()
-  const beforeSwitch = await fixed()
-  await page.getByRole('button', { name: '关联设置', exact: true }).click()
-  await page.getByLabel(/已有公司甲/).check()
-  assert(await page.getByRole('button', { name: '使用这份公司资料', exact: true }).isDisabled())
-  await page.getByRole('checkbox').check()
-  await page.getByRole('button', { name: '使用这份公司资料', exact: true }).click()
-  await page.getByRole('heading', { name: '公司总览', exact: true }).waitFor()
-  assert.equal((await fixed()).company.workspacePath, companyPaths[0])
-  await page.locator(`.project-strip-item[data-project-path="${companyPaths[1]}"]`).click()
-  await page.getByRole('heading', { name: '公司总览', exact: true }).waitFor()
-  await selectCapability(page, '业务项目')
-  assert.equal(
-    await page.locator('.workspace-data-location').getAttribute('title'),
-    companyPaths[1],
-  )
+  await pickCompany(companyPaths[1], '选择本机文件夹')
+  await page.locator('.company-heading:visible').waitFor()
+  await page.locator('.company-actions').getByRole('button', { name: '项目设置' }).click()
+  await pickCompany(companyPaths[0])
+  await page
+    .locator(`.project-strip-space.active[data-project-path="${companyPaths[0]}"]`)
+    .waitFor()
+  await page.locator('.company-heading:visible').waitFor()
   assert.equal((await fixed()).company.workspacePath, companyPaths[0])
   assert.equal(
-    (await companySnapshot(companyPaths[1])).data.workspaceId,
-    beforeSwitch.company.projectId,
+    await page.locator(`.project-strip-item[data-project-path="${companyPaths[1]}"]`).count(),
+    0,
   )
-  pass('多公司不默认猜选，更换主公司需确认，旧公司历史Tab及页内导航保持原归属')
-
-  // Binding can succeed while activation fails. Repairing the original state must make retry work.
-  await clickFixed('我的公司')
-  await page.getByRole('heading', { name: '公司总览', exact: true }).waitFor()
+  pass('更换文件夹后移除原标签')
   const stateDir = join(companyPaths[1], '.cclink-studio/state')
   const originalStates = new Map()
   for (const file of await readdir(stateDir)) {
@@ -656,29 +651,18 @@ try {
     await writeFile(join(stateDir, file), '{isolated-corrupted-state')
   }
   assert(originalStates.size > 0)
-  await page.getByRole('button', { name: '关联设置', exact: true }).click()
-  await page.getByLabel(/已有公司乙/).check()
-  await page.getByRole('checkbox').check()
-  await page.getByRole('button', { name: '使用这份公司资料', exact: true }).click()
-  await page.locator('.fixed-space-dialog [role="alert"]').waitFor()
-  await page.getByRole('button', { name: '重试进入公司', exact: true }).waitFor()
-  await page.screenshot({ path: join(root, 'activation-failed.png'), scale: 'css' })
-  assert.equal((await fixed()).company.workspacePath, companyPaths[1])
-  assert.equal(
-    await page.locator('.workspace-data-location').getAttribute('title'),
-    companyPaths[0],
-  )
+  await page.locator('.company-actions').getByRole('button', { name: '项目设置' }).click()
+  await pickCompany(companyPaths[1])
+  await page.locator('.toast-error').waitFor()
+  assert.equal((await fixed()).company.workspacePath, companyPaths[0])
   for (const [file, bytes] of originalStates) await writeFile(join(stateDir, file), bytes)
-  await page.locator('.fixed-space-dialog footer .primary').click()
-  await page.locator('.fixed-space-dialog').waitFor({ state: 'hidden' })
-  await page.getByRole('heading', { name: '公司总览', exact: true }).waitFor()
-  assert.equal(
-    await page.locator('.workspace-data-location').getAttribute('title'),
-    companyPaths[1],
-  )
-  await page.screenshot({ path: join(root, 'activation-retried.png'), scale: 'css' })
-  pass('关联保存后进入失败保留原现场，修复原状态后可直接重试进入')
-
+  await pickCompany(companyPaths[1])
+  await page
+    .locator(`.project-strip-space.active[data-project-path="${companyPaths[1]}"]`)
+    .waitFor()
+  await page.locator('.company-heading:visible').waitFor()
+  assert.equal((await fixed()).company.workspacePath, companyPaths[1])
+  pass('激活失败保持原目录，修复后重新选择')
   // A restored company tab must never mistake a lost bound database for a new company.
   const boundDatabase = join(companyPaths[1], '.cclink-studio/company-workspace/company.sqlite')
   await close()
@@ -697,7 +681,8 @@ try {
     })
     let connectRejected = false
     try {
-      await window.cclinkStudio.workspaceState.connectCompanySpace({
+      await window.cclinkStudio.workspaceState.prepareCompanySpace({
+        expectedCompany: path,
         workspacePath: path,
         initializeName: '禁止空公司',
       })
@@ -712,19 +697,19 @@ try {
   assert.deepEqual(await readFile(boundDatabase + '.saved'), boundDatabaseBefore)
   await page.screenshot({ path: join(root, 'missing-company-database.png'), scale: 'css' })
   await clickFixed('我的公司')
-  await page.getByRole('heading', { name: '找回原公司资料', exact: true }).waitFor()
+  await page.getByRole('heading', { name: '原文件夹暂时不可用', exact: true }).waitFor()
   assert.equal(await page.getByRole('button', { name: '在原目录启用公司', exact: true }).count(), 0)
   await page.getByRole('button', { name: '返回我的空间', exact: true }).click()
-  await page.locator('.fixed-space-dialog').waitFor({ state: 'hidden' })
+  await page.locator('.company-folder-page').waitFor({ state: 'hidden' })
   assert.equal(
-    await page.locator('.fixed-space-entries [aria-current="page"]').innerText(),
+    await page.locator('.project-strip-spaces [aria-current="page"]').innerText(),
     '我的空间',
   )
   await close()
   await rename(boundDatabase + '.saved', boundDatabase)
   await launch(multi)
   await clickFixed('我的公司')
-  await page.getByRole('heading', { name: '公司总览', exact: true }).waitFor()
+  await page.locator('.company-heading:visible').waitFor()
   assert.deepEqual(await readFile(boundDatabase), boundDatabaseBefore)
   pass('重启恢复的公司库缺失时读写与接回均拒绝建空库，个人仍可用，恢复原库即可继续')
   assert.deepEqual(pageErrors, [])
@@ -733,11 +718,19 @@ try {
     await page.screenshot({ path: join(root, 'failure.png') }).catch(() => {})
   throw error
 } finally {
-  if (app) await close()
-  await new Promise((resolve) => fixture.close(resolve))
-  await writeFile(
-    join(root, 'results.json'),
-    JSON.stringify({ results, pageErrors, build }, null, 2),
-  )
-  console.log(`Evidence: ${root}`)
+  try {
+    if (app) await close()
+    const evidence = join(repository, '.cache/agent-artifacts/fixed-spaces')
+    await mkdir(evidence, { recursive: true })
+    for (const name of await readdir(root))
+      if (name.endsWith('.png')) await copyFile(join(root, name), join(evidence, name))
+    await writeFile(
+      join(evidence, 'results.json'),
+      JSON.stringify({ results, pageErrors, build }, null, 2),
+    )
+    console.log('Evidence', evidence)
+  } finally {
+    await new Promise((resolve) => fixture.close(resolve))
+    await rm(root, { recursive: true, force: true, maxRetries: 4 })
+  }
 }

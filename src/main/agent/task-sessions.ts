@@ -102,6 +102,37 @@ export class TaskSessions {
     this.affairPath = join(dirname(workPath), 'project-affair-sessions.json')
   }
 
+  // A preview must never trigger migration or rewrite either binding index.
+  async referencedConversationIds() {
+    const pending = this.writing
+    await pending
+    // Cached entries remain usable for recovery, but cannot prove absence when
+    // an index has become unreadable since it was loaded.
+    const [affairs, work] = await Promise.all([
+      readSessions(this.affairPath),
+      readSessions(this.workPath),
+    ])
+    if (pending !== this.writing) throw Error('交办索引正在更新，请重试')
+    if (
+      (this.affairs &&
+        Object.keys(this.affairs.tasks).length &&
+        !Object.keys(affairs.tasks).length) ||
+      (this.work && Object.keys(this.work.tasks).length && !Object.keys(work.tasks).length)
+    )
+      throw Error('任务索引暂不可用')
+    const entries = [
+      ...Object.values(affairs.tasks),
+      ...Object.values(this.affairs?.tasks ?? {}),
+      ...Object.values(this.work?.tasks ?? {}),
+      ...Object.values(work.tasks).filter(
+        (entry) => !affairs.imported || !isProjectAffairPath(entry.taskPath),
+      ),
+    ]
+    const ids = entries.flatMap((entry) => entry.conversationIds)
+    if (ids.some((id) => !id || typeof id !== 'string')) throw Error('任务索引会话编号无效')
+    return new Set(ids)
+  }
+
   private async loadAffairs() {
     const data = await readSessions(this.affairPath)
     if (data.imported) {

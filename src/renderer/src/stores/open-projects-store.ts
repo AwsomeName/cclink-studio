@@ -713,3 +713,32 @@ export function captureProjectOpening(key: string, expected: 'open' | 'closed' =
       : state.openProjectPaths.includes(key)
   }
 }
+
+// Undo restores only the affected tabs. Keep unrelated opens, closes and pin changes.
+export function captureCompanyTabs(paths: string[]) {
+  const before = useOpenProjectsStore.getState()
+  const order = workspaceKeys(before.openWorkspaceRefs)
+  return () => {
+    const state = useOpenProjectsStore.getState()
+    const local = [
+      ...new Set([
+        ...state.openProjectPaths,
+        ...paths.filter((p) => before.openProjectPaths.includes(p)),
+      ]),
+    ]
+    const keys = workspaceKeys(state.openWorkspaceRefs).filter((k) => !paths.includes(k))
+    for (const key of order.filter((k) => paths.includes(k))) {
+      const successor = order.slice(order.indexOf(key) + 1).find((k) => keys.includes(k))
+      keys.splice(successor ? keys.indexOf(successor) : keys.length, 0, key)
+    }
+    useOpenProjectsStore.setState({
+      ...workspaceLists(local, state.openRemoteWorkspaceRefs, keys),
+      pinnedWorkspaceKeys: [
+        ...state.pinnedWorkspaceKeys.filter((k) => !paths.includes(k)),
+        ...before.pinnedWorkspaceKeys.filter((k) => paths.includes(k)),
+      ],
+      closedAt: recentClosures(state.closedAt, local),
+    })
+    persistOpenProjects()
+  }
+}

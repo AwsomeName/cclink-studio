@@ -42,6 +42,7 @@ export const browserApi: BrowserApiContract = {
   goForward: (tabId) => invokeIpcContract(browserIpc.goForward, tabId),
   reload: (tabId) => invokeIpcContract(browserIpc.reload, tabId),
   clearCacheAndReload: (tabId) => invokeIpcContract(browserIpc.clearCacheAndReload, tabId),
+  openConversationLink: (url) => invokeIpcContract(browserIpc.openConversationLink, url),
   pageAction: (tabId, action) => invokeIpcContract(browserIpc.pageAction, tabId, action),
   previewScreenshot: (tabId, scope) =>
     invokeIpcContract(browserIpc.previewScreenshot, tabId, scope),

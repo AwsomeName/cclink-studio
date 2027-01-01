@@ -28,10 +28,29 @@ describe('web page actions', () => {
     'about:blank',
     'bad input',
   ])('refuses private or non-web target %s', (url) => expect(() => pageAddress(url)).toThrow())
-  it.each(['?token=test', '#access_token=test', '?code=123', '/oauth/callback', '?sessionId=test'])(
-    'does not hand a sensitive address to another application %s',
-    (part) => expect(() => pageAddress('https://example.com' + part, true)).toThrow(),
+  it.each([
+    '?token=test',
+    '#access_token=test',
+    '?code=123',
+    '/oauth/callback',
+    '?sessionId=test',
+    '?session_id=test',
+    '?client_secret=test',
+    '?id_token_hint=test',
+    '#/logout?id_token_hint=test',
+    '#access_token=test&next=/home?view=1',
+    '#/account?code=test&next=/home?view=1',
+  ])('does not hand a sensitive address to another application %s', (part) =>
+    expect(() => pageAddress('https://example.com' + part, true)).toThrow(),
   )
+  it('allows a token type without any credential value', () => {
+    const url = 'https://example.org/?token_type=Bearer'
+    expect(pageAddress(url, true).href).toBe(url)
+  })
+  it('preserves ordinary hash routes with a nested return path', () => {
+    const url = 'https://example.org/#/family?next=/home?view=1&lang=zh'
+    expect(pageAddress(url, true).href).toBe(url)
+  })
   it('preserves the full committed address for explicit copy', () =>
     expect(pageAddress('https://example.com/?q=a#b').href).toBe('https://example.com/?q=a#b'))
   it('checks consent and rechecks document identity', async () => {

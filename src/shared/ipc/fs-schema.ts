@@ -177,6 +177,8 @@ export const fsScopedPathSchema = z
   })
   .strict()
 
+export const clipboardTextSchema = z.string().max(16 * 1024 * 1024)
+
 export const clipboardTargetSchema = z
   .object({
     targetWorkspacePath: fsPathSchema,

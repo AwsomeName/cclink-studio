@@ -5,11 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { callAiJson, parseAiJson } from './ai-json'
 import { parseArxivAtom } from './frontier-sources'
 import { buildReport, renderMarkdown } from './report-markdown'
-import {
-  WebSearchError,
-  WebSearchService,
-  DEFAULT_WEB_SEARCH_SETTINGS,
-} from '../web-search/web-search-service'
+import { WebSearchService, DEFAULT_WEB_SEARCH_SETTINGS } from '../web-search/web-search-service'
 import { DEFAULT_POLICY } from '../../shared/web-search/web-search-types'
 import { studioReadiness } from './search-providers'
 import { TechDailyService } from './techdaily-service'
@@ -222,71 +218,121 @@ taste:
     expect((await daily.getStatus(input)).callsToday).toBe(2)
   })
 
-  it.each(['manual', 'scheduled'] as const)(
-    'keeps %s generation DeepSeek-only without YAML',
+  const studio = async (strategy: 'priority' | 'parallel') => {
+    const upstream = vi.fn(async (endpoint: string, init: RequestInit) => {
+      const input = JSON.parse(String(init.body))
+      const hit = {
+        url: 'https://n.com/2026/11-25/' + encodeURIComponent(input.query ?? 'test'),
+        title: (input.query ?? 'q') + ' 消息',
+        snippet: '摘要',
+      }
+      if (endpoint.includes('you.com'))
+        return Response.json({
+          id: 1,
+          result: {
+            structuredContent: {
+              results: { web: [hit] },
+              output: { contents: { full_page: { markdown: 'ok' } } },
+            },
+          },
+        })
+      const results = Array.from({ length: 6 }, (_, index) => ({
+        ...hit,
+        url: hit.url + '-' + index,
+        title: hit.title + index,
+      }))
+      return Response.json(input.url ? { content: '原文正文' } : { results })
+    })
+    const web = new WebSearchService({
+      statePath: join(data, 'web.json'),
+      resolveAgentKey: () => 'test-key',
+      resolveOwnKey: () => null,
+      fetch: upstream as unknown as typeof fetch,
+    })
+    await web.load()
+    await web.provider({ action: 'verify', id: 'you', keyless: true })
+    await web.verify({
+      ...DEFAULT_WEB_SEARCH_SETTINGS,
+      policy: { ...DEFAULT_POLICY, strategy },
+    })
+    upstream.mockClear()
+    return {
+      web,
+      upstream,
+      webSearch: {
+        search: web.search.bind(web),
+        readiness: () => studioReadiness(web.getStatus()),
+      },
+    }
+  }
+
+  it.each(['manual', 'scheduled', 'catch-up'] as const)(
+    'runs %s generation without YAML through the free-first Studio route',
     async (trigger) => {
       await rm(join(root, '科技日报/设置.yaml'))
-      const search = vi.fn(async () => {
-        throw new WebSearchError('LIMIT_REACHED', 'cap')
+      const { webSearch, upstream } = await studio('priority')
+      const daily = make(async () => '', 0, { webSearch })
+      const input = { workspacePath: root }
+      expect(await daily.getStatus(input)).toMatchObject({
+        provider: 'web_search',
+        providers: { web_search: { ready: true, route: 'You.com → DeepSeek' } },
       })
-      const daily = make(async () => '', 0, {
-        webSearch: { readiness: () => ({ ready: true }), search },
-      })
-      if (trigger === 'manual') await daily.generate({ workspacePath: root, overwrite: false })
+      if (trigger === 'manual') await daily.generate({ ...input, overwrite: false })
       else await daily.autoGenerate(trigger)
-      await settle(daily)
-      expect(search).toHaveBeenCalledExactlyOnceWith(
-        expect.anything(),
-        expect.objectContaining({ choice: { strategy: 'single', providers: ['deepseek'] } }),
+      const run = await settle(daily)
+      expect(run.trigger).toBe(trigger)
+      expect(upstream).toHaveBeenCalledTimes(54)
+      expect(new Set(upstream.mock.calls.map(([url]) => url))).toEqual(
+        new Set(['https://api.you.com/mcp/free']),
       )
     },
   )
 
-  it.each(['budget', 'abort'] as const)(
+  it('uses the latest Studio policy for legacy trials without broadcasting or escaping single mode', async () => {
+    const file = join(root, '科技日报/设置.yaml')
+    await writeFile(file, 'search_provider: deepseek\n' + (await readFile(file, 'utf8')))
+    const { web, upstream, webSearch } = await studio('parallel')
+    const daily = make(async () => '', 0, { webSearch })
+    const input = { workspacePath: root }
+    const hosts = () => upstream.mock.calls.map(([url]) => new URL(url).hostname)
+    await daily.collect(input)
+    expect(hosts()).toEqual(['api.you.com', 'api.you.com'])
+
+    await web.saveSettings({
+      ...DEFAULT_WEB_SEARCH_SETTINGS,
+      enabled: true,
+      policy: { ...DEFAULT_POLICY, order: ['deepseek', 'you', 'exa', 'tavily', 'doubao'] },
+    })
+    upstream.mockClear()
+    expect((await daily.getStatus(input)).providers.web_search.route).toBe('DeepSeek → You.com')
+    await daily.collect(input)
+    expect(hosts()).toEqual(['api.deepseek.com', 'api.deepseek.com'])
+
+    await web.saveSettings({
+      ...DEFAULT_WEB_SEARCH_SETTINGS,
+      enabled: true,
+      policy: { ...DEFAULT_POLICY, strategy: 'single', single: 'you' },
+    })
+    upstream.mockClear()
+    upstream.mockResolvedValueOnce(new Response('', { status: 429 }))
+    await daily.collect(input)
+    expect(hosts()).toEqual(['api.you.com'])
+    expect(await daily.getStatus(input)).toMatchObject({
+      ready: false,
+      reason: expect.stringContaining('You.com HTTP 429'),
+    })
+  })
+
+  it.each(['budget', 'abort', 'legacy'] as const)(
     'shares real Studio search and page attempts across the run (%s)',
     async (scenario) => {
       const file = join(root, '科技日报/设置.yaml')
+      const provider = scenario === 'legacy' ? 'deepseek' : 'web_search'
       await writeFile(
         file,
-        'search_provider: web_search\ndaily_call_limit: 4\n' + (await readFile(file, 'utf8')),
+        'search_provider: ' + provider + '\ndaily_call_limit: 4\n' + (await readFile(file, 'utf8')),
       )
-      const upstream = vi.fn(async (endpoint: string, init: RequestInit) => {
-        const input = JSON.parse(String(init.body))
-        const hit = {
-          url: 'https://n.com/2026/11-25/' + encodeURIComponent(input.query ?? 'test'),
-          title: (input.query ?? 'q') + ' 消息',
-          snippet: '摘要',
-        }
-        if (endpoint.includes('you.com'))
-          return Response.json({
-            id: 1,
-            result: {
-              structuredContent: {
-                results: { web: [hit] },
-                output: { contents: { full_page: { markdown: 'ok' } } },
-              },
-            },
-          })
-        const results = Array.from({ length: 6 }, (_, index) => ({
-          ...hit,
-          url: hit.url + '-' + index,
-          title: hit.title + index,
-        }))
-        return Response.json(input.url ? { content: '原文正文' } : { results })
-      })
-      const web = new WebSearchService({
-        statePath: join(data, 'web.json'),
-        resolveAgentKey: () => 'test-key',
-        resolveOwnKey: () => null,
-        fetch: upstream as unknown as typeof fetch,
-      })
-      await web.load()
-      await web.provider({ action: 'verify', id: 'you', keyless: true })
-      await web.verify({
-        ...DEFAULT_WEB_SEARCH_SETTINGS,
-        policy: { ...DEFAULT_POLICY, strategy: 'parallel' },
-      })
-      upstream.mockClear()
+      const { web, upstream, webSearch } = await studio('parallel')
       upstream.mockResolvedValueOnce(new Response('', { status: 429 }))
       let pageSignal: AbortSignal | undefined
       const ai = vi.fn(async (purpose: string, prompt: string) => {
@@ -310,10 +356,7 @@ taste:
         })
       })
       const daily = make(ai, 2, {
-        webSearch: {
-          search: (input, options) => web.search(input, options),
-          readiness: (id) => studioReadiness(id, web.getStatus()),
-        },
+        webSearch,
         fetchPage: async (url, options) => {
           pageSignal = options.signal
           if (scenario === 'abort')
@@ -335,7 +378,10 @@ taste:
         'api.deepseek.com',
         'api.deepseek.com',
       ])
-      expect((await daily.getStatus({ workspacePath: root })).callsToday).toBe(4)
+      const status = await daily.getStatus({ workspacePath: root })
+      expect(status).toMatchObject({ provider: 'web_search', callsToday: 4 })
+      expect(status.providers.web_search.route).toContain('DeepSeek · 跳过 You.com HTTP 429')
+      expect(await readFile(file, 'utf8')).toContain('search_provider: ' + provider)
       expect(web.getStatus().usage.bySourceAndProvider?.techdaily).toEqual({
         you: { search: 1, fetch: 0 },
         deepseek: { search: 2, fetch: 1 },

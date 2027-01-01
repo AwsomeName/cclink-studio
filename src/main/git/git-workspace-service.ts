@@ -529,7 +529,9 @@ export class GitWorkspaceService {
         conflicts: result.conflictFiles?.length || (result.conflict ? 1 : undefined),
         pendingDeletions: result.pendingDeletions?.length || undefined,
       }
-      if (raw.stop) draft.outcome = 'stopped'
+      if (result.companyImportError)
+        Object.assign(draft, { outcome: 'failed', reasonCode: result.companyImportError })
+      else if (raw.stop) draft.outcome = 'stopped'
       else if (result.pendingDeletions?.length)
         Object.assign(draft, { outcome: 'paused', reasonCode: 'DELETION_LIMIT' })
       else if (result.conflict || result.conflictFiles?.length)
@@ -1578,6 +1580,23 @@ export class GitWorkspaceService {
         PROJECT_SYNC_SECTION,
         synced,
       )
+      // The clone is already complete. Company records can be retried by the
+      // normal project sync (beforeCommit imports the tree before exporting).
+      try {
+        const hooks = await this.options.projectHooks?.(result.workspacePath)
+        await hooks?.afterUpdate?.(
+          async (args, cwd = result.workspacePath) =>
+            (await this.transferRunner.run(cwd, ['--literal-pathspecs', ...args])).stdout,
+          '',
+          result.head,
+        )
+      } catch {
+        const failed = { ...synced, companyImportError: 'COMPANY_DATA_ERROR' as const }
+        await this.workspaceStateService
+          .setSection(result.workspacePath, PROJECT_SYNC_SECTION, failed)
+          .catch(() => console.warn('[ProjectSync] 公司资料导入失败，未能保存异常状态'))
+        return failed
+      }
       return synced
     } finally {
       this.activeOperations.delete(key)

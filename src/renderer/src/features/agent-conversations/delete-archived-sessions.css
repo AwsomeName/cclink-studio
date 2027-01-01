@@ -1,0 +1,66 @@
+.archive-delete-strip {
+  display: flex;
+  flex-shrink: 0;
+  justify-content: flex-end;
+  margin: 4px 10px;
+}
+.project-sessions-dock .archive-delete-strip button,
+.archive-delete-strip button,
+.archive-delete-summary button {
+  font: inherit;
+  font-size: 12px;
+  color: var(--text-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: transparent;
+  padding: 3px 6px;
+  cursor: pointer;
+}
+.archive-delete-strip button:disabled {
+  opacity: 0.55;
+  pointer-events: none;
+}
+.archive-delete-strip button:hover {
+  color: var(--error, #d64545);
+  border-color: currentColor;
+}
+.archive-delete-dialog:not([open]) {
+  display: none;
+}
+.archive-delete-dialog {
+  margin: auto;
+  overflow-wrap: anywhere;
+}
+.archive-delete-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.35);
+}
+.archive-delete-dialog ul {
+  flex: 0 1 auto;
+  min-height: 54px;
+}
+.archive-delete-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 0;
+}
+.archive-delete-summary button {
+  color: var(--accent);
+  border: none;
+}
+.archive-delete-dialog details {
+  max-height: 96px;
+  overflow: auto;
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.archive-delete-dialog summary {
+  cursor: pointer;
+}
+.archive-delete-dialog .archive-delete-confirm {
+  background: #b32c34;
+  border-color: #b32c34;
+  color: white;
+}

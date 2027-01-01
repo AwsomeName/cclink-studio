@@ -32,6 +32,7 @@ import {
   type CodexHostStreamDecision,
 } from './codexhost-stream-events'
 import { CodexHostRetry } from './codexhost-retry'
+import type { CodexHostSessionNotifications } from './codexhost-session-notifications'
 import { sessionKey } from './codexhost-session-key'
 import type { ParsedNewSessionAction } from '../agent-core/backends/session-open-protocol'
 import type { PermissionMode } from '../../shared/settings-constants'
@@ -145,6 +146,7 @@ const ELSEWHERE_MS = 30 * 60_000
 const CONFINED_MODES = new Set([':read-only', ':workspace'])
 
 export interface CodexHostSessionServiceOptions {
+  notifications?: CodexHostSessionNotifications
   bindTerminalMounts?: (keys: string[], conversationId: string, ref: RemoteWorkspaceRef) => void
   terminalContext?: (
     keys: string[],
@@ -279,6 +281,7 @@ interface SessionRuntime {
   automaticTurn?: OwnedTurn
   approval?: CodexHostSessionView['approval']
   refresh?: ReturnType<typeof setTimeout>
+  notificationRevision?: number
   retrying?: boolean
   recovery?: { key: string; reads: number }
   refreshRevision: number
@@ -1067,6 +1070,7 @@ export class CodexHostSessionService {
    * the others (§7).
    */
   watch(machineIds: string[], refs?: RemoteWorkspaceRef[]): void {
+    if (refs) this.options.notifications?.setOpen(refs)
     if (refs)
       this.directory.keepOpen(refs.map((ref) => ({ machineId: ref.endpointId, path: ref.path })))
     this.watchedMachines.clear()
@@ -1270,6 +1274,7 @@ export class CodexHostSessionService {
   async createSession(
     input: {
       capability?: CapabilityBinding
+      studioDelegation?: true
       delegatedMode?: PermissionMode
       onAccepted?: () => void
       check?: (sessionId?: string) => void
@@ -1407,6 +1412,7 @@ export class CodexHostSessionService {
     this.options.store.upsert(session)
     this.options.store.annotate(sessionKey(session), {
       seenTurnId: '',
+      ...(input.studioDelegation && { studioDelegated: true as const }),
       ...(dailyReport ? { annotation: 'studio:daily-report' } : {}),
       ...(home ? { participation: 'home' as const } : {}),
     })
@@ -2855,9 +2861,9 @@ export class CodexHostSessionService {
           }
         : {}),
     }
-    const seenTurnId = this.options.store.withNotes(session).seenTurnId
-    return {
-      session: seenTurnId !== undefined ? { ...session, seenTurnId } : session,
+    const noted = this.options.store.withNotes(session)
+    const view: CodexHostSessionView = {
+      session: noted,
       link,
       epoch,
       ...(projected.effectiveModel ? { effectiveModel: projected.effectiveModel } : {}),
@@ -2877,6 +2883,33 @@ export class CodexHostSessionService {
         : projected.interactions,
       ...(projected.activeTurnId ? { activeTurnId: projected.activeTurnId } : {}),
     }
+    if (!stale() && this.options.notifications && epoch) {
+      try {
+        if (!this.options.store.isHidden(key) && !this.isUpgradableHome(key)) {
+          this.options.notifications.observe(
+            { ...view, session: { ...view.session, id: key } },
+            epoch,
+            automatic,
+          )
+        }
+      } catch {
+        recordMainDiagnosticLog('warn', ['[CodexHost] 会话通知处理失败'])
+      }
+      // A later committed read supersedes a notification-only timer, never an approval retry.
+      if (
+        runtime.refresh &&
+        runtime.notificationRevision === refreshRevision &&
+        runtime.refreshRevision === refreshRevision &&
+        !runtime.retrying &&
+        !runtime.recovery &&
+        (automatic || (!runtime.automaticTurn && this.options.permissionMode?.() !== 'full'))
+      ) {
+        clearTimeout(runtime.refresh)
+        runtime.refresh = undefined
+        runtime.notificationRevision = undefined
+      }
+    }
+    return view
   }
 
   /** Studio-side bookkeeping only: the Thread keeps its own title and stays on that computer. */
@@ -3110,12 +3143,25 @@ export class CodexHostSessionService {
     if (!interaction || !interaction.epoch || (input.epoch && input.epoch !== interaction.epoch)) {
       throw new CodexHostSessionError('STALE', '这条审批已经处理或失效')
     }
+    // A delayed question reply must never become an approval, even when the
+    // replacement advertises an action with the same name ("answer").
+    if (input.answers !== undefined || input.questionTurnId !== undefined) {
+      if (
+        !interaction.questions ||
+        input.actionId !== 'answer' ||
+        !input.epoch ||
+        interaction.turnId !== input.questionTurnId
+      )
+        throw new CodexHostSessionError('STALE', '提问已变化，请刷新后重试')
+    }
     if (!interaction.questions && view.approval?.mode === 'full' && !view.approval.protected)
       throw new CodexHostSessionError('STALE', '完全访问下的请求由主进程处理')
     const automatic = runtime.automaticTurn?.replies.get(input.requestId)
     if (automatic && (await automatic.result))
       throw new CodexHostSessionError('STALE', '这条审批已经处理或失效')
-    const action = interaction.actions.find((item) => item.id === input.actionId)
+    const action = interaction.questions
+      ? undefined
+      : interaction.actions.find((item) => item.id === input.actionId)
     let result: Record<string, unknown>
     if (interaction.questions) {
       const answers = input.answers
@@ -4530,7 +4576,31 @@ export class CodexHostSessionService {
             if (this.rememberPendingFollowUp(machineId, threadId, 'unlinked'))
               noteMethod = 'codexhost/thread/tree/changed'
           }
-          this.schedulePendingRead(sessionKey(row), undefined, covered)
+          const id = sessionKey(row)
+          const observer = this.options.notifications
+          const open = observer?.isOpen(row)
+          const started = method === 'turn/start' || method === 'turn/started'
+          if (
+            open &&
+            decision.turnId &&
+            link.cursor?.epoch &&
+            (started || method === 'turn/completed' || method === 'turn/failed')
+          )
+            observer?.liveTurn(id, link.cursor.epoch, decision.turnId)
+          const notify = open && !started && (isApprovalEvent || method?.startsWith('turn/'))
+          const runtime = this.runtimes.get(id)
+          const onlyNotify =
+            notify &&
+            !covered &&
+            !runtime?.automaticTurn &&
+            !runtime?.hasPendingWork &&
+            !runtime?.stopping.size
+          this.schedulePendingRead(id, machineId, covered || notify)
+          if (onlyNotify) {
+            const scheduled = this.runtimes.get(id)
+            if (scheduled && !scheduled.retrying)
+              scheduled.notificationRevision = scheduled.refreshRevision
+          }
         }
     }
     // Other clients' Threads may be new here, or may have moved in the list.

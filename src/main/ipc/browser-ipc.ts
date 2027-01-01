@@ -1,6 +1,7 @@
 import { workspaceRefKey } from '../../shared/workspace-ref'
 import { readImageForClipboard } from '../browser/browser-image-file'
-import { dialog, type IpcMainInvokeEvent } from 'electron'
+import { sharePageAddress } from '../browser/browser-page-actions'
+import { BrowserWindow, dialog, type IpcMainInvokeEvent } from 'electron'
 import type { BrowserManager } from '../browser/browser-manager'
 import type { BrowserInstanceStore } from '../persistence/browser-instance-store'
 import { browserIpcEvents } from '../../shared/ipc/browser'
@@ -14,6 +15,7 @@ import type { BrowserTaskRuntime } from '../browser/browser-task-runtime'
 import type { BrowserDownloadStore } from '../browser/browser-download-store'
 import type { PlaywrightBridge } from '../playwright/playwright-bridge'
 import {
+  captureForegroundWorkspace,
   registerTrustedIpcContract,
   registerTrustedIpcListener,
   type TrustedRendererGuard,
@@ -142,6 +144,14 @@ export function registerBrowserIpc(
 
   handle(browserIpcContracts.clearCacheAndReload, (_event, tabId) => {
     return browserManager.clearCacheAndReload(tabId)
+  })
+
+  // A message link has no Browser view. Never navigate one to obtain its address.
+  handle(browserIpcContracts.openConversationLink, (event, url) => {
+    const parent = BrowserWindow.fromWebContents(event.sender)
+    if (!parent || parent.isDestroyed()) throw Error('会话窗口已关闭')
+    const current = captureForegroundWorkspace(trustedRendererGuard, event)
+    return sharePageAddress(parent, url, true, () => !parent.isDestroyed() && current())
   })
 
   handle(browserIpcContracts.pageAction, (event, tabId, action) =>

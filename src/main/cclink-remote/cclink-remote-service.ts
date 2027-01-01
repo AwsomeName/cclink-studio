@@ -1,3 +1,4 @@
+import { isBoundedIpcEventString } from '../../shared/ipc/event-payload'
 import {
   originalCapabilityPrompt,
   type CapabilityBinding,
@@ -13,6 +14,7 @@ import {
   type PromptSuggestionTarget,
 } from '../agent-core/backends/prompt-suggestion'
 import {
+  findReplyableRemoteQuestion,
   remoteAgentComposerKey,
   remoteSessionRef,
   sessionMatchesRemoteWorkspace,
@@ -56,6 +58,7 @@ import {
   normalizeCclinkRemoteImageUrls,
 } from '../../shared/cclink'
 import type {
+  CclinkQuestionAnswerInput,
   CclinkImageUploadProgress,
   CclinkSetupCode,
   CclinkRealtimeEvent,
@@ -813,8 +816,14 @@ export class CclinkRemoteService implements RemoteProvider {
     terminalKeys?: string[],
     submissionId?: string,
     dailyReport = false,
-  ): Promise<{ success: boolean; error?: string; remoteError?: RemoteError }> {
+  ): Promise<{
+    success: boolean
+    error?: string
+    deliveryUnknown?: boolean
+    remoteError?: RemoteError
+  }> {
     let uploadController: AbortController | null = null
+    let deliveryUnknown = false
     let ownsSubmissionLock = false
     try {
       const session = this.sessions.get(sessionId)
@@ -985,6 +994,7 @@ export class CclinkRemoteService implements RemoteProvider {
         await this.requestRouter.send(ref.endpointId, message)
       } catch (error) {
         if (!accepted) {
+          deliveryUnknown = true
           if (dailyReport && !(error instanceof CclinkRequestError))
             throw new CclinkRequestError(
               '远端消息送达状态未知',
@@ -1036,6 +1046,7 @@ export class CclinkRemoteService implements RemoteProvider {
       return {
         success: false,
         error: errorMessage,
+        ...(deliveryUnknown && !dailyReport ? { deliveryUnknown: true } : {}),
         ...(dailyReport && error instanceof CclinkRequestError
           ? { remoteError: error.remoteError }
           : {}),
@@ -1374,13 +1385,7 @@ export class CclinkRemoteService implements RemoteProvider {
   }
 
   async answerQuestion(
-    input: {
-      ref: RemoteWorkspaceRef
-      sessionId: string
-      requestId: string
-      toolUseId: string
-      answers: Record<string, string>
-    },
+    input: CclinkQuestionAnswerInput,
     stillAuthorized?: () => boolean,
   ): Promise<{ success: boolean; error?: string }> {
     let awaitingAnswerAck = false
@@ -1391,6 +1396,20 @@ export class CclinkRemoteService implements RemoteProvider {
       if (stillAuthorized && !stillAuthorized())
         return { success: false, error: '本轮自动应答授权已失效' }
       const question = this.findPendingQuestion(input.sessionId, input.toolUseId, input.requestId)
+      // Recheck after the online and capability awaits. Ordinary replies may
+      // resume expired questions as a new turn, but skipping targets only a live one.
+      const active = this.activeAgentRequests.get(input.sessionId)
+      if (
+        input.currentTurnOnly &&
+        (question.status === 'expired' ||
+          this.sessions.get(input.sessionId)?.status !== 'active' ||
+          active?.stopping ||
+          (active &&
+            active.requestId !== question.requestId &&
+            active.requestId !== question.traceId) ||
+          findReplyableRemoteQuestion(this.messages.get(input.sessionId) ?? []) !== question)
+      )
+        throw new Error('当前已不在等待该问题，未发送跳过指令')
       const normalizedAnswers = Object.fromEntries(
         question.questions.map((item) => {
           const answer = input.answers[item.question] ?? input.answers[item.id]
@@ -3016,6 +3035,10 @@ export class CclinkRemoteService implements RemoteProvider {
           id: `remote-question-${event.tool_use_id || event.msg_id}`,
           timestamp: nowSeconds(),
           requestId: event.request_id,
+          ...(isBoundedIpcEventString(message.trace_id, 512) &&
+          message.trace_id !== event.request_id
+            ? { traceId: message.trace_id }
+            : {}),
           toolUseId: event.tool_use_id,
           questions,
         }

@@ -25,6 +25,7 @@ import { isAbsolute, join } from 'node:path'
 import { isMissingFileError } from './workspace-state-storage'
 import type { WorkspaceBriefSnapshot } from '../../shared/workspace-brief'
 import type {
+  ArchivedConversationInfo,
   DefaultWorkspaceResult,
   SavedConversationVersion,
   WorkspaceStateSnapshot,
@@ -158,6 +159,17 @@ export function registerWorkspaceStateIpc(
       throw new Error('工作空间状态只能访问当前项目或主进程已授权的项目')
     }
   }
+  registerTrustedIpcContract(
+    workspaceStateIpcContracts.inspectArchived,
+    trustedRendererGuard,
+    async (event, generation, owner, ids): Promise<ArchivedConversationInfo[]> => {
+      const activation = workspaceStateService.getActivation()
+      if (activation.ref.kind !== 'local' || activation.generation !== generation)
+        throw Error('项目已切换')
+      assertWorkspaceAccess(event.sender.id, activation.ref.path)
+      return workspaceStateService.inspectArchived(activation, owner, [...new Set(ids)])
+    },
+  )
   async function runDraft<T>(
     sender: WebContents,
     id: string,
@@ -525,15 +537,13 @@ export function registerWorkspaceStateIpc(
     },
   )
   registerTrustedIpcContract(
-    workspaceStateIpcContracts.listCompanySpaces,
+    workspaceStateIpcContracts.saveCompanyGit,
     trustedRendererGuard,
-    async (event) => {
-      const candidates = await workspaceStateService.listCompanySpaces()
-      grant(
-        event.sender,
-        candidates.map((item) => item.workspacePath),
+    async (event, path, policy) => {
+      assertWorkspaceAccess(event.sender.id, path)
+      return workspaceStateService.updateCompanyGit(path, policy, () =>
+        assertWorkspaceAccess(event.sender.id, path),
       )
-      return candidates
     },
   )
   registerTrustedIpcContract(
@@ -551,15 +561,21 @@ export function registerWorkspaceStateIpc(
     trustedRendererGuard,
     async (event, path) => {
       assertWorkspaceAccess(event.sender.id, path)
-      return workspaceStateService.inspectCompanySpace(path)
+      return workspaceStateService.inspectCompanySpace(path, (root) =>
+        assertWorkspaceAccess(event.sender.id, root),
+      )
     },
   )
+  const preparedCompany = new WeakMap<
+    WebContents,
+    { workspacePath: string; projectId: string; previous: string | null }
+  >()
   registerTrustedIpcContract(
-    workspaceStateIpcContracts.connectCompanySpace,
+    workspaceStateIpcContracts.prepareCompanySpace,
     trustedRendererGuard,
     async (event, input) => {
       if (input.workspacePath) assertWorkspaceAccess(event.sender.id, input.workspacePath)
-      const fixed = await workspaceStateService.connectCompanySpace(
+      const fixed = await workspaceStateService.prepareCompanySpace(
         input,
         async (target, name) => {
           const service = getCompanyService?.()
@@ -568,12 +584,8 @@ export function registerWorkspaceStateIpc(
         },
         (root) => assertWorkspaceAccess(event.sender.id, root),
       )
-      grant(
-        event.sender,
-        [fixed.personal?.workspacePath, fixed.company?.workspacePath].filter(
-          (path): path is string => Boolean(path),
-        ),
-      )
+      preparedCompany.set(event.sender, { ...fixed, previous: input.expectedCompany })
+      grant(event.sender, [fixed.workspacePath])
       return fixed
     },
   )
@@ -652,8 +664,9 @@ export function registerWorkspaceStateIpc(
   registerTrustedIpcContract(
     workspaceStateIpcContracts.getActivation,
     trustedRendererGuard,
-    ({ sender }, id) => {
+    async ({ sender }, id) => {
       if (id && pending.get(sender) === id) pending.delete(sender)
+      await workspaceStateService.settleCompanyActivation()
       return workspaceStateService.getActivation()
     },
   )
@@ -687,6 +700,18 @@ export function registerWorkspaceStateIpc(
           !fileService.canActivateWorkspace(sender.id, workspacePath)
         )
           throw Error('工作空间授权已失效，请重新从项目选择器打开')
+        if (request.companySwitch) {
+          const prepared = preparedCompany.get(sender)
+          if (
+            !prepared ||
+            prepared.workspacePath !== workspacePath ||
+            prepared.projectId !== request.companySwitch.projectId ||
+            prepared.previous !== request.companySwitch.previous ||
+            intent !== 'selection'
+          )
+            throw Error('请重新选择并核验公司文件夹')
+        }
+        preparedCompany.delete(sender)
         pending.set(sender, request.requestId)
         const activeWorkspace = await workspaceStateService.setActiveLocalWorkspace(
           workspacePath,

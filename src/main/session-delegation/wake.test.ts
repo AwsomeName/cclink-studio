@@ -1356,3 +1356,23 @@ it.each(['before-claim', 'claimed', 'timeout'])(
     expect(vi.getTimerCount()).toBe(0)
   },
 )
+
+it('shares the turn and typed request ids without repeating remote wait events', async () => {
+  const { open, c, notifyRemoteWaiting } = await fixture()
+  let update!: import('./wake').UpdateDelegation
+  try {
+    await open.wake.track(c, 'remote', 'turn', 'codexhost', (cb) => {
+      update = cb
+      return () => {}
+    })
+    update('waiting_approval', [1])
+    update('waiting_approval', [1])
+    update('waiting_question', ['1'])
+    expect(notifyRemoteWaiting.mock.calls).toEqual([
+      ['remote', 'waiting_approval', { turn: 'turn', requests: [1] }],
+      ['remote', 'waiting_question', { turn: 'turn', requests: ['1'] }],
+    ])
+  } finally {
+    open.dispose()
+  }
+})

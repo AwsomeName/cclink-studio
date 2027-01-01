@@ -1,3 +1,6 @@
+import { attachmentWarning, queueBlock } from '../agent-conversations/remote-draft-recovery'
+import { checkpointRemoteSend, SAVE_PAUSE } from '../agent-conversations/remote-draft-flush'
+import type { SavedRemoteDraft } from '@shared/ipc/remote-conversation-drafts'
 import { getWorkspaceStateOwnerKey } from '../../utils/workspace-state'
 import {
   leaveRemoteBinding,
@@ -74,11 +77,14 @@ import {
   CODEXHOST_IMAGE_HARNESSES,
   clipCodexHostText,
   hasCodexHostStream,
+  isCodexHostTurnRunning as isRunning,
+  managesCodexHostApproval,
 } from '@shared/codexhost-session'
 import type {
   CodexHostHarnessOption,
   CodexHostSessionHarness,
   CodexHostItemView,
+  CodexHostInteractionView,
   CodexHostRequestId,
   CodexHostLinkState,
   CodexHostSessionSummary,
@@ -110,7 +116,13 @@ export interface WorkspaceEntry {
   selectedSessionId: string | null
 }
 
+export function hostInteractionKey(sessionId: string, item: CodexHostInteractionView) {
+  return JSON.stringify([sessionId, item.epoch, item.turnId, item.requestId])
+}
+
 interface SyncNotice {
+  /** ACKs only while the Host still projects the same card, never a local turn state. */
+  questionReceipts?: Record<string, 'skip' | 'submit'>
   messageIds: string[]
   closedApproval?: string
 }
@@ -197,13 +209,15 @@ interface CodexHostSessionState {
       epoch: string
       messageId: string
       content: string
+      queueId?: string
       status: 'pending' | 'unknown' | 'rejected' | 'received'
       error?: string
       replacementTurnId?: string
     }
   >
 
-  /** Unsent input per session (or per workspace for a new one). In memory only. */
+  /** Opaque session keys cannot identify their machine before the first list read. */
+  draftMachines: Record<string, string>
   drafts: Record<string, Draft>
   /** Read grants and fixed selections share one in-memory resource list per composer. */
   terminalMounts: Record<string, AgentMountedResource[]>
@@ -225,19 +239,26 @@ interface CodexHostSessionState {
   restoring: Record<string, boolean>
   localOffline: Record<string, boolean>
   /** In-flight composer requests survive a panel remount. Never persisted. */
-  pendingActions: Record<string, { kind: 'submit' | 'stop' | 'model'; questionKey?: string }>
+  pendingActions: Record<
+    string,
+    { kind: 'submit' | 'stop' | 'model' | 'skip'; questionKey?: string }
+  >
   beginAction(
     key: string,
-    kind?: 'submit' | 'stop' | 'model',
+    kind?: 'submit' | 'stop' | 'model' | 'skip',
     questionKey?: string,
   ): (() => void) | undefined
-  updateDraft(key: string, change: (draft: Draft) => Draft): void
+  updateDraft(key: string, change: (draft: Draft) => Draft, machineId?: string): void
   activities: Record<string, CodexHostSessionActivity>
   /** Latest turn the user has seen per session; a completed turn beyond it is「新完成」. */
   seenTurns: Record<string, string>
   markSeen(sessionId: string, viewedTurn: string): void
   refreshActivity(sessionId: string): Promise<void>
-  refreshActivities(ref: RemoteWorkspaceRef, force?: boolean, skipSelected?: boolean): Promise<void>
+  refreshActivities(
+    ref: RemoteWorkspaceRef,
+    force?: boolean | ReadonlySet<string>,
+    skipSelected?: boolean,
+  ): Promise<void>
   updateSession(input: CodexHostSessionUpdate): Promise<void>
   removeSession(sessionId: string): Promise<void>
   outboxes: Record<string, Outbox>
@@ -251,6 +272,7 @@ interface CodexHostSessionState {
   ): Promise<void>
   workspaces: Record<string, WorkspaceEntry>
   syncNotices: Record<string, SyncNotice>
+  acknowledgeQuestion(sessionId: string, key: string, kind: 'skip' | 'submit'): void
   views: Record<string, CodexHostSessionView>
   viewErrors: Record<string, string>
   interruptedAt: Record<string, number>
@@ -298,6 +320,30 @@ function belongsToRef(session: CodexHostSessionView['session'], ref: RemoteWorks
   return session.machineId === ref.endpointId && session.workspacePath === ref.path
 }
 
+export function machineForComposer(state: CodexHostSessionState, key: string) {
+  const endpoint = /^new:codexhost:\/\/([^/]+)\//.exec(key)?.[1]
+  if (endpoint) {
+    try {
+      return decodeURIComponent(endpoint)
+    } catch {
+      return undefined
+    }
+  }
+  return (
+    state.views[key]?.session.machineId ??
+    state.draftMachines[key] ??
+    Object.values(state.workspaces)
+      .flatMap((w) => w.data?.sessions ?? [])
+      .find((s) => s.id === key)?.machineId
+  )
+}
+
+function rememberMachine(state: CodexHostSessionState, key: string, owner?: string) {
+  if (state.draftMachines[key]) return
+  const machineId = machineForComposer(state, key) ?? owner
+  if (machineId) return { draftMachines: { ...state.draftMachines, [key]: machineId } }
+}
+
 function codexHostSessionWorkspaceKey(
   state: Pick<CodexHostSessionState, 'views'>,
   sessionId: string,
@@ -338,7 +384,13 @@ export function codexHostTabSession(
 function openedSessions(state: CodexHostSessionState, ref: RemoteWorkspaceRef) {
   const ids = new Set<string>()
   const selected = codexHostWorkspaceEntry(state, ref)?.selectedSessionId
-  if (selected) ids.add(selected)
+  // A restored list can have a default selection without an open conversation.
+  if (
+    selected &&
+    (state.views[selected] ||
+      sameWorkspaceIdentity(ref, useWorkspaceStore.getState().activeWorkspaceRef))
+  )
+    ids.add(selected)
   for (const tab of useTabStore.getState().tabs) {
     const id = tab.remoteConversation?.sessionId
     if (
@@ -357,6 +409,8 @@ const readsStarted = new Map<string, number>()
 const readsLanded = new Map<string, number>()
 
 type LocalSend = (SubmissionPreview | { id: string; text: string; images?: undefined }) & {
+  original?: SavedRemoteDraft
+  projected?: boolean
   turnId?: string
   timer?: ReturnType<typeof setTimeout>
 }
@@ -369,12 +423,12 @@ function removeLocalSend(key: string, entry: LocalSend) {
   clearTimeout(entry.timer)
   useCodexHostSessionStore.setState((state) => {
     const current = state.localSends[key]
-    if (!current?.includes(entry)) return state
+    if (!current?.some((item) => item.id === entry.id)) return state
     return {
       localSends: withLocalSends(
         state.localSends,
         key,
-        current.filter((item) => item !== entry),
+        current.filter((item) => item.id !== entry.id),
       ),
     }
   })
@@ -382,6 +436,7 @@ function removeLocalSend(key: string, entry: LocalSend) {
 
 function matchesLocalSend(entry: LocalSend, item: CodexHostItemView, view: CodexHostSessionView) {
   return (
+    !entry.projected &&
     item.kind === 'user' &&
     (item.text === entry.text || visibleHostText(view, item.text) === entry.text) &&
     (entry.images === undefined || entry.images === (item.images ?? 0))
@@ -422,7 +477,10 @@ function acceptedSends(
     )
   )
     return sends
-  return { ...sends, [id]: [...(sends[id] ?? []), { ...preview, turnId, accepted: true }] }
+  return {
+    ...sends,
+    [id]: [...(sends[id] ?? []), { ...preview, turnId, accepted: true, original: undefined }],
+  }
 }
 
 /** Requests Studio itself answered or stopped: their closing is no news to the user. */
@@ -468,11 +526,13 @@ export function enqueueCodexHostMessage(
 ): void {
   if (view && view.session.id !== sessionId) throw Error('队列与会话不匹配')
   const state = useCodexHostSessionStore.getState()
+  if (attachmentWarning(sourceDraft)) throw Error(attachmentWarning(sourceDraft))
   if (sourceDraft && (state.drafts[sessionId] ?? EMPTY_DRAFT) !== sourceDraft) return
   const box = state.outboxes[sessionId] ?? { items: [] }
   if (queueFull(box.items)) throw new Error(QUEUE_FULL)
   const { item } = submitConversationDraft({ text: content, images })
   useCodexHostSessionStore.setState({
+    ...rememberMachine(state, sessionId, view?.session.machineId),
     // BUSY moves an earlier submission, not the draft currently being edited.
     ...(sourceDraft ? { drafts: omit(state.drafts, sessionId) } : {}),
     outboxes: withOutbox(state.outboxes, sessionId, {
@@ -544,6 +604,8 @@ async function interruptTurn(input: CodexHostStopInput, replace: boolean, queued
         }
       : undefined
   if (message) {
+    const missing = attachmentWarning(queued ?? draft)
+    if (missing) throw Error(missing)
     if (!queued && queueFull(box?.items)) throw new Error(QUEUE_FULL)
     if (!queued) {
       const wire = boundMessage(message.content, id, ref)
@@ -626,7 +688,7 @@ function activityOf(
   previous?: CodexHostSessionActivity,
 ): CodexHostSessionActivity {
   const last = view.turns.at(-1)
-  const managed = view.approval?.mode === 'full' && !view.approval.protected
+  const managed = managesCodexHostApproval(view)
   const message = view.turns
     .flatMap((turn) => turn.items)
     .filter((item) => item.kind === 'user' || item.kind === 'assistant')
@@ -660,12 +722,6 @@ function activityOf(
     removed: view.removed,
   }
 }
-
-const isRunning = (state?: CodexHostTurnState) =>
-  state !== undefined &&
-  ['running', 'running-elsewhere', 'waiting-question', 'waiting-approval', 'stopping'].includes(
-    state,
-  )
 
 /** Same three labels as local sessions; nothing is claimed while the computer is unreachable. */
 export function codexHostActivityBadge(
@@ -843,6 +899,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
   handoffs: {},
   pendingHarnesses: {},
   drafts: {},
+  draftMachines: {},
   terminalMounts: {},
   updateTerminalMounts(key, change) {
     set((state) => {
@@ -853,8 +910,21 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
         workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef)
       const { input, mountedResources: items } = migrateSelections(draft.text, changed, workspace)
       return {
-        ...(changed.some(isSelection) && input !== draft.text
-          ? { drafts: { ...state.drafts, [key]: { ...draft, text: input } } }
+        ...((changed.some(isSelection) && input !== draft.text) ||
+        (draft.missingTerminal && terminalMountKeys(items).length)
+          ? {
+              ...rememberMachine(state, key),
+              drafts: {
+                ...state.drafts,
+                [key]: {
+                  ...draft,
+                  text: input,
+                  missingTerminal: terminalMountKeys(items).length
+                    ? undefined
+                    : draft.missingTerminal,
+                },
+              },
+            }
           : {}),
         terminalMounts: items.length
           ? { ...state.terminalMounts, [key]: items }
@@ -883,7 +953,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     const prior = get().held[id]
     if (prior && (prior.messageId !== message.messageId || prior.submitted || !message.submitted))
       return
-    set((state) => ({ held: { ...state.held, [id]: message } }))
+    set((state) => ({ ...rememberMachine(state, id), held: { ...state.held, [id]: message } }))
     if (get().outboxes[id])
       get().updateOutbox(id, (b) => ({
         ...b,
@@ -939,12 +1009,15 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       )
   },
   steering: {},
-  updateDraft(key, change) {
+  updateDraft(key, change, machineId) {
     set((state) => {
-      const draft = change(state.drafts[key] ?? EMPTY_DRAFT)
+      const next = change(state.drafts[key] ?? EMPTY_DRAFT)
+      const draft =
+        next.images.length && next.missingImages ? { ...next, missingImages: undefined } : next
       return {
+        ...rememberMachine(state, key, machineId),
         drafts:
-          draft.text || draft.images.length
+          draft.text || draft.images.length || attachmentWarning(draft)
             ? { ...state.drafts, [key]: draft }
             : omit(state.drafts, key),
       }
@@ -1000,7 +1073,8 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       // A newer list is being read instead, or the computer is gone.
       if (activityPasses.get(key) !== pass) return
       if (skipSelected && get().workspaces[key]?.selectedSessionId === id) continue
-      if (force || !get().activities[id]) await get().refreshActivity(id)
+      if (force === true || (force && force.has(id)) || !get().activities[id])
+        await get().refreshActivity(id)
     }
   },
   async updateSession(input) {
@@ -1032,6 +1106,10 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     get().updateOutbox(sessionId, () => ({ items: [] }))
     get().forgetView(sessionId)
     set((state) => ({
+      activities: {
+        ...state.activities,
+        [sessionId]: { removed: true, waiting: false, preview: '' },
+      },
       workspaces: mapSessions(state, (sessions) =>
         sessions.filter((item) => item.id !== sessionId),
       ),
@@ -1042,6 +1120,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     const state = get()
     const box = state.outboxes[id]
     if (!box || state.held[id]?.queueId === messageId) return false
+    if (action === 'edit' && attachmentWarning(state.drafts[id])) return false
     const change = changeWaiting(box, messageId, action, state.drafts[id] ?? EMPTY_DRAFT)
     if (!change) return false
     set({
@@ -1055,7 +1134,12 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
         ? {
             drafts: {
               ...state.drafts,
-              [id]: { text: change.item.content, images: change.item.pendingImages },
+              [id]: {
+                text: change.item.content,
+                images: change.item.pendingImages,
+                missingImages: change.item.missingImages,
+                missingTerminal: change.item.missingTerminal,
+              },
             },
           }
         : {}),
@@ -1064,6 +1148,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
   },
   updateOutbox(id, change) {
     set((state) => ({
+      ...rememberMachine(state, id),
       outboxes: withOutbox(state.outboxes, id, change(state.outboxes[id] ?? { items: [] })),
     }))
   },
@@ -1168,6 +1253,11 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       ? items.find((entry) => entry.id === selectedId)
       : dispatchableHead(items, { paused: box.pauseReason, resume, sending: !!running })
     if (!item && !running) return
+    const blocked = queueBlock(items, item ?? items[0])
+    if (blocked) {
+      state.updateOutbox(id, (b) => ({ ...b, pauseReason: blocked }))
+      return
+    }
     if (!resume && !replacement) {
       const tracked = view.turns.findIndex((turn) => turn.id === box.turnId)
       const sameRun = running && running === box.turnId
@@ -1292,13 +1382,20 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       acceptedTurn = result.value.turnId
     } catch (error) {
       removeLocalSend(id, marker)
+      if (error instanceof HostReceiptMissing && get().outboxes[id]?.dispatchId === item.id)
+        state.hold(id, {
+          messageId: '',
+          queueId: item.id,
+          submitted: { text: item.content, images: item.pendingImages },
+        })
       const pauseReason = sendFailureReason(error)
       state.updateOutbox(id, (b) =>
         b.dispatchId === item.id
           ? {
               ...b,
               dispatchId: undefined,
-              pauseReason: b.pauseReason ?? pauseReason,
+              pauseReason:
+                pauseReason === SAVE_PAUSE ? pauseReason : (b.pauseReason ?? pauseReason),
             }
           : b,
       )
@@ -1334,6 +1431,26 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
   },
   workspaces: {},
   syncNotices: {},
+  acknowledgeQuestion(sessionId, key, kind) {
+    set((state) => {
+      const notice = state.syncNotices[sessionId] ?? { messageIds: [] }
+      if (
+        !state.views[sessionId]?.interactions.some(
+          (i) => i.questions && hostInteractionKey(sessionId, i) === key,
+        )
+      )
+        return state
+      return {
+        syncNotices: {
+          ...state.syncNotices,
+          [sessionId]: {
+            ...notice,
+            questionReceipts: { ...notice.questionReceipts, [key]: kind },
+          },
+        },
+      }
+    })
+  },
   views: {},
   viewErrors: {},
   interruptedAt: {},
@@ -1353,7 +1470,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
         success: false as const,
         error: { message: '远端会话列表刷新失败，请重新刷新' },
       }))
-    if (current()) firstLoads.delete(key)
+    if (current() && result.success) firstLoads.delete(key)
     if (!current() || (result.success && result.value.sessions.some((s) => !belongsToRef(s, ref))))
       return
     set((state) => {
@@ -1455,6 +1572,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     return watchLocalSend(sessionId, { id: crypto.randomUUID(), text: clipCodexHostText(text) })
   },
   submitDraft(key, draft, imageScope, wireContent) {
+    if (attachmentWarning(draft)) throw Error(attachmentWarning(draft))
     const owner = get().pendingActions[key]
     const mounted = get().terminalMounts[key]
     const { item: message, preview } = submitConversationDraft({
@@ -1467,8 +1585,17 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       ...(wireContent && wireContent !== message.content && { wireContent }),
       ...withTerminals(terminalMounts),
     }
-    const entry = { ...preview, text: clipCodexHostText(preview.text) }
+    const entry = {
+      ...preview,
+      text: clipCodexHostText(preview.text),
+      original: {
+        text: draft.text,
+        missingImages: !!draft.images.length,
+        missingTerminal: !!terminalMounts.length,
+      },
+    }
     set((state) => ({
+      ...rememberMachine(state, key),
       drafts: omit(state.drafts, key),
       localSends: { ...state.localSends, [key]: [...(state.localSends[key] ?? []), entry] },
     }))
@@ -1538,6 +1665,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       restoring: omit(state.restoring, sessionId),
       steering: omit(state.steering, sessionId),
       drafts: omit(state.drafts, sessionId),
+      draftMachines: omit(state.draftMachines, sessionId),
       terminalMounts: omit(state.terminalMounts, sessionId),
       handoffs: Object.fromEntries(
         Object.entries(state.handoffs).filter(
@@ -1870,6 +1998,8 @@ export async function sendToCodexHostSession(
           ...terminals,
           ...(allow ? { allowUnattended: true } : {}),
         }),
+      // Only a direct user action supplies a confirmation callback.
+      !!canConfirm,
     )
   let result = await send()
   if (
@@ -1911,7 +2041,10 @@ function syncNotice(state: CodexHostSessionState, next: CodexHostSessionView) {
       const index = remaining.findIndex((entry) =>
         entry.turnId ? entry.turnId === turn.id : matchesLocalSend(entry, item, next),
       )
-      if (index >= 0) clearTimeout(remaining.splice(index, 1)[0].timer)
+      // A matching history row hides the preview. Only a receipt retires the recovery copy.
+      if (index >= 0 && remaining[index].original)
+        remaining[index] = { ...remaining[index], projected: true }
+      else if (index >= 0) clearTimeout(remaining.splice(index, 1)[0].timer)
       else appended.add(id)
     }
   }
@@ -1920,6 +2053,15 @@ function syncNotice(state: CodexHostSessionState, next: CodexHostSessionView) {
     syncNotices: { ...state.syncNotices, [sessionId]: notice },
   })
   if (!previous || !sameEpoch || next.removed) return result({ messageIds: [] })
+  const questionReceipts =
+    old?.questionReceipts &&
+    Object.fromEntries(
+      next.interactions.flatMap((item) => {
+        const key = hostInteractionKey(sessionId, item)
+        const receipt = old.questionReceipts?.[key]
+        return item.questions && receipt ? [[key, receipt]] : []
+      }),
+    )
   const marked = new Set(old?.messageIds)
   const closed = previous.interactions.find(
     (i) =>
@@ -1931,6 +2073,7 @@ function syncNotice(state: CodexHostSessionState, next: CodexHostSessionView) {
   const sameTurn = previous.turns.at(-1)?.id === next.turns.at(-1)?.id
   return result({
     messageIds: messages.filter((id) => marked.has(id) || appended.has(id)),
+    ...(questionReceipts && Object.keys(questionReceipts).length ? { questionReceipts } : {}),
     closedApproval:
       closed?.title ?? (sameTurn && !next.interactions.length ? old?.closedApproval : undefined),
   })
@@ -2076,7 +2219,11 @@ function isInActiveCodexHostWorkspace(state: CodexHostSessionState, sessionId: s
   return Boolean(entry?.data?.sessions.some((item) => item.id === sessionId))
 }
 
-function scheduleWorkspaceListRefresh(key: string, ref: RemoteWorkspaceRef): void {
+function scheduleWorkspaceListRefresh(
+  key: string,
+  ref: RemoteWorkspaceRef,
+  recovering = false,
+): void {
   const inFlight = workspaceListInFlight.get(key)
   if (inFlight && inFlight()) {
     workspaceListDirty.add(key)
@@ -2095,8 +2242,22 @@ function scheduleWorkspaceListRefresh(key: string, ref: RemoteWorkspaceRef): voi
         result.value.sessions.some((s) => !belongsToRef(s, ref))
       )
         return
+      const previous = new Map(
+        latest.workspaces[key]?.data?.sessions.map((row) => [row.id, row.updatedAt]),
+      )
+      const recheck = new Set<string>()
+      for (const row of result.value.sessions) {
+        const activity = latest.activities[row.id]
+        if (!activity || latest.views[row.id] || pending.has(row.id) || refreshing.has(row.id))
+          continue
+        if (
+          (recovering && (activity.waiting || isRunning(activity.state))) ||
+          previous.get(row.id) !== row.updatedAt
+        )
+          recheck.add(row.id)
+      }
       setWorkspaceData(ref, result.value)
-      void latest.refreshActivities(ref, false)
+      void latest.refreshActivities(ref, recheck)
     })
     .catch(() => {
       /* Keep the prior projection until the next refresh. */
@@ -2124,8 +2285,7 @@ function scheduleSessionRefresh(sessionId: string, urgent = false): void {
     return
   }
   const opened = (state: CodexHostSessionState): boolean =>
-    Boolean(state.views[sessionId]) ||
-    Object.values(state.workspaces).some((entry) => entry.selectedSessionId === sessionId)
+    Boolean(state.views[sessionId]) || isForegroundCodexHostSession(state, sessionId)
   const initialState = useCodexHostSessionStore.getState()
   // Invalidations during an outage must not bypass the read backoff.
   if (initialState.viewErrors[sessionId] && readRetries.get(sessionId)?.timer) return
@@ -2416,10 +2576,11 @@ export function startCodexHostSessionSync(): void {
       return
     for (const [key, ref] of workspaceRefs) {
       if (ref.endpointId === event.machineId && store.workspaces[key] && !reloaded.has(key)) {
-        scheduleWorkspaceListRefresh(key, ref)
+        scheduleWorkspaceListRefresh(key, ref, recovering)
       }
     }
   })
+  let watchRevision = 0
   const syncWatch = (refs: RemoteWorkspaceRef[]): void => {
     const open = refs.filter((ref) => ref.transport === 'codexhost')
     const keys = new Set(open.map(workspaceRefKey))
@@ -2433,7 +2594,30 @@ export function startCodexHostSessionSync(): void {
       }
     }
     const machineIds = [...new Set(open.map((ref) => ref.endpointId))]
-    void window.cclinkStudio.codexHostWorkspace.watch({ machineIds, refs: open })
+    const revision = ++watchRevision
+    void Promise.resolve(window.cclinkStudio.codexHostWorkspace.watch({ machineIds, refs: open }))
+      .then(() => {
+        if (revision !== watchRevision) return
+        for (const ref of open) {
+          const key = workspaceRefKey(ref)!
+          const store = useCodexHostSessionStore.getState()
+          const previous = workspaceRefs.get(key)
+          if (previous && !sameWorkspaceIdentity(previous, ref)) firstLoads.delete(key)
+          workspaceRefs.set(key, ref)
+          // loadWorkspace registers firstLoads synchronously. A panel or a reconnect may
+          // already own this request. Failed initial loads stay registered until recovery.
+          const { agentPanelMode, agentContentMode } = useUIStore.getState()
+          const panelWillLoad =
+            sameWorkspaceIdentity(ref, useWorkspaceStore.getState().activeWorkspaceRef) &&
+            agentPanelMode !== 'hidden' &&
+            agentContentMode === 'chat'
+          if (!panelWillLoad && !codexHostWorkspaceEntry(store, ref)?.data && !firstLoads.has(key))
+            void store.loadWorkspace(ref, true)
+        }
+      })
+      .catch(() => {
+        /* The next watch or connection event can retry. */
+      })
   }
   syncWatch(useOpenProjectsStore.getState().openRemoteWorkspaceRefs)
   useOpenProjectsStore.subscribe((state, previous) => {
@@ -3312,6 +3496,9 @@ export async function reconcileHostSwitch(
   }
 }
 
+// A rejected IPC promise is different from a typed refusal returned by the Host.
+export class HostReceiptMissing extends Error {}
+
 export async function withHostTerminals<T>(
   key: string,
   workspace: string,
@@ -3319,7 +3506,13 @@ export async function withHostTerminals<T>(
   submitted: string[] | undefined,
   current: () => boolean,
   send: (input: { terminalMounts?: string[] }) => Promise<T>,
+  manual = true,
 ) {
+  const saving = checkpointRemoteSend('codexhost', key, manual)
+  if (saving) {
+    await saving
+    if (!current()) throw Error('工作空间已切换，请返回原会话后继续')
+  }
   const mounted = allowedTerminalMounts(key, submitted)
   const problem = remoteReferenceError(text, mounted, workspace, 'codexhost')
   if (problem) throw Error(problem)
@@ -3340,7 +3533,11 @@ export async function withHostTerminals<T>(
         ...access.grants.values(),
       ]),
     ]
-    return await send(withTerminals(keys))
+    try {
+      return await send(withTerminals(keys))
+    } catch {
+      throw new HostReceiptMissing('未收到远程发送回执，请核对原会话')
+    }
   } finally {
     await access.release()
   }

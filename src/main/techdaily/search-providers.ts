@@ -1,11 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import type { TechDailyProvider } from '../../shared/techdaily/techdaily-types'
 import { planSearch, cooldownLabel } from '../../shared/web-search/search-plan'
-import {
-  SEARCH_NAMES,
-  type WebSearchStatus,
-  type TaskSearchChoice,
-} from '../../shared/web-search/web-search-types'
+import { SEARCH_NAMES, type WebSearchStatus } from '../../shared/web-search/web-search-types'
 import type { WebSearchCallOptions } from '../web-search/web-search-service'
 import { WebSearchError } from '../web-search/providers'
 import type { RawSearchItem, QueryLanguage } from './filters'
@@ -22,15 +18,10 @@ export interface SearchProvider {
   ): Promise<RawSearchItem[]>
 }
 
-type StudioProvider = Exclude<TechDailyProvider, 'searxng'>
-function choiceFor(id: StudioProvider): TaskSearchChoice | undefined {
-  return id === 'deepseek' ? { strategy: 'single', providers: ['deepseek'] } : undefined
-}
-
-export function studioReadiness(id: StudioProvider, status?: WebSearchStatus) {
+export function studioReadiness(status?: WebSearchStatus) {
   if (!status || (status.state !== 'ready' && status.state !== 'cooldown'))
     return { ready: false, reason: status?.reason ?? '联网搜索当前不可用' }
-  const plan = planSearch(status.policy, status.providers, choiceFor(id), { serial: true })
+  const plan = planSearch(status.policy, status.providers, undefined, { serial: true })
   if (!plan.providers.length) return { ready: false, reason: plan.skipped.join('，') }
   const route = plan.providers.map((p) => SEARCH_NAMES[p]).join(' → ')
   const skipped = plan.cooling.map((r) => SEARCH_NAMES[r.id] + ' ' + cooldownLabel(r.cooldown!))
@@ -38,11 +29,10 @@ export function studioReadiness(id: StudioProvider, status?: WebSearchStatus) {
 }
 
 export function dailyOptions(
-  id: StudioProvider,
   consumeRequest: () => void,
   signal?: AbortSignal,
 ): WebSearchCallOptions {
-  return { source: 'techdaily', choice: choiceFor(id), signal, consumeRequest }
+  return { source: 'techdaily', signal, consumeRequest }
 }
 
 export interface StudioSearchPort {
@@ -54,16 +44,12 @@ export interface StudioSearchPort {
   >
 }
 
-export function studioProvider(
-  port: StudioSearchPort,
-  id: StudioProvider,
-  consumeRequest: () => void,
-): SearchProvider {
+export function studioProvider(port: StudioSearchPort, consumeRequest: () => void): SearchProvider {
   return {
-    id,
+    id: 'web_search',
     engineAllowlist: null,
     async search(query, _lang, count, signal) {
-      const results = await port.search({ query, count }, dailyOptions(id, consumeRequest, signal))
+      const results = await port.search({ query, count }, dailyOptions(consumeRequest, signal))
       return results.map((r) => ({
         title: r.title,
         url: r.url,

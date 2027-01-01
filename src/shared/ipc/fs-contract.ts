@@ -20,6 +20,7 @@ import {
   fsDocumentTargetPathSchema,
   fsBrowseDirectorySchema,
   fsCopyEntrySchema,
+  clipboardTextSchema,
   clipboardTargetSchema,
   fsBeginFileRelocationSchema,
   fsCommitFileRelocationSchema,
@@ -226,7 +227,11 @@ export const fsIpcContracts = {
   mkdir: bindPath(fsIpc.mkdir),
   rename: bindPathPair(fsIpc.rename),
   move: bindPathPair(fsIpc.move),
-  fileCopyRevision: bindNoArgsIpc(fsIpc.fileCopyRevision),
+  copyFileToClipboard: bindPathPair(fsIpc.copyFileToClipboard),
+  writeClipboardText: bindIpcParser(fsIpc.writeClipboardText, (args) => {
+    requireArgs(args, 1, fsIpc.writeClipboardText.channel)
+    return ipcArgs(clipboardTextSchema.parse(args[0]))
+  }),
   pasteFiles: bindIpcParser(fsIpc.pasteFiles, (args) => {
     requireArgs(args, 1, fsIpc.pasteFiles.channel)
     return ipcArgs(clipboardTargetSchema.parse(args[0]))

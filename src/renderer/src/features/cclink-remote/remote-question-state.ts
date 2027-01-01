@@ -1,10 +1,17 @@
+import { attachmentWarning, queueBlock } from '../agent-conversations/remote-draft-recovery'
+import { checkpointRemoteSend } from '../agent-conversations/remote-draft-flush'
 import { parseMessageParts } from '@shared/message-parts'
 import type { StateCreator } from 'zustand'
 import type { CclinkRemoteMessage } from '@shared/cclink'
-import { sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
+import {
+  findReplyableRemoteQuestion,
+  isRemoteQuestionReplyable,
+  sessionMatchesRemoteWorkspace,
+} from '@shared/cclink-runtime'
 import { sameWorkspaceIdentity, type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import type { CclinkState } from '../../stores/cclink-store'
 import { captureActiveWorkspaceTarget } from '../../stores/workspace-store'
+import { SKIP_QUESTION_REPLY } from '../agent-conversations/question-skip'
 import { remoteAgentComposerKey } from './remote-message-queue-state'
 
 type RemoteQuestion = Extract<CclinkRemoteMessage, { type: 'userQuestion' }>
@@ -15,6 +22,7 @@ export function remoteQuestionKey(message: RemoteQuestion): string {
 
 export type RemoteQuestionAnswerSource =
   | { kind: 'answers'; answers: Record<string, string[]> }
+  | { kind: 'skip' }
   | { kind: 'draft' }
   | { kind: 'queued'; id: string }
 
@@ -22,31 +30,15 @@ export interface RemoteQuestionControl {
   submissionId: string
   questionKey: string
   submitting: boolean
+  skipping?: boolean
   error: string | null
+  draftReply?: string
   queuedMessageId?: string
-  replyTexts: Record<string, string>
+  /** null records a confirmed skip without presenting it as user-entered text. */
+  replyTexts: Record<string, string | null>
 }
 
-export function isRemoteQuestionReplyable(message: CclinkRemoteMessage): message is RemoteQuestion {
-  return (
-    message.type === 'userQuestion' &&
-    message.questions.length > 0 &&
-    !message.answered &&
-    (!message.status || message.status === 'expired')
-  )
-}
-
-export function findReplyableRemoteQuestion(
-  messages: CclinkRemoteMessage[],
-): RemoteQuestion | null {
-  for (let index = messages.length - 1; index >= 0; index--) {
-    const message = messages[index]
-    // A newer user turn or question supersedes older unresolved history.
-    if (message.type === 'user') return null
-    if (message.type === 'userQuestion') return isRemoteQuestionReplyable(message) ? message : null
-  }
-  return null
-}
+export { findReplyableRemoteQuestion, isRemoteQuestionReplyable }
 
 export interface RemoteQuestionSlice {
   /** Submission UI only; question resolution remains owned by main-process messages. */
@@ -85,11 +77,16 @@ export const createRemoteQuestionSlice: StateCreator<CclinkState, [], [], Remote
     const question = state.messages[key]?.find(
       (item) => item.type === 'userQuestion' && remoteQuestionKey(item) === questionKey,
     )
-    if (!question || !isRemoteQuestionReplyable(question))
+    if (
+      !question ||
+      !isRemoteQuestionReplyable(question) ||
+      state.remoteQuestionControls[key]?.replyTexts[questionKey] === null
+    )
       return reject('该问题已经结束或已回答，请在消息框中继续对话')
     if (
       source.kind !== 'answers' &&
-      (findReplyableRemoteQuestion(state.messages[key])?.id !== question.id ||
+      ((source.kind === 'skip' && question.status === 'expired') ||
+        findReplyableRemoteQuestion(state.messages[key]) !== question ||
         (session.status !== 'active' && question.status !== 'expired'))
     )
       return reject('当前已不在等待该问题，请在消息框中继续对话')
@@ -103,12 +100,20 @@ export const createRemoteQuestionSlice: StateCreator<CclinkState, [], [], Remote
       (!queued || state.remoteMessageQueues[key]?.dispatchId === queued.id)
     )
       return reject('这条消息已经开始发送或不在队列中')
+    const blocked = queued
+      ? queueBlock(state.remoteMessageQueues[key].items, queued)
+      : source.kind === 'draft'
+        ? attachmentWarning(state.remoteMissingAttachments[key])
+        : undefined
+    if (blocked) return reject(blocked)
     const replyText =
-      source.kind === 'draft'
-        ? (state.remoteAgentDrafts[key] ?? '').trim()
-        : source.kind === 'queued'
-          ? queued!.content.trim()
-          : undefined
+      source.kind === 'skip'
+        ? SKIP_QUESTION_REPLY
+        : source.kind === 'draft'
+          ? (state.remoteAgentDrafts[key] ?? '').trim()
+          : source.kind === 'queued'
+            ? queued!.content.trim()
+            : undefined
     if (source.kind !== 'answers') {
       const images = source.kind === 'draft' ? state.remoteAgentImages[key] : queued?.pendingImages
       if (images?.length) return reject('当前问题只接收文字回复，请先处理图片附件')
@@ -145,7 +150,7 @@ export const createRemoteQuestionSlice: StateCreator<CclinkState, [], [], Remote
         : Object.fromEntries(question.questions.map((item) => [item.id, replyText!]))
     const submissionId = crypto.randomUUID()
     const replyTexts = { ...state.remoteQuestionControls[key]?.replyTexts }
-    if (replyText) replyTexts[questionKey] = replyText
+    if (replyText && source.kind !== 'skip') replyTexts[questionKey] = replyText
     else delete replyTexts[questionKey]
     const accountId = state.session.user?.id
     const ownsSubmission = (): boolean =>
@@ -156,7 +161,16 @@ export const createRemoteQuestionSlice: StateCreator<CclinkState, [], [], Remote
       set((current) => ({
         remoteQuestionControls: {
           ...current.remoteQuestionControls,
-          [key]: { ...current.remoteQuestionControls[key], submitting: false, error },
+          [key]: {
+            ...current.remoteQuestionControls[key],
+            submitting: false,
+            draftReply: error ? current.remoteQuestionControls[key].draftReply : undefined,
+            skipping: false,
+            error,
+            ...(!error && source.kind === 'skip'
+              ? { replyTexts: { ...replyTexts, [questionKey]: null } }
+              : {}),
+          },
         },
         ...(error ? { error } : {}),
         ...(error && queued && current.remoteMessageQueues[key]
@@ -182,6 +196,8 @@ export const createRemoteQuestionSlice: StateCreator<CclinkState, [], [], Remote
           submissionId,
           questionKey,
           submitting: true,
+          ...(source.kind === 'draft' && { draftReply: replyText }),
+          skipping: source.kind === 'skip',
           error: null,
           ...(queued ? { queuedMessageId: queued.id } : {}),
           replyTexts,
@@ -189,16 +205,28 @@ export const createRemoteQuestionSlice: StateCreator<CclinkState, [], [], Remote
       },
     })
     try {
+      const saving = checkpointRemoteSend('cclink', key, true)
+      if (saving) await saving
+      if (!ownsSubmission()) return false
       const result = await window.cclinkStudio.cclink.answerQuestion({
         ref,
         sessionId,
         requestId: question.requestId,
         toolUseId: question.toolUseId,
+        ...(source.kind === 'skip' ? { currentTurnOnly: true as const } : {}),
         answers,
       })
       if (!ownsSubmission()) return false
       if (!result.success) throw new Error(result.error || '远程问题回答失败')
-      if (source.kind === 'draft') get().clearRemoteAgentDraft(key, replyText)
+      if (source.kind === 'draft') {
+        get().clearRemoteAgentDraft(key, replyText)
+        set((s) => ({
+          remoteQuestionControls: {
+            ...s.remoteQuestionControls,
+            [key]: { ...s.remoteQuestionControls[key], draftReply: undefined },
+          },
+        }))
+      }
       if (queued) {
         set((current) => {
           const queue = current.remoteMessageQueues[key]
@@ -214,6 +242,7 @@ export const createRemoteQuestionSlice: StateCreator<CclinkState, [], [], Remote
       }
       // Refresh only from main; do not optimistically mark the question as answered.
       await get().loadMessages(sessionId, ref)
+      if (!ownsSubmission()) return false
       finish(null)
       return true
     } catch (error) {

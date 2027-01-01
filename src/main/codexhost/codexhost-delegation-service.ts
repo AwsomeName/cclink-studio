@@ -1,3 +1,4 @@
+import { managesCodexHostApproval } from '../../shared/codexhost-session'
 import type { PermissionMode } from '../../shared/settings-constants'
 import { randomUUID } from 'node:crypto'
 import {
@@ -105,6 +106,7 @@ export interface CodexHostDelegationSessionsPort {
     listError?: string
   }>
   createSession(input: {
+    studioDelegation?: true
     delegatedMode?: PermissionMode
     onAccepted?: () => void
     ref: RemoteWorkspaceRef
@@ -925,6 +927,7 @@ export class CodexHostDelegationService {
       slot.submitting = true
       const submitted = slot
       const created = await sessions.createSession({
+        studioDelegation: true,
         delegatedMode: input.permissionMode,
         ref,
         harness,
@@ -1300,7 +1303,7 @@ export class CodexHostDelegationService {
         meta.missingSince = undefined
         // The raw Host can be waiting during automatic delivery/recovery. It
         // must not wake the parent or notify the desktop for a manual approval.
-        if (view.approval?.mode === 'full' && !view.approval.protected) {
+        if (managesCodexHostApproval(view)) {
           return {
             ...view,
             interactions: view.interactions.filter((item) => item.questions !== undefined),

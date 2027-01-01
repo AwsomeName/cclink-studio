@@ -1,3 +1,4 @@
+import { RemoteConversationDrafts } from '../remote/remote-conversation-drafts'
 import { ProjectChangeSet } from '../fs/project-change-set'
 import { registerProjectChanges } from '../fs/project-change-ipc'
 import { ProjectFiles } from '../fs/project-files'
@@ -13,7 +14,7 @@ import { ProjectFrontendsService } from '../project-frontends/project-frontends-
 import { registerProjectFrontendsIpc } from '../project-frontends/project-frontends-ipc'
 import { LocalBackendService } from '../local-backends/service'
 import { registerLocalBackendsIpc } from '../local-backends/local-backends-ipc'
-import { canQuitColab } from '../colab-compute/runtime'
+import { ComputeQuitGuard } from '../cloud-compute/quit'
 import { localBackendsIpcEvents } from '../../shared/ipc/local-backends'
 import { cloudServicesIpcEvents } from '../../shared/ipc/cloud-services'
 import { CloudService } from '../cloud-services/service'
@@ -188,13 +189,17 @@ import { CodexHostRemoteProvider } from '../codexhost/codexhost-remote-provider'
 import { convertRemoteStep } from '../cad/remote-step-conversion'
 import { registerCodexHostWorkspaceIpc } from '../codexhost/codexhost-workspace-ipc'
 import { scopedSessionId } from '../codexhost/codexhost-session-key'
+import { CodexHostSessionNotifications } from '../codexhost/codexhost-session-notifications'
 import { CodexHostSessionService } from '../codexhost/codexhost-session-service'
 import { CodexHostSessionStore } from '../codexhost/codexhost-session-store'
 import {
   registerCodexHostSessionIpc,
   sendCodexHostSessionChanged,
 } from '../codexhost/codexhost-session-ipc'
-import { registerRemoteProviderIpc } from '../remote/remote-provider-ipc'
+import {
+  registerRemoteProviderIpc,
+  registerRemoteConversationDraftIpc,
+} from '../remote/remote-provider-ipc'
 import { ComputeSlotService } from '../compute-slots/compute-slot-service'
 import { registerComputeSlotsIpc } from '../compute-slots/compute-slots-ipc'
 import { LocalClaudeQuotaStore } from '../compute-slots/local-claude-quota-store'
@@ -296,6 +301,22 @@ export async function bootstrapStateServices(runtime: CclinkStudioRuntimeState):
 
   runtime.workspaceStateService = new WorkspaceStateService(
     () => runtime.credentialService?.resolveCredential('git:github')?.token ?? null,
+    {
+      owner: () => runtime.localIdentityService?.currentOwnerKey ?? null,
+      references: async () => {
+        const binding = runtime.projectAffairBinding
+        if (!binding) throw Error('交办索引暂不可用')
+        const ids = await binding.referencedConversationIds()
+        if (binding !== runtime.projectAffairBinding) throw Error('交办索引已变化')
+        return ids
+      },
+      bot: (id) => runtime.botSupervisor?.isBotManagedSession(id),
+      busy: (id) => {
+        const runs = runtime.agentRuntimeStateStore
+        if (!runs || runs.recoveryError) throw Error('运行状态暂不可用')
+        return !!runs.getActiveRun(id)
+      },
+    },
   )
   runtime.workspaceStateService.setProjectConversationsListener(async (path, ids) => {
     const state = runtime.agentRuntimeStateStore
@@ -707,6 +728,7 @@ export async function bootstrapMainProcessServices(
     runtime.browserBookmarkModel!,
     runtime.trustedRendererGuard,
   )
+  const computeQuit = new ComputeQuitGuard(runtime)
   runtime.rendererWorkspaceStateFlush = new RendererWorkspaceStateFlushCoordinator(
     runtime.mainWindow,
     runtime.trustedRendererGuard,
@@ -714,7 +736,11 @@ export async function bootstrapMainProcessServices(
       isDev: runtime.isDev,
       hideOnClose: process.platform === 'darwin',
       canQuit: async () =>
-        ((await runtime.personalApp?.canQuit()) ?? true) && canQuitColab(runtime.colab),
+        ((await runtime.personalApp?.canQuit()) ?? true) && computeQuit.confirm(),
+      cancelQuit: () => {
+        runtime.skipPersonalSpaceExitSync = false
+        computeQuit.reset()
+      },
     },
   )
   console.log('[CCLink Studio] 工作台状态 IPC 已注册')
@@ -788,6 +814,11 @@ export async function bootstrapMainProcessServices(
         runtime.workspaceStateService!.getFixedSpaces().personal?.workspacePath ?? null,
       protectedRoots: [app.getPath('userData')],
     })
+  const remoteNotifications = new CodexHostSessionNotifications({
+    send: (...args) =>
+      runtime.scheduledTaskService?.reminders?.notifications.send(...args) ?? '工作台窗口不可用',
+    fullAccess: () => runtime.permissionManager?.getMode() === 'full',
+  })
   const sessionOpenCoordinator = new SessionOpenCoordinator({
     worktrees: new SessionWorktreeRegistry(
       app.getPath('userData'),
@@ -838,14 +869,8 @@ export async function bootstrapMainProcessServices(
       runtime.toolHost?.isModuleEnabled(
         origin === 'local' ? 'studio-session' : 'codexhost-delegate',
       ) === true,
-    notifyRemoteWaiting: (id, status) => {
-      runtime.scheduledTaskService?.reminders?.notifications.send(
-        'notifyApproval',
-        status === 'waiting_question' ? '远程委派等待回答' : '远程委派等待审批',
-        '点击打开远程子会话并处理。',
-        { kind: 'codexhost', id },
-      )
-    },
+    notifyRemoteWaiting: (sessionId, status, { turn, requests }) =>
+      remoteNotifications.waiting({ sessionId, status, turnId: turn, requests }),
     notify: (parent, count, reason) => {
       const explanation = {
         fanout: '委派数量已达上限，请等待已有任务结束或发一条消息继续。',
@@ -938,6 +963,7 @@ export async function bootstrapMainProcessServices(
     )
     // ADR 0045: same connection store; the provider is the only reader of tokens for files.
     const codexHostSessions = new CodexHostSessionService({
+      notifications: remoteNotifications,
       bindTerminalMounts: (keys, conversationId, ref) => {
         const mounts = runtime.terminalSessionRegistry?.mounts
         if (!mounts) throw Error('终端服务不可用，请移除挂载后重试')
@@ -1130,7 +1156,7 @@ export async function bootstrapMainProcessServices(
           if (!runtime.webSearchService) throw new WebSearchError('DISABLED', '联网搜索当前不可用')
           return runtime.webSearchService.search(input, options)
         },
-        readiness: (id) => studioReadiness(id, runtime.webSearchService?.getStatus()),
+        readiness: () => studioReadiness(runtime.webSearchService?.getStatus()),
       },
       credentials: {
         resolve: (id) => {
@@ -1384,6 +1410,13 @@ export async function bootstrapMainProcessServices(
     runtime.cclinkRemoteService = null
     console.error('[CCLink Studio] CCLink 远程入口初始化失败，本地能力继续启动:', error)
   }
+
+  const conversationDrafts = new RemoteConversationDrafts(
+    join(app.getPath('userData'), 'remote-workspaces', 'conversations'),
+    () => runtime.localIdentityService?.currentOwnerKey ?? null,
+    () => runtime.cclinkRemoteService?.auth.currentSession().user?.id ?? null,
+  )
+  registerRemoteConversationDraftIpc(conversationDrafts, runtime.trustedRendererGuard)
 
   try {
     runtime.localIdentityService = new LocalIdentityService()

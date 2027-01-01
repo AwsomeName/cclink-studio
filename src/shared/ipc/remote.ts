@@ -1,3 +1,4 @@
+import type { RemoteDraftRequest, RemoteDraftRead } from './remote-conversation-drafts'
 import type {
   RemoteFilePreview,
   RemoteFileReadRequest,
@@ -15,6 +16,9 @@ import type {
 import type { RemoteWorkspaceRef } from '../workspace-ref'
 import type { RemoteFilePendingMutation } from '../remote-mutation-identity'
 import { defineIpcCall } from './contract'
+
+export const MAX_REMOTE_DRAFT_STORE_BYTES = 16 * 1024 * 1024
+export const MAX_REMOTE_DRAFT_TEXT_BYTES = 2 * 1024 * 1024
 
 export const DOCUMENT_SCHEME = 'studio-document'
 export type DocumentPreviewRequest =
@@ -47,6 +51,7 @@ export interface RemoteApiContract {
   createFile(request: RemoteFileCreateRequest): Promise<RemoteFileMutationResult>
   renameFile(request: RemoteFileRenameRequest): Promise<RemoteFileMutationResult>
   deleteFile(request: RemoteFileDeleteRequest): Promise<RemoteFileMutationResult>
+  conversationDrafts(input: RemoteDraftRequest): Promise<RemoteDraftRead | void>
   getDraft(input: { ref: RemoteWorkspaceRef; path: string }): Promise<RemoteFileDraft | null>
   saveDraft(draft: RemoteFileDraft): Promise<void>
   deleteDraft(input: { ref: RemoteWorkspaceRef; path: string }): Promise<void>
@@ -97,6 +102,9 @@ export const remoteIpc = {
   ),
   deleteFile: defineIpcCall<[request: RemoteFileDeleteRequest], RemoteFileMutationResult>(
     'remote:deleteFile',
+  ),
+  conversationDrafts: defineIpcCall<[RemoteDraftRequest], RemoteDraftRead | void>(
+    'remote:conversationDrafts',
   ),
   getDraft: defineIpcCall<
     [input: { ref: RemoteWorkspaceRef; path: string }],

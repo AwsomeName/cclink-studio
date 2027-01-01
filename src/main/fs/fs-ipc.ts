@@ -27,8 +27,15 @@ import {
   productScanSchema,
 } from '../../shared/app-development'
 import { externalOpenQueue } from './external-open-queue'
-import { BrowserWindow, dialog, shell, type IpcMainInvokeEvent, type WebContents } from 'electron'
-import { fileCopyRevision, readFileClipboard } from './file-clipboard'
+import {
+  BrowserWindow,
+  clipboard,
+  dialog,
+  shell,
+  type IpcMainInvokeEvent,
+  type WebContents,
+} from 'electron'
+import { readFileClipboard, writeFileClipboard } from './file-clipboard'
 import { FileService } from './file-service'
 import { SettingsService } from '../settings/settings-service'
 import { randomUUID } from 'crypto'
@@ -654,7 +661,10 @@ export function registerFsIpc(
     await fs.move(oldPath, newPath)
   })
 
-  handle(fsIpc.fileCopyRevision, () => fileCopyRevision())
+  handle(fsIpc.copyFileToClipboard, async (_event, workspacePath, path) =>
+    writeFileClipboard(await fs.resolveClipboardEntry(workspacePath, path)),
+  )
+  handle(fsIpc.writeClipboardText, (_event, text) => clipboard.writeText(text))
   handle(fsIpc.pasteFiles, async (_event, input) => {
     const source = await readFileClipboard(input.internalRevision)
     return source && fs.pasteFiles(input, source)

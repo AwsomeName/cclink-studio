@@ -304,6 +304,9 @@ export const workspaceStateSetSectionOptionsSchema = z
         }),
         z.object({
           type: z.literal('delete-conversation'),
+          expectedArchivedAt: z.number().int().positive().optional(),
+          expectedGeneration: z.number().int().nonnegative().optional(),
+          expectedHubSource: z.string().max(512).nullable().optional(),
           conversationId: boundedIdentifierSchema(256),
         }),
       ])
@@ -355,6 +358,15 @@ const diaryImportPreviewSchema = z
   .strict()
 
 export const workspaceStateIpcContracts = {
+  inspectArchived: bindIpcParser(workspaceStateIpc.inspectArchived, (args) =>
+    z
+      .tuple([
+        z.number().int().nonnegative(),
+        z.string().min(1).max(256),
+        z.array(z.string().min(1).max(512)).min(1).max(100),
+      ])
+      .parse(args),
+  ),
   draftRemoteHome: bindIpcParser(workspaceStateIpc.draftRemoteHome, (args) =>
     z.tuple([anyRemoteWorkspaceRefSchema, z.string().uuid()]).parse(args),
   ),
@@ -432,21 +444,23 @@ export const workspaceStateIpcContracts = {
   ),
   initializePersonalSpace: bindLegacyNoArgs(workspaceStateIpc.initializePersonalSpace),
   ensurePersonalSpace: bindLegacyNoArgs(workspaceStateIpc.ensurePersonalSpace),
-  listCompanySpaces: bindLegacyNoArgs(workspaceStateIpc.listCompanySpaces),
+  saveCompanyGit: bindIpcParser(workspaceStateIpc.saveCompanyGit, (args) =>
+    ipcArgs(absolutePathSchema.parse(args[0]), companyGitPolicy.parse(args[1])),
+  ),
   inspectCompanyGit: bindIpcParser(workspaceStateIpc.inspectCompanyGit, (args) =>
     ipcArgs(absolutePathSchema.parse(args[0])),
   ),
   inspectCompanySpace: bindIpcParser(workspaceStateIpc.inspectCompanySpace, (args) =>
     ipcArgs(absolutePathSchema.parse(args[0])),
   ),
-  connectCompanySpace: bindIpcParser(workspaceStateIpc.connectCompanySpace, (args) =>
+  prepareCompanySpace: bindIpcParser(workspaceStateIpc.prepareCompanySpace, (args) =>
     ipcArgs(
       z
         .object({
           workspacePath: absolutePathSchema.optional(),
-          gitPolicy: companyGitPolicy.optional(),
+          expectedCompany: absolutePathSchema.nullable(),
+          expectedProjectId: z.string().min(1).max(128).nullable().optional(),
           initializeName: z.string().trim().min(1).max(128).optional(),
-          shortcutOnly: z.boolean().optional(),
         })
         .strict()
         .parse(args[0]),
@@ -472,6 +486,13 @@ export const workspaceStateIpcContracts = {
         z
           .object({
             requestId: z.string().uuid(),
+            companySwitch: z
+              .object({
+                previous: absolutePathSchema.nullable(),
+                projectId: z.string().min(1).max(128),
+              })
+              .strict()
+              .optional(),
             expected: z
               .object({ ref: workspaceRefSchema, generation: z.number().int().nonnegative() })
               .strict(),

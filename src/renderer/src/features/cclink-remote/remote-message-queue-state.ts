@@ -1,3 +1,10 @@
+import {
+  attachmentWarning,
+  queueBlock,
+  REVIEW_PAUSE,
+  RESTORED_PAUSE,
+} from '../agent-conversations/remote-draft-recovery'
+import { checkpointRemoteSend } from '../agent-conversations/remote-draft-flush'
 import { inlineTerminalGrants } from '../agent-composer/inline-terminal-grants'
 import { remoteReferenceError } from '../agent-conversations/payload'
 import {
@@ -60,6 +67,7 @@ export interface RemoteMessageQueue {
   dispatchId: string | null
   /** Current manual submission is never a waiting queue item. */
   directSubmission?: RemoteQueuedMessage
+  manualResumeId?: string
   acceptedSubmission?: SubmissionPreview
   projectedDispatch?: boolean
   /** A projection of the existing main-process conversation lifecycle, never a timer. */
@@ -176,15 +184,30 @@ function changeRemoteWaiting(
   const change = changeWaiting(queue, id, action, {
     text: state.remoteAgentDrafts[key] ?? '',
     images: state.remoteAgentImages[key],
+    hasTransientResources: !!attachmentWarning(state.remoteMissingAttachments[key]),
   })
   if (!change) return
   return {
     remoteMessageQueues: {
       ...state.remoteMessageQueues,
-      [key]: { ...queue, items: change.items, pauseReason: change.pauseReason ?? null },
+      [key]: {
+        ...queue,
+        items: change.items,
+        pauseReason:
+          change.pauseReason === REVIEW_PAUSE && !change.items.some((row) => row.needsReview)
+            ? RESTORED_PAUSE
+            : (change.pauseReason ?? null),
+      },
     },
     ...(action === 'edit'
       ? {
+          remoteMissingAttachments: {
+            ...state.remoteMissingAttachments,
+            [key]: {
+              missingImages: change.item.missingImages,
+              missingTerminal: change.item.missingTerminal,
+            },
+          },
           remoteAgentDrafts: { ...state.remoteAgentDrafts, [key]: change.item.content },
           remoteAgentImages: { ...state.remoteAgentImages, [key]: change.item.pendingImages },
         }
@@ -204,6 +227,11 @@ export const createRemoteMessageQueueSlice: StateCreator<
   submitRemoteAgentDraft: (ref, sessionId, forceQueue = false, instruction) => {
     const key = remoteAgentComposerKey(ref, sessionId)
     const state = get()
+    const missing = attachmentWarning(state.remoteMissingAttachments[key])
+    if (!instruction && missing) {
+      set({ error: missing })
+      return false
+    }
     if (!instruction && remoteSendBlocked(ref, sessionId)) return false
     const content = instruction ?? (state.remoteAgentDrafts[key] ?? '').trim()
     const wireContent = instruction ?? boundMessage(content, sessionId ?? '', ref)
@@ -305,7 +333,12 @@ export const createRemoteMessageQueueSlice: StateCreator<
     const state = get()
     const queue = state.remoteMessageQueues[key]
     if (!queue || (!pauseReason && state.remoteControls[key]?.submitting)) return
-    let next = { ...queue, pauseReason }
+    if (!pauseReason) pauseReason = queueBlock(queue.items, queue.items[0]) ?? null
+    let next: RemoteMessageQueue = {
+      ...queue,
+      pauseReason,
+      manualResumeId: !pauseReason && queue.pauseReason ? queue.items[0]?.id : undefined,
+    }
     if (pauseReason === null && queue.pauseReason && queue.needsReconcile) {
       const target = captureActiveWorkspaceTarget()
       const session = state.sessions.find(
@@ -374,6 +407,11 @@ export const createRemoteMessageQueueSlice: StateCreator<
       !sameWorkspaceIdentity(target.ref, queue.ref)
     )
       return
+    const blocked = queueBlock(queue.items, item)
+    if (blocked) {
+      get().pauseRemoteMessageQueue(key, blocked)
+      return
+    }
     if (
       queue.sessionId &&
       get().sessions.find(
@@ -385,6 +423,7 @@ export const createRemoteMessageQueueSlice: StateCreator<
     const verified =
       queue.sessionId && remoteDispatchGuard(workspaceRefKey(queue.ref)!, queue.sessionId)
     if (!direct && verified && !verified()) return
+    const manual = direct || !!selectedId || queue.manualResumeId === item.id
     const accountId = get().session.user?.id
     const selectedAtDispatch = get().selectedSessionId
     const ownsDispatch = (): boolean =>
@@ -398,18 +437,25 @@ export const createRemoteMessageQueueSlice: StateCreator<
         },
       }))
     }
-    const fail = (reason: string): void => {
+    const fail = (reason: string, unknown = false): void => {
       if (!ownsDispatch()) return
       set((state) => {
         const current = state.remoteMessageQueues[key]
-        const { draft, items } = direct
-          ? recoverConversationDraft(
-              item,
-              { text: state.remoteAgentDrafts[key], images: state.remoteAgentImages[key] },
-              current.items,
-              { imageScope: 'remote:' + key },
-            )
-          : { draft: undefined, items: current.items }
+        const { draft, items } = unknown
+          ? {
+              draft: undefined,
+              items: (direct ? [item, ...current.items] : current.items).map((row) =>
+                row.id === item.id ? { ...row, needsReview: true } : row,
+              ),
+            }
+          : direct
+            ? recoverConversationDraft(
+                item,
+                { text: state.remoteAgentDrafts[key], images: state.remoteAgentImages[key] },
+                current.items,
+                { imageScope: 'remote:' + key },
+              )
+            : { draft: undefined, items: current.items }
         return {
           ...(isWorkspaceTargetCurrent(target) &&
           (state.selectedSessionId === selectedAtDispatch ||
@@ -430,7 +476,11 @@ export const createRemoteMessageQueueSlice: StateCreator<
               directSubmission: undefined,
               awaitingCompletion: false,
               needsReconcile: false,
-              pauseReason: items.length ? (current.pauseReason ?? reason) : null,
+              pauseReason: unknown
+                ? REVIEW_PAUSE
+                : items.length
+                  ? (current.pauseReason ?? reason)
+                  : null,
             },
           },
         }
@@ -440,11 +490,14 @@ export const createRemoteMessageQueueSlice: StateCreator<
       error: null,
       remoteMessageQueues: {
         ...state.remoteMessageQueues,
-        [key]: { ...queue, dispatchId: item.id },
+        [key]: { ...queue, dispatchId: item.id, manualResumeId: undefined },
       },
     }))
     try {
       if (verified && !verified()) throw Error('正在核对专属会话，请核对后重试')
+      const saving = checkpointRemoteSend('cclink', key, manual)
+      if (saving) await saving
+      if (!ownsDispatch()) return
       const status = await window.cclinkStudio.remote.getStatus(queue.ref)
       if (!ownsDispatch()) return
       if (!direct && !selectedId && get().remoteMessageQueues[key].needsReconcile) return
@@ -524,6 +577,8 @@ export const createRemoteMessageQueueSlice: StateCreator<
         if (isWorkspaceTargetCurrent(target))
           useTabStore.getState().bindRemoteDraft(queue.ref, sessionId, session.name)
         key = newKey
+        await checkpointRemoteSend('cclink', key, manual)
+        if (!ownsDispatch()) return
       }
       if (!isWorkspaceTargetCurrent(target))
         throw new Error('工作空间已切换，请返回原会话后继续队列')
@@ -600,6 +655,7 @@ export const createRemoteMessageQueueSlice: StateCreator<
         })
         .catch((error: unknown) => ({
           success: false,
+          deliveryUnknown: true,
           error: error instanceof Error ? error.message : String(error),
         }))
       if (!ownsDispatch()) return
@@ -607,7 +663,7 @@ export const createRemoteMessageQueueSlice: StateCreator<
       const current = state.remoteMessageQueues[key]
       if (!receipt.success && !current.projectedDispatch) {
         void access.release()
-        fail(receipt.error || '远程消息发送失败')
+        fail(receipt.error || '远程消息发送失败', receipt.deliveryUnknown)
         return
       }
       const acceptedSubmission =

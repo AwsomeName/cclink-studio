@@ -238,7 +238,7 @@ export async function previewCleanup(root: CleanupRoot, request: CleanupRequest)
   return { rows: rows.map((row) => ({ ...row, assertSource })), history, warnings }
 }
 
-export async function applyCleanup(row: CleanupRow) {
+export async function applyCleanup(row: CleanupRow, options?: { keepConversation?: boolean }) {
   const { command, agent } = row
   if (row.blocked) throw Error(row.blocked)
   row.assertSource()
@@ -303,5 +303,5 @@ export async function applyCleanup(row: CleanupRow) {
   )
     throw Error('正在确认停止，稍后请重新检查')
   if (settled.queuedMessages?.length) throw Error('会话已变化，请重新检查')
-  await useAgentStore.getState().archiveConversation(agent.id)
+  if (!options?.keepConversation) await useAgentStore.getState().archiveConversation(agent.id)
 }

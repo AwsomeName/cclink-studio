@@ -8,11 +8,10 @@ export const SEARXNG_CREDENTIAL_ID = 'extension:searxng:default'
 /** Engines Argus verified on 2026-09-06; results from other engines are dropped. */
 export const SEARXNG_DEFAULT_ENGINES = ['bing', 'bing news', 'duckduckgo news'] as const
 
-export const techDailyProviders = ['web_search', 'deepseek', 'searxng'] as const
+export const techDailyProviders = ['web_search', 'searxng'] as const
 export type TechDailyProvider = (typeof techDailyProviders)[number]
 export const TECHDAILY_PROVIDER_LABELS: Record<TechDailyProvider, string> = {
   web_search: '跟随 Studio 联网搜索',
-  deepseek: 'DeepSeek 联网搜索',
   searxng: 'SearXNG 远程服务',
 }
 
@@ -48,8 +47,11 @@ export const techDailySettingsSchema = z
   .object({
     /** Daily automatic generation (manual generation ignores it). On by default. */
     enabled: z.boolean().default(true),
-    // Legacy YAML without a selection must not silently expand its destinations.
-    search_provider: z.enum(techDailyProviders).default('deepseek'),
+    // Accept the retired value only when reading synced YAML. New saves use the current enum.
+    search_provider: z.preprocess(
+      (value) => (value === 'deepseek' ? 'web_search' : value),
+      z.enum(techDailyProviders).default('web_search'),
+    ),
     freshness_days: z.number().int().min(1).max(14).default(3),
     keep_undated: z.boolean().default(true),
     results_per_query: z.number().int().min(5).max(20).default(15),

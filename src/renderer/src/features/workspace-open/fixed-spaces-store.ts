@@ -18,6 +18,7 @@ export { isHubWorkspace, useFixedSpacesStore }
 
 export function dismissIdleFirstUse() {
   const { firstUse, firstUseBusy } = useFixedSpacesStore.getState()
+  if (useFixedSpacesStore.getState().setup) useFixedSpacesStore.setState({ setup: null })
   if (firstUse && !firstUseBusy) useFixedSpacesStore.setState({ firstUse: false })
 }
 
@@ -109,7 +110,7 @@ async function resolveFixedPath(role: FixedSpaceRole, generation: number, sectio
   }
   if (useFixedSpacesStore.getState().spaces?.[role]?.workspacePath !== result.workspacePath) {
     const spaces = await refreshFixedSpaces()
-    if (spaces[role]?.workspacePath !== result.workspacePath) throw Error('固定空间已变化，请重试')
+    if (spaces[role]?.workspacePath !== result.workspacePath) throw Error('工作空间已变化，请重试')
   }
   return result.workspacePath
 }

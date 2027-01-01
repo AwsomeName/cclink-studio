@@ -4,7 +4,7 @@
 # 可以把 Argus 的 queries.yaml 整段粘进来。下面几项是 Studio 新增的开关，也可在
 # “项目设置 · 我的空间 · 科技日报”里改：
 # - enabled：是否每天自动生成（默认开；关掉后只能手动生成）
-# - search_provider：web_search（跟随 Studio）、deepseek（仅用 DeepSeek）或 searxng（地址只存本机）
+# - search_provider：web_search（默认跟随 Studio 联网搜索）或 searxng（地址只存本机）
 # - keep_undated：网址和搜索结果都没有日期时是否保留（Argus 默认保留）
 # - results_per_query：每个搜索词取前几条
 # - daily_call_limit：单轮上游请求预算（含顺延、重试和读原文），0 不限单轮
@@ -19,7 +19,7 @@
 #   ai_chip=算力芯片 vs chip=制造；embodied=具身浪潮 vs robot=传统机器人；corp=跨领域兜底
 
 enabled: true
-search_provider: deepseek
+search_provider: web_search
 freshness_days: 3
 keep_undated: true
 results_per_query: 15

@@ -4,21 +4,7 @@ import {
   type CompanyGitPolicy,
   type CompanyGitStatus,
 } from '@shared/company-workspace/company-git'
-import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-state'
-import { beginWorkspaceRuntimeTransition } from '../../utils/workspace-transition'
-
-export function openBindingSettings() {
-  const ref = useWorkspaceStore.getState().activeWorkspaceRef
-  useFixedSpacesStore.setState({
-    setup: {
-      section: 'overview',
-      generation: beginWorkspaceRuntimeTransition(),
-      preferredPath: ref.kind === 'local' ? ref.path : undefined,
-    },
-  })
-}
-
 export function useCompanyGit(path: string, revision = 0) {
   const binding = useFixedSpacesStore((s) => s.spaces?.company)
   const [result, setResult] = useState<{
@@ -62,44 +48,62 @@ export function gitSummary(status?: CompanyGitStatus | null) {
   )
 }
 
-export function CompanyGitOptions({
-  status,
-  policy,
-  onChange,
-  disabled,
-}: {
-  status?: CompanyGitStatus | null
-  policy?: CompanyGitPolicy
-  onChange: (value?: CompanyGitPolicy) => void
-  disabled: boolean
-}) {
+export function CompanyGitSettings({ path }: { path: string }) {
+  const [revision, setRevision] = useState(0)
+  const git = useCompanyGit(path, revision)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const status = git?.status
   const [expanded, setExpanded] = useState(false)
-  const all = !!policy && Object.values(policy).every(Boolean)
+  if (git?.error) return <p role="alert">{git.error}</p>
+  if (!status || status.projectSyncEnabled) return null
+  const policy = status.ignored
+  const all = Object.values(policy).every(Boolean)
+  async function onChange(choice: CompanyGitPolicy) {
+    setBusy(true)
+    setError('')
+    try {
+      const saved = await window.cclinkStudio.workspaceState.saveCompanyGit(path, choice)
+      if (
+        Object.keys(choice).some(
+          (key) =>
+            choice[key as keyof CompanyGitPolicy] !== saved.ignored[key as keyof CompanyGitPolicy],
+        )
+      )
+        setError('Git 规则冲突，请检查 .gitignore')
+      setRevision((i) => i + 1)
+    } catch (e) {
+      setError('隔离规则保存失败。' + String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
   return (
-    <fieldset disabled={disabled || status === null} className="company-git-options">
+    <fieldset disabled={busy} className="company-git-options">
       <legend>{gitSummary(status)}</legend>
       <label>
         <input
           type="checkbox"
           role="switch"
-          checked={all && !expanded}
-          onChange={(e) => {
-            // Expanding directory choices must not release any data. A synced
-            // project's unsaved opt-in can still be withdrawn without writing rules.
-            setExpanded(!e.target.checked)
-            if (e.target.checked) onChange(ignoreCompanyData)
-            else if (status?.projectSyncEnabled && !status.managed) onChange(undefined)
-          }}
+          checked={all}
+          onChange={(e) =>
+            void onChange(
+              e.target.checked
+                ? ignoreCompanyData
+                : { workspace: false, accounts: false, operations: false },
+            )
+          }
         />
         公司经营数据不进 Git
       </label>
-      {status?.projectSyncEnabled && (
-        <p>此目录已启用项目同步。开启后新增共享记录将不再随 Git 同步。</p>
-      )}
+      <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        {expanded ? '收起' : '展开'}子目录规则
+      </button>
+      {error && <p role="alert">{error}</p>}
       {status?.conflicts?.length ? (
         <p role="alert">Git 规则冲突，以下路径仍被忽略：{status.conflicts.join('、')}</p>
       ) : null}
-      {policy && (expanded || !all) && (
+      {expanded && (
         <div>
           勾选要继续忽略的目录
           {(
@@ -114,8 +118,7 @@ export function CompanyGitOptions({
                 type="checkbox"
                 checked={policy[key]}
                 onChange={(e) => {
-                  setExpanded(false)
-                  onChange({ ...policy, [key]: e.target.checked })
+                  void onChange({ ...policy, [key]: e.target.checked })
                 }}
               />
               {label}
@@ -124,7 +127,7 @@ export function CompanyGitOptions({
         </div>
       )}
       {status?.tracked && <p role="alert">已有文件被 Git 跟踪，忽略规则不会取消跟踪。</p>}
-      {status && <small>保存时按选择更新 .gitignore，项目同步设置保持不变。</small>}
+      {status && <small>更改后立即更新 .gitignore，项目同步设置保持不变。</small>}
     </fieldset>
   )
 }

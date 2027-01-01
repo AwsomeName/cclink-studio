@@ -1,4 +1,10 @@
+import {
+  attachmentWarning,
+  queueBlock,
+  recoveryNotice,
+} from '../agent-conversations/remote-draft-recovery'
 import { parseMessageParts } from '@shared/message-parts'
+import { SKIP_QUESTION_REPLY } from '../agent-conversations/question-skip'
 import { remoteReferenceError } from '../agent-conversations/payload'
 import type { ComposerEditorHandle as ComposerHandle } from '../../features/agent-composer/composer-handle'
 import { hostDraftSelection } from './draft-harness'
@@ -83,6 +89,7 @@ import { useConversationDiagnostics } from '../../components/agent-panel/use-con
 import {
   hostDraftText,
   withHostTerminals,
+  HostReceiptMissing,
   cancelHostSwitch,
   canStartNewHostSession,
   clearPendingHostHarness,
@@ -103,6 +110,7 @@ import {
   stopCodexHost,
   sendToCodexHostSession,
   settleHere,
+  hostInteractionKey,
   startCodexHostSessionSync,
   useCodexHostSessionStore,
 } from './codexhost-session-store'
@@ -408,13 +416,18 @@ function CodexHostController({
   const { text: draft, images } = sourceDraft
   const updateDraft = useCodexHostSessionStore((state) => state.updateDraft)
   const setDraft = useCallback(
-    (text: string) => updateDraft(draftKey, (current) => ({ ...current, text })),
-    [updateDraft, draftKey],
+    (text: string) =>
+      updateDraft(draftKey, (current) => ({ ...current, text }), workspaceRef.endpointId),
+    [updateDraft, draftKey, workspaceRef.endpointId],
   )
   const setImages = useCallback(
     (change: (images: TransientImageAttachment[]) => TransientImageAttachment[]) =>
-      updateDraft(draftKey, (current) => ({ ...current, images: change(current.images) })),
-    [updateDraft, draftKey],
+      updateDraft(
+        draftKey,
+        (current) => ({ ...current, images: change(current.images) }),
+        workspaceRef.endpointId,
+      ),
+    [updateDraft, draftKey, workspaceRef.endpointId],
   )
 
   const pendingAction = useCodexHostSessionStore((state) => state.pendingActions[draftKey])
@@ -535,6 +548,7 @@ function CodexHostController({
   )
   const changeQueuedMessage = useCodexHostSessionStore((state) => state.changeQueuedMessage)
   const canSend =
+    !attachmentWarning(sourceDraft) &&
     (!activePendingHarness ||
       canStartNew ||
       canStartNewHostSession(sessionId!, workspaceRef, { beforeConsent: true })) &&
@@ -818,6 +832,11 @@ function CodexHostController({
           isCurrent() &&
           initialSelection === sessionId &&
           codexHostWorkspaceEntry(current, workspaceRef)?.selectedSessionId === sessionId
+        if (createdId && stillOwnsDraft) {
+          useCodexHostSessionStore.setState((s) => ({
+            draftMachines: { ...s.draftMachines, [createdId]: workspaceRef.endpointId },
+          }))
+        }
         if (createdId && dedicated) {
           if (
             result.success &&
@@ -903,6 +922,13 @@ function CodexHostController({
         }
       }
     } catch (sendError) {
+      if (
+        sendError instanceof HostReceiptMissing &&
+        useCodexHostSessionStore.getState().pendingActions[draftKey] === submitting
+      ) {
+        submission.cancel()
+        store.hold(draftKey, { messageId: '', submitted: sourceDraft })
+      }
       if (isCurrent()) setError(sendError instanceof Error ? sendError.message : String(sendError))
     } finally {
       submission.restore()
@@ -955,7 +981,9 @@ function CodexHostController({
       (Object.hasOwn(CODEXHOST_HARNESS_LABEL, session.harness)
         ? CODEXHOST_HARNESS_LABEL[session.harness]
         : session.harness))
-  const notices: ProjectSession['notices'] = []
+  const notices: ProjectSession['notices'] = recoveryNotice(sourceDraft, () =>
+    updateDraft(draftKey, ({ text, images }) => ({ text, images })),
+  )
   if (!sessionId && !draftChoice && defaults.notice)
     notices.push({
       id: 'runtime-default',
@@ -1265,9 +1293,10 @@ function CodexHostController({
         ? '首句未发送，请移走当前草稿后取回原稿'
         : sessionId
           ? '送达待核对，后续发送已暂停'
-          : '创建会话未确认，首句未发送。请先核对会话列表。',
+          : '创建会话或首句送达待核对，请先查看会话列表。',
       detail: [
         messageSummary(held.submitted?.text ?? '').slice(0, 300),
+        attachmentWarning(held.submitted),
         held.submitted?.images.length ? held.submitted.images.length + ' 张图片' : '',
       ]
         .filter(Boolean)
@@ -1284,9 +1313,7 @@ function CodexHostController({
         },
         ...(held.unsent
           ? [{ id: 'discard', label: '放弃原稿', onInvoke: () => resolve(false) }]
-          : sessionId
-            ? [{ id: 'seen', label: '已在远端看到', onInvoke: () => resolve(false) }]
-            : []),
+          : [{ id: 'seen', label: '已在远端看到', onInvoke: () => resolve(false) }]),
         {
           id: 'restore',
           label: held.queueId ? '恢复待发队列' : held.submitted ? '取回原稿' : '确认解除暂停',
@@ -1517,7 +1544,11 @@ function CodexHostController({
   const timeline = [...previous, ...projected]
   const permissions: AgentPanelPermissionModel[] = []
   for (const interaction of view?.interactions ?? []) {
-    const respond = async (actionId: string, answers?: Record<string, string[]>) => {
+    const respond = async (
+      actionId: string,
+      answers?: Record<string, string[]>,
+      kind: 'submit' | 'skip' = 'submit',
+    ) => {
       if (!sessionId || busy || !isCurrent()) return
       if (
         answers &&
@@ -1529,14 +1560,14 @@ function CodexHostController({
         return
       }
       const questionKey = answers ? card.question?.id : undefined
-      const finish = useCodexHostSessionStore
-        .getState()
-        .beginAction(draftKey, 'submit', questionKey)
+      const state = useCodexHostSessionStore.getState()
+      if (questionKey && state.syncNotices[sessionId]?.questionReceipts?.[questionKey]) return
+      const finish = state.beginAction(draftKey, kind, questionKey)
       if (!finish) return
       setError(null)
-      const unsettle = settleHere(sessionId, [interaction])
+      const unsettle = questionKey ? undefined : settleHere(sessionId, [interaction])
       const reject = (message: string) => {
-        unsettle()
+        unsettle?.()
         if (isCurrent()) setError(questionKey ? { questionKey, message } : message)
       }
       try {
@@ -1544,11 +1575,17 @@ function CodexHostController({
           sessionId,
           requestId: interaction.requestId,
           epoch: interaction.epoch,
+          ...(questionKey && interaction.turnId ? { questionTurnId: interaction.turnId } : {}),
           actionId,
           answers,
         })
         if (!result.success) reject(result.error.message)
-        await useCodexHostSessionStore.getState().loadSession(sessionId)
+        else if (questionKey) {
+          state.acknowledgeQuestion(sessionId, questionKey, kind)
+          if (kind === 'skip' && isCurrent())
+            useToastStore.getState().show('已跳过本次提问', 'info')
+        }
+        await state.loadSession(sessionId)
       } catch {
         reject('无法提交，请刷新会话后重试')
       } finally {
@@ -1560,7 +1597,13 @@ function CodexHostController({
       sessionId!,
       busy || !connected || !entry?.data?.chatEnabled,
       respond,
-      { pendingKey: pendingAction?.questionKey, error: questionError, approval: view?.approval },
+      {
+        pendingKey: pendingAction?.questionKey,
+        skipping: pendingAction?.kind === 'skip',
+        receipts: notice?.questionReceipts,
+        error: questionError,
+        approval: view?.approval,
+      },
     )
     if (card.question) timeline.push(card.question)
     if (card.permission) permissions.push(card.permission)
@@ -1644,7 +1687,9 @@ function CodexHostController({
     submissions: localSends && {
       conversationId: draftKey,
       workspaceKey: workspaceRefKey(workspaceRef),
-      items: localSends.flatMap((entry) => (entry.images === undefined ? [] : [entry])),
+      items: localSends.flatMap((entry) =>
+        entry.images === undefined || entry.projected ? [] : [entry],
+      ),
     },
     input: {
       suggestionSource:
@@ -1698,6 +1743,11 @@ function CodexHostController({
         queue && sessionId
           ? {
               ...queue,
+              items: held?.queueId
+                ? queue.items.map((item) =>
+                    item.id === held.queueId ? { ...item, needsReview: true } : item,
+                  )
+                : queue.items,
               ...queueGate({
                 pauseReason: queue.pauseReason,
                 offline: !hasStream,
@@ -1716,6 +1766,11 @@ function CodexHostController({
               sendNow: {
                 mayStop: (id) => active && !!target && queuedSendMayStop(target, id),
                 reason: (id) => {
+                  const blocked = queueBlock(
+                    queue.items,
+                    queue.items.find((i) => i.id === id),
+                  )
+                  if (blocked) return blocked
                   if (
                     !connected ||
                     held ||
@@ -1997,29 +2052,42 @@ export function projectInteraction(
   interaction: CodexHostInteractionView,
   sessionId: string,
   disabled: boolean,
-  respond: (actionId: string, answers?: Record<string, string[]>) => void,
+  respond: (actionId: string, answers?: Record<string, string[]>, kind?: 'submit' | 'skip') => void,
   feedback?: {
     pendingKey?: string
+    skipping?: boolean
+    receipts?: Record<string, 'skip' | 'submit'>
     error: { questionKey: string; message: string } | null
     approval?: { mode: string; protected?: boolean }
   },
 ): { question?: AgentPanelTimelineItem; permission?: AgentPanelPermissionModel } {
   if (!interaction.questions && feedback?.approval?.mode === 'full' && !feedback.approval.protected)
     return {}
-  const id = JSON.stringify([
-    sessionId,
-    interaction.epoch,
-    interaction.turnId,
-    interaction.requestId,
-  ])
+  const id = hostInteractionKey(sessionId, interaction)
+  const receipt = feedback?.receipts?.[id]
+  // A Host choice-only required field cannot carry a free-form reply. Never pick a
+  // listed option on behalf of the user or bypass the live question validation.
+  const fields = interaction.questions
+  const onSkip =
+    fields?.length && fields.every((q) => q.freeText || q.optional)
+      ? () =>
+          respond(
+            'answer',
+            Object.fromEntries(fields.map((q) => [q.id, q.freeText ? [SKIP_QUESTION_REPLY] : []])),
+            'skip',
+          )
+      : undefined
   const question = interaction.questions?.length
     ? {
         kind: 'question' as const,
         id,
         question: {
           id,
-          title: '待回答 · ' + interaction.title,
+          title: (receipt ? '已回答 · ' : '待回答 · ') + interaction.title,
+          answered: Boolean(receipt),
+          skipped: receipt === 'skip',
           submitting: feedback?.pendingKey === id,
+          skipping: feedback?.pendingKey === id && feedback.skipping,
           error: feedback?.error?.questionKey === id ? feedback.error.message : null,
           disabled,
           questions: interaction.questions.map((q) => ({
@@ -2031,6 +2099,7 @@ export function projectInteraction(
             options: q.choices.map((label) => ({ label })),
           })),
           maxAnswerLength: 8000,
+          onSkip,
           onSubmit: (answers: Record<string, string[]>) => respond('answer', answers),
         },
       }

@@ -62,6 +62,8 @@ export type CclinkRemoteMessage =
       id: string
       timestamp: number
       requestId: string
+      /** The Agent may number the question separately from the turn it belongs to. */
+      traceId?: string
       toolUseId: string
       questions: Array<{
         id: string
@@ -75,6 +77,29 @@ export type CclinkRemoteMessage =
       resolution?: 'original_turn' | 'new_turn'
     }
   | { type: 'system'; id: string; content: string; timestamp: number; remoteError?: RemoteError }
+
+type RemoteQuestion = Extract<CclinkRemoteMessage, { type: 'userQuestion' }>
+
+export function isRemoteQuestionReplyable(message: CclinkRemoteMessage): message is RemoteQuestion {
+  return (
+    message.type === 'userQuestion' &&
+    message.questions.length > 0 &&
+    !message.answered &&
+    (!message.status || message.status === 'expired')
+  )
+}
+
+export function findReplyableRemoteQuestion(
+  messages: CclinkRemoteMessage[],
+): RemoteQuestion | null {
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index]
+    // A newer user turn or question supersedes older unresolved history.
+    if (message.type === 'user') return null
+    if (message.type === 'userQuestion') return isRemoteQuestionReplyable(message) ? message : null
+  }
+  return null
+}
 
 export function normalizeCclinkRemoteImageUrls(value: unknown): string[] {
   if (!Array.isArray(value)) return []

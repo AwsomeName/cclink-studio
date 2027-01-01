@@ -10,7 +10,7 @@ const workspaceRef = { kind: 'local' as const, path: '/personal' }
 const ok = (data: unknown) => ({ success: true, data })
 const settings = {
   enabled: true,
-  search_provider: 'deepseek',
+  search_provider: 'web_search',
   generate_at: '06:10',
   catch_up: true,
   freshness_days: 3,
@@ -35,7 +35,6 @@ const status = {
   ready: true,
   providers: {
     web_search: { ready: true, route: 'Exa → DeepSeek · 跳过 You.com HTTP 429' },
-    deepseek: { ready: true },
     searxng: { ready: true },
   },
   nextAuto: { at: today.toISOString(), trigger: 'scheduled' },
@@ -85,7 +84,7 @@ it('uses a native summary, preserves drafts and reports the effective defaults w
   expect(summary().querySelector('button,input')).toBeNull()
   const initial = summary().textContent
   expect(initial).toContain('已启用')
-  expect(initial).toContain('DeepSeek 联网搜索')
+  expect(initial).toContain('跟随 Studio 联网搜索')
   expect(initial).toContain('下一次：今天 09:25')
   await toggle()
   expect(details().open).toBe(true)
@@ -109,7 +108,7 @@ it('separates disabled, not-ready and catch-up scheduling from provider readines
   await render()
   expect(summary().querySelector('.workspace-settings-badge')!.textContent).toBe('未启用')
   expect(summary().querySelector('.warn')).toBeNull()
-  expect(summary().textContent).toContain('DeepSeek 联网搜索')
+  expect(summary().textContent).toContain('跟随 Studio 联网搜索')
   expect(summary().textContent).not.toContain('09:25')
   await toggle()
   api.getStatus.mockResolvedValueOnce(ok({ ...status, nextAuto: undefined, autoOff: 'not-ready' }))
@@ -129,7 +128,7 @@ it('opens invalid settings without claiming the fallback is active', async () =>
   await render()
   expect(details().open).toBe(true)
   expect(summary().textContent).toContain('设置无效')
-  expect(summary().textContent).not.toMatch(/已启用|DeepSeek|09:25/)
+  expect(summary().textContent).not.toMatch(/已启用|跟随 Studio 联网搜索|09:25/)
   expect(node.querySelector('[role=alert]')!.textContent).toContain('解析失败')
   expect(button('保存科技日报设置').disabled).toBe(true)
 })
@@ -161,7 +160,7 @@ it('retries save with revision and never pairs a saved provider with stale sched
   await click('保存科技日报设置')
   expect(button('保存科技日报设置').disabled).toBe(false)
   expect(node.querySelector('[role=alert]')!.textContent).toBe('写入失败')
-  expect(summary().textContent).toContain('DeepSeek')
+  expect(summary().textContent).toContain('跟随 Studio 联网搜索')
   api.saveSettings.mockResolvedValueOnce(
     ok({ ...snapshot, revision: 'v2', settings: { ...settings, search_provider: 'searxng' } }),
   )
@@ -185,11 +184,11 @@ it('confirms trial cost, keeps all 11 columns and preserves nested samples on re
   await render()
   await toggle()
   await click('试采一轮')
-  expect(confirm).toHaveBeenCalledWith(expect.stringContaining('约 5 次 DeepSeek 搜索'))
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining('最多搜索 5 个词'))
   expect(api.collect).not.toHaveBeenCalled()
   api.collect.mockResolvedValueOnce(
     ok({
-      provider: 'deepseek',
+      provider: 'web_search',
       requests: 1,
       durationMs: 1000,
       articles: 1,
@@ -238,6 +237,7 @@ it('updates the summary and unlocks trial collection only after the save and sta
   await toggle()
   await click('使用 SearXNG 远程服务')
   expect(button('试采一轮').disabled).toBe(true)
+  expect(node.textContent).toContain('修改尚未保存，生成时仍使用「跟随 Studio 联网搜索」')
   api.saveSettings.mockResolvedValueOnce(
     ok({ ...snapshot, revision: 'v2', settings: { ...settings, search_provider: 'searxng' } }),
   )
@@ -247,6 +247,7 @@ it('updates the summary and unlocks trial collection only after the save and sta
   await click('保存科技日报设置')
   expect(button('试采一轮').disabled).toBe(false)
   expect(node.textContent).toContain('已保存到 科技日报/设置.yaml')
+  expect(node.textContent).not.toContain('修改尚未保存')
   await toggle()
   expect(summary().textContent).toContain('SearXNG')
   expect(summary().textContent).toContain('自动生成尚未就绪')
@@ -254,7 +255,7 @@ it('updates the summary and unlocks trial collection only after the save and sta
 })
 
 const trialResult = {
-  provider: 'deepseek',
+  provider: 'web_search',
   requests: 1,
   durationMs: 100,
   articles: 0,
@@ -331,7 +332,7 @@ it.each([
   await click('试采一轮')
   await click('保留无日期的结果')
   await act(async () => finish())
-  expect(summary().textContent).not.toMatch(/已启用|DeepSeek|尚未就绪|09:25/)
+  expect(summary().textContent).not.toMatch(/已启用|跟随 Studio 联网搜索|尚未就绪|09:25/)
   expect(summary().textContent).toContain('重新读取')
   expect(field('保留无日期的结果').checked).toBe(false)
   expect(api.getSettings).toHaveBeenCalledOnce()
@@ -421,6 +422,7 @@ it('keeps web search settings usable during a status refresh and after its failu
   await click('打开联网搜索设置')
   await act(async () => pending.finish({ success: false, error: '调度服务不可用' }))
   expect(summary().textContent).toContain('状态读取失败')
+  expect(node.textContent).toContain('渠道状态读取失败')
   expect(details().textContent).not.toMatch(/09:25|自动生成尚未就绪|本机 Agent 启动后开始计时/)
   expect(node.querySelector('[role=alert]')!.textContent).toContain('调度服务不可用')
   expect(button('试采一轮').disabled).toBe(true)
@@ -435,7 +437,7 @@ it('keeps web search settings usable during a status refresh and after its failu
 })
 
 it.each([ok({ ...connectionResult, ok: false }), { success: false, error: '连接测试失败' }])(
-  'does not expand on a failed SearXNG test after switching back to DeepSeek: %j',
+  'does not expand on a failed SearXNG test after switching back to Studio: %j',
   async (reply) => {
     await render()
     await toggle()
@@ -443,22 +445,23 @@ it.each([ok({ ...connectionResult, ok: false }), { success: false, error: '连�
     const pending = pendingReply()
     api.testSearxng.mockReturnValueOnce(pending.promise)
     await click('测试连接')
-    await click('使用 DeepSeek 联网搜索')
+    await click('跟随 Studio 联网搜索')
     await toggle()
     await act(async () => pending.finish(reply))
     expect(details().open).toBe(false)
-    expect(field('使用 DeepSeek 联网搜索').checked).toBe(true)
+    expect(field('跟随 Studio 联网搜索').checked).toBe(true)
   },
 )
 
-it('recommends Studio on first save and confirms the real route and budget without a DeepSeek estimate', async () => {
+it('uses Studio before first save and confirms the real route and budget without a DeepSeek estimate', async () => {
   api.getSettings.mockResolvedValueOnce(ok({ ...snapshot, status: 'missing', revision: null }))
   await render()
   await toggle()
-  expect(field('使用 DeepSeek 联网搜索').checked).toBe(true)
+  expect(field('跟随 Studio 联网搜索').checked).toBe(true)
   expect(button('试采一轮').disabled).toBe(true)
-  expect(node.textContent).toContain('自动和手动生成均仅使用 DeepSeek')
-  await click('跟随 Studio 联网搜索')
+  expect(node.querySelectorAll('input[name="techdaily-provider"]')).toHaveLength(2)
+  expect(node.textContent).toContain('自动和手动生成默认跟随 Studio 联网搜索')
+  expect(node.textContent).not.toContain('旧版兼容')
   expect(node.textContent).toContain('跳过 You.com HTTP 429')
   api.saveSettings.mockResolvedValueOnce(
     ok({ ...snapshot, settings: { ...settings, search_provider: 'web_search' } }),

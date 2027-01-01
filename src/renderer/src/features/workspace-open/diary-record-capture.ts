@@ -6,12 +6,12 @@ import type {
   FsSaveTextDocumentResult,
   FsTextDocumentSnapshot,
 } from '@shared/ipc/fs'
-import { localWorkspaceRef, workspaceRefLabel, type WorkspaceRef } from '@shared/workspace-ref'
+import type { WorkspaceRef } from '@shared/workspace-ref'
 import { useEditorStore } from '../../stores/editor-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { rewriteMarkdownRelativePaths } from '../markdown/markdown-relative-paths'
 import { useDiaryCalendar, type DiaryDayEntry } from './diary-calendar-store'
-import { useFixedSpacesStore } from './fixed-spaces-store'
+import { resolveLocalWorkspaceDisplayName } from './fixed-spaces-state'
 import {
   appendRecordToPlanMarkdown,
   buildInitialLongTermPlanContent,
@@ -291,17 +291,7 @@ export async function createLongTermPlanFile(
   return { filePath, fileName, title, content }
 }
 
-export function resolveLocalWorkspaceDisplayName(workspacePath: string): string {
-  const fixed = useFixedSpacesStore.getState().spaces
-  if (fixed?.personal?.workspacePath === workspacePath) return '我的空间'
-  if (fixed?.company?.workspacePath === workspacePath) return '我的公司'
-  const snapshot = useWorkspaceStore.getState().settingsSnapshot
-  if (snapshot?.workspacePath === workspacePath) {
-    const configuredName = snapshot.settings.name?.trim()
-    if (configuredName) return configuredName
-  }
-  return workspaceRefLabel(localWorkspaceRef(workspacePath))
-}
+export { resolveLocalWorkspaceDisplayName }
 
 export function formatDiaryRecordCapturedToast(input: {
   planName: string

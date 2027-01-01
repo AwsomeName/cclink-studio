@@ -1,19 +1,19 @@
-import React, { useMemo, useSyncExternalStore } from 'react'
+import React, { useMemo } from 'react'
+import {
+  captureSessionBatch,
+  runSerially,
+  useSessionBatchBusy,
+  currentHubScope,
+} from './session-batch'
 import { sameWorkspaceIdentity, workspaceRefKey } from '@shared/workspace-ref'
 import { sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
 import { isOwnerConversationId } from '@shared/legacy-owner'
 import { IconArchive } from '../../components/common/Icons'
 import { useToastStore } from '../../components/common/Toast'
 import { useAgentStore } from '../../stores/agent-store'
-import { useAppPageStore } from '../../stores/app-page-store'
 import { useCclinkStore } from '../../stores/cclink-store'
 import { useUIStore } from '../../stores/ui-store'
-import {
-  captureActiveWorkspaceTarget,
-  isWorkspaceTargetCurrent,
-  useWorkspaceStore,
-  type WorkspaceTarget,
-} from '../../stores/workspace-store'
+import { isWorkspaceTargetCurrent, type WorkspaceTarget } from '../../stores/workspace-store'
 import {
   codexHostActivityBadge,
   codexHostWorkspaceEntry,
@@ -52,40 +52,6 @@ type ArchiveCandidate = SessionNode & {
 }
 
 export type ArchivableSessionNode = ArchiveCandidate & { actions: SessionRowActions }
-
-const inFlightScopes = new Set<string>()
-const inFlightListeners = new Set<() => void>()
-
-function notifyInFlight(): void {
-  for (const listener of inFlightListeners) listener()
-}
-
-function subscribeInFlight(listener: () => void): () => void {
-  inFlightListeners.add(listener)
-  return () => inFlightListeners.delete(listener)
-}
-
-function currentHubScope(): string | null | undefined {
-  const { page, hubSource } = useAppPageStore.getState()
-  if (page === 'project-hub') return hubSource ?? null
-  return page === 'settings' ? hubSource : undefined
-}
-
-function scopeLockKey(workspace: WorkspaceTarget, hubScope: string | null | undefined): string {
-  return JSON.stringify([workspaceRefKey(workspace.ref) ?? 'global', hubScope ?? null])
-}
-
-async function runWithScopeLock(key: string, task: () => Promise<void>): Promise<void> {
-  if (inFlightScopes.has(key)) return
-  inFlightScopes.add(key)
-  notifyInFlight()
-  try {
-    await task()
-  } finally {
-    inFlightScopes.delete(key)
-    notifyInFlight()
-  }
-}
 
 /**
  * CodexHost sessions must have loaded activity and must not have a live running/waiting state
@@ -379,11 +345,8 @@ async function archiveSingleReadTarget(
 export async function archiveReadSessions(
   items: readonly (SessionTarget | ReadArchivableGroup)[],
 ): Promise<{ archived: number; failed: number }> {
-  const workspace = captureActiveWorkspaceTarget()
-  const hubScope = currentHubScope()
-  const isCurrent = () => isWorkspaceTargetCurrent(workspace) && currentHubScope() === hubScope
-  const lockKey = scopeLockKey(workspace, hubScope)
-  if (inFlightScopes.has(lockKey)) return { archived: 0, failed: 0 }
+  const { workspace, hubScope, isCurrent, runWithLock, busy } = captureSessionBatch()
+  if (busy()) return { archived: 0, failed: 0 }
   const groups: ReadArchivableGroup[] = items.map((item) =>
     'root' in item ? item : { root: item, children: [] },
   )
@@ -396,9 +359,8 @@ export async function archiveReadSessions(
   let closedTabs = false
   let failed = 0
   let lastError: unknown
-  await runWithScopeLock(lockKey, async () => {
-    for (const group of groups) {
-      if (!isCurrent()) break
+  await runWithLock(() =>
+    runSerially(groups, isCurrent, async (group) => {
       let childrenAllArchived = true
       for (const child of group.children) {
         if (!isCurrent()) {
@@ -419,7 +381,7 @@ export async function archiveReadSessions(
           childrenAllArchived = false
         }
       }
-      if (!childrenAllArchived || !isCurrent()) continue
+      if (!childrenAllArchived || !isCurrent()) return
       try {
         const outcome = await archiveSingleReadTarget(workspace, hubScope, group.root)
         if (outcome.status === 'archived') {
@@ -430,15 +392,15 @@ export async function archiveReadSessions(
         failed += 1
         lastError = error
       }
-    }
-  })
+    }),
+  )
 
   if (undoEntries.length > 0) {
     offerBatchArchiveUndo(workspace, undoEntries, {
       failed,
       closedTabs,
       isCurrent,
-      runWithLock: (task) => runWithScopeLock(lockKey, task),
+      runWithLock,
     })
   } else if (failed > 0 && isCurrent()) {
     useToastStore
@@ -461,17 +423,7 @@ export function ArchiveReadSessionsButton<T extends ArchivableSessionNode>({
   groups: readonly SessionGroup<T>[]
   className?: string
 }): React.ReactElement {
-  const activeRef = useWorkspaceStore((state) => state.activeWorkspaceRef)
-  const page = useAppPageStore((state) => state.page)
-  const hubSource = useAppPageStore((state) => state.hubSource)
-  const hubScope =
-    page === 'project-hub' ? (hubSource ?? null) : page === 'settings' ? hubSource : undefined
-  const lockKey = JSON.stringify([workspaceRefKey(activeRef) ?? 'global', hubScope ?? null])
-  const archiving = useSyncExternalStore(
-    subscribeInFlight,
-    () => inFlightScopes.has(lockKey),
-    () => false,
-  )
+  const archiving = useSessionBatchBusy()
   const today = useToday()
   const archivableGroups = useMemo(() => selectReadArchivableGroups(groups, today), [groups, today])
   const count = archivableGroups.reduce((sum, group) => sum + 1 + group.children.length, 0)

@@ -318,3 +318,52 @@ it('does not time out while a user decides about a dirty external file and respe
   expect(window.close).not.toHaveBeenCalled()
   coordinator.dispose()
 })
+
+it('holds Cmd+Q during update confirmation and reuses the answer on app.quit', async () => {
+  vi.clearAllMocks()
+  const window = createWindow()
+  const canQuit = vi.fn(async () => true)
+  const cancelQuit = vi.fn()
+  const coordinator = new RendererWorkspaceStateFlushCoordinator(
+    window.value as never,
+    {} as never,
+    { canQuit, cancelQuit, hideOnClose: true },
+  )
+  const decision = coordinator.prepareUpdateQuit()
+  coordinator.requestCloseAfterFlush()
+  expect(await decision).toBe(true)
+  expect(window.value.webContents.send).not.toHaveBeenCalled()
+  coordinator.cancelUpdateQuit()
+  expect(cancelQuit).toHaveBeenCalledOnce()
+  expect(await coordinator.prepareUpdateQuit()).toBe(true)
+  coordinator.commitUpdateQuit()
+  coordinator.requestCloseAfterFlush()
+  coordinator.requestCloseAfterFlush()
+  ipcRegistration.listener?.({}, { requestId: window.lastRequestId(), success: true })
+  await vi.waitFor(() => expect(window.close).toHaveBeenCalledOnce())
+  expect(canQuit).toHaveBeenCalledTimes(2)
+})
+
+it('releases the update decision if the last renderer close is cancelled', async () => {
+  const window = createWindow()
+  const canQuit = vi.fn(async () => true)
+  const cancelQuit = vi.fn()
+  const coordinator = new RendererWorkspaceStateFlushCoordinator(
+    window.value as never,
+    {} as never,
+    { canQuit, cancelQuit, hideOnClose: true },
+  )
+  expect(await coordinator.prepareUpdateQuit()).toBe(true)
+  coordinator.commitUpdateQuit()
+  coordinator.requestCloseAfterFlush()
+  ipcRegistration.listener?.(
+    {},
+    { requestId: window.lastRequestId(), success: false, closeDecision: 'cancelled' },
+  )
+  await vi.waitFor(() => expect(cancelQuit).toHaveBeenCalledOnce())
+  expect(window.close).not.toHaveBeenCalled()
+  coordinator.requestCloseAfterFlush()
+  ipcRegistration.listener?.({}, { requestId: window.lastRequestId(), success: true })
+  await vi.waitFor(() => expect(window.close).toHaveBeenCalledOnce())
+  expect(canQuit).toHaveBeenCalledTimes(2)
+})

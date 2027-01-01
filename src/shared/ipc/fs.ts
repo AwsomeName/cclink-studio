@@ -378,7 +378,10 @@ export interface FsApiContract {
   promotionWriting: (input: WritingInput) => Promise<WritingResult>
   promotionAssets: (input: PromotionAssetsInput) => Promise<PromotionAssetsResult>
   pathForFile: (file: File) => string
-  fileCopyRevision: () => Promise<number>
+  /** 把文件写入系统剪贴板，返回写入后的剪贴板版本。 */
+  copyFileToClipboard: (workspacePath: string, path: string) => Promise<number>
+  /** 页面失去焦点时，浏览器剪贴板会拒绝写入，改由主进程写。 */
+  writeClipboardText: (text: string) => Promise<void>
   pasteFiles: (input: ClipboardTarget) => Promise<ClipboardCopies | null>
   getHomePath: () => Promise<string>
   scanProduct: (
@@ -592,7 +595,11 @@ export const fsIpc = {
   mkdir: defineIpcCall<[string], void>('fs:mkdir', 'workspace'),
   rename: defineIpcCall<[string, string], void>('fs:rename', 'workspace'),
   move: defineIpcCall<[string, string], void>('fs:move', 'workspace'),
-  fileCopyRevision: defineIpcCall<[], number>('fs:fileCopyRevision', 'workspace'),
+  copyFileToClipboard: defineIpcCall<[string, string], number>(
+    'fs:copyFileToClipboard',
+    'workspace',
+  ),
+  writeClipboardText: defineIpcCall<[string], void>('fs:writeClipboardText', 'workspace'),
   pasteFiles: defineIpcCall<[ClipboardTarget], ClipboardCopies | null>(
     'fs:pasteFiles',
     'workspace',

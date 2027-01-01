@@ -2,10 +2,10 @@
 
 > 规格：[personal-techdaily.md](../features/personal-techdaily.md) §15。
 
-## 2026-11-25 配置与试采（真实 Electron，SearXNG 用本机替身）
+## 2027-01-02 配置与试采（真实 Electron，SearXNG 用本机替身）
 
 结论：项目设置里的科技日报配置、SearXNG 测试连接、保存、试采和重启恢复在真实 Electron 中通过。
-**这不是日报闭环**：没有生成日报，也没有连接真实 SearXNG 或真实 DeepSeek 搜索。
+本节验证配置和试采，未连接真实搜索服务或验证 AI 成稿。
 
 复现：
 
@@ -22,7 +22,8 @@ DIARY_BUILD=.cache/techdaily-build node scripts/techdaily-settings-smoke.mjs
 
 | 步骤                                   | 结果                                                                                                                                                 |
 | -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 首次打开项目设置 · 我的空间            | 显示“还没有设置文件……9 个领域、54 个搜索词”；默认 DeepSeek，显示“✗ 联网搜索未启用”和“打开联网搜索设置”                                               |
+| 首次打开项目设置 · 我的空间            | 显示“还没有设置文件……9 个领域、54 个搜索词”；默认选中“跟随 Studio 联网搜索”，显示“✗ 联网搜索未启用”和“打开联网搜索设置”                                               |
+| 首次保存后将 `search_provider` 手改为 `deepseek` 并重新读取 | 界面和主进程均使用 `web_search`，磁盘仍为旧值。修改预算并保存后写回 `web_search`。 |
 | 选 SearXNG，填地址和错误密码，测试连接 | “SearXNG 拒绝访问：请检查访问凭证”                                                                                                                   |
 | 改正密码再测                           | “连接成功：5 条结果，其中 4 条来自采用的引擎，3 条带日期”，显示引擎分布；请求只有 `q/format/categories/language`，`categories=news`，无 `time_range` |
 | 保存 SearXNG 连接                      | `userData/techdaily/searxng.json` 有地址、无密码；密码只在凭证文件 `extension:searxng:default`                                                       |
@@ -30,16 +31,18 @@ DIARY_BUILD=.cache/techdaily-build node scripts/techdaily-settings-smoke.mjs
 | 试采一轮                               | 3 次搜索 → 原始 15、黑名单 3、引擎 3、过期 3、留下 6（带日期 100%），本机库新增 6；“提前停止：达到单次调用上限 3”                                    |
 | 手改 `设置.yaml` 后重新读取、重启      | 搜索服务、地址、上次测试结果、开关恢复；手改内容保留                                                                                                 |
 
-截图：[T1](../design/techdaily-2026-11-25/acceptance/T1-settings-deepseek.png)、
+历史截图（旧版界面）
 [T2a 测试连接](../design/techdaily-2026-11-25/acceptance/T2a-searxng-test.png)、
 [T2 保存](../design/techdaily-2026-11-25/acceptance/T2-settings-searxng.png)、
 [T3 试采](../design/techdaily-2026-11-25/acceptance/T3-trial-collect.png)。
 
 验收中发现并修复：单选框被项目设置表单的通用输入样式撑满整行；达到调用上限时当前领域已搜到的结果被丢弃；
-保存前做的测试结果在重启后丢失；切换到未保存的 SearXNG 时仍显示 DeepSeek 的状态。
+保存前做的测试结果在重启后丢失；切换到未保存的 SearXNG 时仍显示原渠道的状态。
 
-未验证：真实 SearXNG（地址待提供；需服务端开启 JSON 输出；重定向按错误处理）、真实 DeepSeek 搜索（本机未启用联网搜索）、
+未验证：真实 SearXNG（地址待提供；需服务端开启 JSON 输出；重定向按错误处理）、真实 Studio 上游搜索（隔离配置未启用联网搜索）、
 对 Argus 当日入选的覆盖率。
+
+2027-01-02 复跑手动生成脚本时，隔离配置没有可用的本机 AI。第 3 步搜索已完成，第 7 步显示 AI 精选失败。`RESULT PASS (failed)` 表示失败展示符合预期，未验证本次完整成稿。
 
 ## 2026-11-26 侧栏、日历与手动生成（真实 Electron，SearXNG 替身 + 本机 Codex 真实成稿）
 
@@ -99,7 +102,9 @@ pnpm exec electron-vite build --outDir .cache/techdaily-build
 DIARY_BUILD=.cache/techdaily-build node scripts/techdaily-auto-smoke.mjs
 ```
 
-隔离 profile、全新我的空间、SearXNG 用本机替身；结果 `RESULT PASS (report)`（18:04–18:10）。
+当前脚本在项目时区 06:10 前检查当天调度和 Studio 未启用提示，过点后检查默认补生成。随后切到本机 SearXNG 替身，验证停止、重启和 3 次请求预算。
+
+历史记录使用隔离 profile、全新我的空间、SearXNG 本机替身，结果 `RESULT PASS (report)`（18:04–18:10）。
 
 | 步骤         | 实际结果                                                                                                                                                                                |
 | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

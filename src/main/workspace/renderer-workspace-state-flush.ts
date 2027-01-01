@@ -31,6 +31,7 @@ export class RendererWorkspaceStateFlushCoordinator {
     (value: WorkspaceStateFlushAcknowledgement | null) => void
   >()
   private closeAllowed = false
+  private updateQuit?: 'preparing' | 'approved' | 'committed'
   private closeFlushPromise: Promise<void> | null = null
 
   private preloadFailed = false
@@ -44,6 +45,7 @@ export class RendererWorkspaceStateFlushCoordinator {
     trustedRendererGuard: TrustedRendererGuard,
     private readonly options: {
       canQuit?: () => Promise<boolean>
+      cancelQuit?: () => void
       isDev?: boolean
       timeoutMs?: number
       hideOnClose?: boolean
@@ -167,7 +169,32 @@ export class RendererWorkspaceStateFlushCoordinator {
     this.requestCloseAfterFlush()
   }
 
+  // Reserve the same close path while the installer can still roll back.
+  async prepareUpdateQuit(): Promise<boolean> {
+    if (this.closeFlushPromise || this.updateQuit || this.mainWindow.isDestroyed()) return false
+    this.updateQuit = 'preparing'
+    try {
+      if (this.options.canQuit && !(await this.options.canQuit())) return false
+      this.updateQuit = 'approved'
+      return true
+    } finally {
+      if (this.updateQuit === 'preparing') this.cancelUpdateQuit()
+    }
+  }
+
+  cancelUpdateQuit(): void {
+    if (!this.updateQuit) return
+    this.updateQuit = undefined
+    this.options.cancelQuit?.()
+  }
+
+  commitUpdateQuit(): void {
+    if (this.updateQuit !== 'approved') throw Error('尚未确认更新退出')
+    this.updateQuit = 'committed'
+  }
+
   requestCloseAfterFlush(): void {
+    if (this.updateQuit && this.updateQuit !== 'committed') return
     if (this.closeFlushPromise || this.mainWindow.isDestroyed()) return
     this.closeFlushPromise = this.flushBeforeClose()
     void this.closeFlushPromise.finally(() => {
@@ -176,6 +203,7 @@ export class RendererWorkspaceStateFlushCoordinator {
   }
 
   private async flushBeforeClose(): Promise<void> {
+    let closing = false
     try {
       for (;;) {
         const outcome = await this.requestFlush(true)
@@ -216,17 +244,28 @@ export class RendererWorkspaceStateFlushCoordinator {
         if (response === 0) return
         if (response === 2) break
       }
-      if (this.options.canQuit && !(await this.options.canQuit())) return
+      if (
+        this.updateQuit !== 'committed' &&
+        this.options.canQuit &&
+        !(await this.options.canQuit())
+      )
+        return
       if (!this.mainWindow.isDestroyed()) {
         this.closeAllowed = true
         try {
           this.mainWindow.close()
+          closing = true
         } finally {
           this.closeAllowed = false
         }
       }
     } catch (error) {
       console.error('[WorkspaceStateService] 关闭前保存失败，窗口已保留:', error)
+    } finally {
+      if (!closing) {
+        if (this.updateQuit) this.cancelUpdateQuit()
+        else this.options.cancelQuit?.()
+      }
     }
   }
 }

@@ -1,3 +1,4 @@
+import { DeleteArchivedSessionsButton } from './delete-archived-sessions-button'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
 import { IconSearch } from '../../components/common/Icons'
@@ -158,6 +159,9 @@ export function ProjectSessionList<T extends ProjectSessionRow>({
               placeholder="搜索项目会话"
             />
           </label>
+          {archivedOnly && workspaceRef.kind === 'local' && (
+            <DeleteArchivedSessionsButton workspace={workspaceRef} source={source} />
+          )}
           {error && (
             <div role="alert" className="project-panel-empty">
               {error}

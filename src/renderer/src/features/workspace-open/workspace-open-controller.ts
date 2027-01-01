@@ -1,7 +1,7 @@
 import type { RemoteWorkspaceRef, WorkspaceRef } from '@shared/workspace-ref'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useCclinkStore } from '../../stores/cclink-store'
-import { emptyWorkspaceTree, useFsStore } from '../../stores/fs-store'
+import { emptyWorkspaceTree, useFsStore, type CompanyActivation } from '../../stores/fs-store'
 import { useOpenProjectsStore } from '../../stores/open-projects-store'
 import { confirmRemoteWorkspaceRef } from '../cclink-remote/remote-workspace-confirmation'
 import {
@@ -17,6 +17,7 @@ import {
 } from '../../utils/workspace-switch-trace'
 
 export interface OpenWorkspaceRefOptions {
+  company?: CompanyActivation
   /** 远程引用刚由 openWorkspace 返回时无需重复确认。 */
   confirmedRemote?: boolean
   /** 在本地创建、克隆或远程发现开始前占用 generation，保证后发切换可以淘汰旧请求。 */
@@ -79,7 +80,10 @@ export async function openWorkspaceRef(
   }
   checkIntent()
   if (ref.kind === 'local') {
-    const opened = await useFsStore.getState().openRecentWorkspace(ref.path, generation)
+    const open = useFsStore.getState().openRecentWorkspace
+    const opened = options.company
+      ? await open(ref.path, generation, options.company)
+      : await open(ref.path, generation)
     checkIntent()
     if (!opened) {
       throw new Error(useFsStore.getState().error || '本地工作空间打开失败')

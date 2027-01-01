@@ -44,6 +44,7 @@ export interface CodexHostResponseInput {
   requestId: CodexHostRequestId
   actionId: string
   epoch?: string
+  questionTurnId?: string
   answers?: Record<string, string[]>
 }
 

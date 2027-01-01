@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import type { CodexHostTurnView } from '@shared/codexhost-session'
 import { buildContentRenderUnits } from '../../components/common/ConversationMessageRenderer'
+import { SKIP_QUESTION_REPLY } from '../agent-conversations/question-skip'
 import { projectInteraction, projectTurns } from './CodexHostAgentPanel'
 
 it('keeps question IDs, free text and multi-select answers across the controller boundary', () => {
@@ -37,6 +38,44 @@ it('keeps question IDs, free text and multi-select answers across the controller
   question.question.onSubmit({ one: ['A,B', 'other'] })
   expect(respond).toHaveBeenCalledWith('answer', { one: ['A,B', 'other'] })
 })
+it('skips free text without inventing a selection or replying to an approval', () => {
+  const respond = vi.fn()
+  const field = {
+    id: 'step',
+    prompt: '进度',
+    choices: ['已验收'],
+    multiple: false,
+    freeText: true,
+    optional: false,
+  }
+  const project = (optional: boolean) =>
+    projectInteraction(
+      {
+        requestId: 0,
+        epoch: 'current',
+        title: '进度',
+        description: '',
+        native: false,
+        actions: [],
+        questions: [field, { ...field, id: 'result', freeText: false, optional }],
+      },
+      's',
+      false,
+      respond,
+    ).question
+  const card = project(true)
+  const required = project(false)
+  if (card?.kind !== 'question' || required?.kind !== 'question')
+    throw new Error('missing question')
+  expect(required.question.onSkip).toBeUndefined()
+  card.question.onSkip!()
+  expect(respond).toHaveBeenCalledWith(
+    'answer',
+    { step: [SKIP_QUESTION_REPLY], result: [] },
+    'skip',
+  )
+})
+
 it.each([
   ['full', false, false],
   ['strict', false, true],

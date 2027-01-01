@@ -6,7 +6,9 @@ export const fsApi: FsApiContract = {
   promotionWriting: (input) => invokeIpcContract(fsIpc.promotionWriting, input),
   promotionAssets: (input) => invokeIpcContract(fsIpc.promotionAssets, input),
   pathForFile: (file) => webUtils.getPathForFile(file),
-  fileCopyRevision: () => invokeIpcContract(fsIpc.fileCopyRevision),
+  copyFileToClipboard: (workspacePath, path) =>
+    invokeIpcContract(fsIpc.copyFileToClipboard, workspacePath, path),
+  writeClipboardText: (text) => invokeIpcContract(fsIpc.writeClipboardText, text),
   pasteFiles: (input) => invokeIpcContract(fsIpc.pasteFiles, input),
   getHomePath: () => invokeIpcContract(fsIpc.getHomePath),
   scanProduct: (root, scanId, displayedSequence) =>

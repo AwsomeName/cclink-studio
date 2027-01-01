@@ -10,7 +10,8 @@ import {
   projectSyncLabel,
   useProjectSync,
 } from '../project-sync/project-sync-view-state'
-import { gitSummary, openBindingSettings, useCompanyGit } from './CompanyGit'
+import { openWorkspaceSettings } from '../workspace-open/WorkspaceSettingsForm'
+import { gitSummary, useCompanyGit } from './CompanyGit'
 
 export function CompanyOverviewHeader({
   path,
@@ -38,6 +39,7 @@ export function CompanyOverviewHeader({
   const status = git?.status
   const risk =
     status &&
+    !status.projectSyncEnabled &&
     (status.tracked || status.conflicts?.length || Object.values(status.ignored).some((v) => !v))
   const label = !state.loaded
     ? '正在读取同步…'
@@ -67,7 +69,7 @@ export function CompanyOverviewHeader({
           <button className="primary" onClick={add}>
             ＋ 添加产品入口
           </button>
-          <button onClick={openBindingSettings}>关联设置</button>
+          <button onClick={openWorkspaceSettings}>项目设置</button>
           <button onClick={refresh} disabled={busy}>
             ↻ 刷新
           </button>
@@ -87,7 +89,18 @@ export function CompanyOverviewHeader({
       {(git?.error || risk) && (
         <div className="company-git-risk" role="alert">
           {git?.error || gitSummary(status)}{' '}
-          <button onClick={openBindingSettings}>检查关联设置</button>
+          <button
+            onClick={() => {
+              openWorkspaceSettings()
+              requestAnimationFrame(() =>
+                document
+                  .querySelector('.workspace-settings-group[aria-label="远程与同步"]')
+                  ?.scrollIntoView(),
+              )
+            }}
+          >
+            检查远程与同步
+          </button>
         </div>
       )}
     </>

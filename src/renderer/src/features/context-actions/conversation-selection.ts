@@ -1,6 +1,7 @@
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { useTabStore } from '../../stores/tab-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
+import { normalizeHttpUrl, resolveBrowserLink } from '../browser/browser-link-navigation'
 import { isElementShown } from '../markdown/markdown-navigation'
 import type { CommandSource, ContextTarget } from './context-target'
 import { getActiveEditorSurface } from './editor-context-surface'
@@ -15,6 +16,22 @@ const page = '[data-workbench-content-tab]'
 
 function element(node: Node | null) {
   return node instanceof Element ? node : node?.parentElement
+}
+
+// A streaming message can update or remove an anchor while its menu is open.
+// Only the original visible link may be handed to the confirmation dialog.
+export function captureConversationLink(
+  origin: EventTarget | null,
+): (() => string | null) | undefined {
+  const link = resolveBrowserLink(origin)
+  if (!link) return
+  const { anchor, url } = link
+  return () =>
+    anchor.isConnected &&
+    normalizeHttpUrl(anchor.getAttribute('href')) === url &&
+    isElementShown(anchor)
+      ? url
+      : null
 }
 
 /** Capture before the menu takes focus. A surviving range in a different pane is not a target. */

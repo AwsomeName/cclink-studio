@@ -42,8 +42,7 @@
 .techdaily-settings code {
   font-size: 12px;
 }
-.techdaily-new,
-.techdaily-merged {
+.techdaily-new {
   display: inline-block;
   margin-left: 6px;
   padding: 1px 6px;
@@ -51,14 +50,8 @@
   font-size: 11px;
   font-weight: normal;
   vertical-align: middle;
-}
-.techdaily-new {
   background: var(--accent-color, #3a7bd5);
   color: #fff;
-}
-.techdaily-merged {
-  border: 1px solid var(--border-color);
-  color: var(--text-secondary);
 }
 .workspace-settings-form label.techdaily-radio {
   flex-direction: row;

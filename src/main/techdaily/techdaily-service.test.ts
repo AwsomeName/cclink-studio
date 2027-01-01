@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WebSearchError } from '../web-search/providers'
+import { TechDailyStore } from './techdaily-store'
 import { TechDailyService } from './techdaily-service'
 
 let root: string
@@ -21,7 +22,7 @@ afterEach(async () => {
 })
 
 const WORDS = `enabled: true
-search_provider: deepseek
+search_provider: web_search
 daily_call_limit: 80
 domains:
   - id: model_cap
@@ -71,26 +72,68 @@ const hit = (title: string, url: string, date: string | null = null) => ({
 })
 
 describe('TechDailyService', () => {
-  it('protects the confirmed trial revision, counts across providers and honors unlimited runs', async () => {
+  it('protects the confirmed trial revision, honors unlimited runs', async () => {
     const input = { workspacePath: root }
     const file = join(root, '科技日报/设置.yaml')
     const search = vi.fn(async () => [])
     const { service } = make(search)
-    expect(await service.getStatus(input)).toMatchObject({ provider: 'deepseek' })
+    expect(await service.getStatus(input)).toMatchObject({ provider: 'web_search' })
     await mkdir(join(root, '科技日报'))
     await writeFile(file, WORDS.replace('80', '0'))
     const { revision } = await service.getSettings(input)
     expect(await service.collect({ ...input, revision })).toMatchObject({ upstreamRequests: 3 })
-    await writeFile(file, WORDS.replace('deepseek', 'web_search').replace('80', '1'))
+    await writeFile(file, WORDS.replace('80', '1'))
     await expect(service.collect({ ...input, revision })).rejects.toThrow('重新读取')
     expect(search).toHaveBeenCalledTimes(3)
     expect(await service.collect(input)).toMatchObject({ upstreamRequests: 1 })
     expect(await service.getStatus(input)).toMatchObject({ callsToday: 4 })
   })
 
+  it('keeps historical calls and candidates after reopening a legacy SQLite store', async () => {
+    const path = join(data, 'techdaily.sqlite')
+    const day = '2026-11-25'
+    const url = 'https://example.com/article'
+    const legacy = new TechDailyStore(path)
+    try {
+      legacy.addCall(day, 'deepseek')
+      legacy.upsertArticles(
+        [
+          {
+            key: url,
+            url,
+            normalizedUrl: url,
+            title: '旧文章',
+            content: '摘要',
+            date: day,
+            domain: 'model_cap',
+            lang: 'zh',
+            queries: ['大模型'],
+            engines: [],
+          },
+        ],
+        'deepseek',
+        day,
+      )
+    } finally {
+      legacy.close()
+    }
+    const store = new TechDailyStore(path)
+    try {
+      store.addCall(day, 'web_search')
+      expect(store.callsOn(day)).toBe(2)
+      expect(store.candidates(day, '2026-11-24')).toMatchObject([{ title: '旧文章', url }])
+    } finally {
+      store.close()
+    }
+    const { service } = make(async () => [])
+    const status = await service.getStatus({ workspacePath: root })
+    expect(status).toMatchObject({ provider: 'web_search', callsToday: 2 })
+    expect(Object.keys(status.providers).sort()).toEqual(['searxng', 'web_search'])
+  })
+
   it('continues after one unauthorized channel and an empty alternative, stops on route-wide failure', async () => {
     await mkdir(join(root, '科技日报'))
-    await writeFile(join(root, '科技日报/设置.yaml'), WORDS.replace('deepseek', 'web_search'))
+    await writeFile(join(root, '科技日报/设置.yaml'), WORDS)
     const search = vi
       .fn()
       .mockRejectedValueOnce(new WebSearchError('UPSTREAM', 'partial', 401, undefined, false))
@@ -153,9 +196,9 @@ describe('TechDailyService', () => {
     expect(status).toMatchObject({
       ready: true,
       callsToday: 6,
-      provider: 'deepseek',
+      provider: 'web_search',
       providers: {
-        deepseek: { ready: true },
+        web_search: { ready: true },
         searxng: { ready: false, reason: 'SearXNG 服务地址未配置' },
       },
     })
@@ -197,7 +240,7 @@ describe('TechDailyService', () => {
     await mkdir(join(root, '科技日报'))
     await writeFile(
       join(root, '科技日报/设置.yaml'),
-      WORDS.replace('deepseek', 'searxng').replace('80', '2'),
+      WORDS.replace('web_search', 'searxng').replace('80', '2'),
     )
     const upstream = vi.fn(async () => new Response('', { status: 429 }))
     const search = vi.fn(async () => [])
@@ -338,7 +381,7 @@ describe('TechDailyService automatic generation (ADR 0029)', () => {
       revision: snapshot.revision,
       options: {
         enabled: true,
-        search_provider: 'deepseek',
+        search_provider: 'web_search',
         freshness_days: 3,
         keep_undated: true,
         results_per_query: 15,

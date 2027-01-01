@@ -1,3 +1,4 @@
+import { DeleteArchivedSessionsButton } from './delete-archived-sessions-button'
 import React, { useEffect, useRef, useState } from 'react'
 import { workspaceRefKey, type RemoteWorkspaceRef, type WorkspaceRef } from '@shared/workspace-ref'
 import { useAgentStore, useCclinkStore, useUIStore } from '../../stores'
@@ -463,16 +464,19 @@ export function ProjectSessionsDock({
   const newConversation = () => runNewConversationCommand(workspace)
   const setExpanded = (value: boolean) =>
     compact ? setManual(value) : useUIStore.getState().setLeftSessionsExpanded(value)
-  const heading = (count?: number) => (
+  const heading = (count: number) => (
     <button
       type="button"
       className="dock-heading"
+      title={`项目会话 ${count}`}
+      aria-label={`项目会话 ${count}`}
       aria-expanded={expanded}
       aria-controls="project-sessions-body"
       onClick={() => setExpanded(!expanded)}
     >
       {expanded ? <IconChevronDown size={12} /> : <IconChevronRight size={12} />}
-      项目会话 {count !== undefined && <span>{count}</span>}
+      <span className="dock-heading-label">项目会话</span>
+      {!expanded && <span className="dock-count">{count}</span>}
     </button>
   )
   const newButton = (onClick: () => void = newConversation) => (
@@ -523,7 +527,7 @@ interface DockFrame {
   revealChatLayout: () => void
   setExpanded: (value: boolean) => void
   expanded: boolean
-  heading: (count?: number) => React.ReactElement
+  heading: (count: number) => React.ReactElement
   newConversation: () => Promise<void>
   newButton: (onClick?: () => void) => React.ReactElement
 }
@@ -543,6 +547,11 @@ function LocalDockContent({
       <DockContent
         {...frame}
         sessions={sessions}
+        archiveAction={
+          workspace.kind === 'local' && (
+            <DeleteArchivedSessionsButton workspace={workspace} source={hubSource} />
+          )
+        }
         extraAction={
           workspace.kind === 'local' && (
             <button
@@ -677,6 +686,7 @@ function DockContent({
   newConversation,
   sessions,
   extraAction,
+  archiveAction,
   revealChatLayout,
   banner,
   notice,
@@ -685,6 +695,7 @@ function DockContent({
   sessions: DockSession[]
   /** Stays above the scrolling rows. */
   banner?: React.ReactNode
+  archiveAction?: React.ReactNode
   extraAction?: React.ReactNode
   /** Loading or failure text; replaces the empty state, never existing rows. */
   notice?: string
@@ -734,8 +745,30 @@ function DockContent({
     <>
       <header>
         {heading(current.length)}
-        {!expanded && <span className="dock-counts">{count}</span>}
-        <span className="dock-spacer" />
+        {expanded ? (
+          <div className="dock-filters" role="group" aria-label="筛选项目会话">
+            <button
+              type="button"
+              aria-pressed={!showArchived}
+              aria-label={`全部未归档会话 ${current.length}`}
+              title={`全部未归档会话 ${current.length}`}
+              onClick={() => setShowArchived(false)}
+            >
+              全部<span className="dock-count">{current.length}</span>
+            </button>
+            <button
+              type="button"
+              aria-label={'已归档 ' + closedCount}
+              aria-pressed={showArchived}
+              title={'已归档 ' + closedCount}
+              onClick={() => setShowArchived(true)}
+            >
+              归档<span className="dock-count">{closedCount}</span>
+            </button>
+          </div>
+        ) : (
+          <span className="dock-counts">{count}</span>
+        )}
         {expanded && <ArchiveReadSessionsButton groups={current} className="dock-archive-read" />}
         <button
           type="button"
@@ -758,25 +791,6 @@ function DockContent({
       </header>
       {expanded && (
         <div id="project-sessions-body">
-          <div className="dock-filters" role="group" aria-label="筛选项目会话">
-            <button
-              type="button"
-              aria-pressed={!showArchived}
-              title="全部未归档会话"
-              onClick={() => setShowArchived(false)}
-            >
-              全部
-            </button>
-            <button
-              type="button"
-              aria-label={'已归档 ' + closedCount}
-              aria-pressed={showArchived}
-              title={'已归档 ' + closedCount}
-              onClick={() => setShowArchived(true)}
-            >
-              归档<span className="dock-archive-count">{closedCount}</span>
-            </button>
-          </div>
           {search && (
             <div className="dock-search">
               <input
@@ -807,6 +821,7 @@ function DockContent({
               </button>
             </div>
           )}
+          {showArchived && archiveAction}
           {banner}
           <div
             className="dock-session-list"

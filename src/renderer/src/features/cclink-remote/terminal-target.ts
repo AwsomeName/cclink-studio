@@ -32,12 +32,23 @@ export function cclinkTerminalTarget(
     mounted: useCclinkStore.getState().remoteTerminalMounts[scopeKey] ?? [],
     getDraft: () => useCclinkStore.getState().remoteAgentDrafts[scopeKey] ?? '',
     updateMounts: (change: (items: AgentMountedResource[]) => AgentMountedResource[]) =>
-      useCclinkStore.setState((state) => ({
-        remoteTerminalMounts: {
-          ...state.remoteTerminalMounts,
-          [scopeKey]: change(state.remoteTerminalMounts[scopeKey] ?? []),
-        },
-      })),
+      useCclinkStore.setState((state) => {
+        const next = change(state.remoteTerminalMounts[scopeKey] ?? [])
+        const missing = state.remoteMissingAttachments[scopeKey]
+        return {
+          ...(missing?.missingTerminal &&
+            next.some((i) => i.ref.terminalMount) && {
+              remoteMissingAttachments: {
+                ...state.remoteMissingAttachments,
+                [scopeKey]: { missingImages: missing.missingImages },
+              },
+            }),
+          remoteTerminalMounts: {
+            ...state.remoteTerminalMounts,
+            [scopeKey]: next,
+          },
+        }
+      }),
     unavailable: reason(),
     canMount: () => !reason() && current(),
     canCommit: () => !useCclinkStore.getState().remoteMessageQueues[scopeKey]?.dispatchId,

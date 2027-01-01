@@ -492,9 +492,13 @@ export class DelegationRecords {
     }
     return false
   }
+  // The coordinator loads records before run events are wired.
+  knownParent(child: string) {
+    return this.data.relations.find((r) => r.child === child)?.parent
+  }
   async parentOf(child: string) {
     await this.load()
-    return this.data.relations.find((r) => r.child === child)?.parent
+    return this.knownParent(child)
   }
   async children(parent: string) {
     await this.load()

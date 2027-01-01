@@ -133,6 +133,8 @@ export interface CodexHostSessionSummary {
   handoffUnavailable?: boolean
   /** A verified edge whose predecessor the Host explicitly reports as deleted. */
   handoffSourceDeleted?: true
+  /** Created as a child by Studio. Independent of the Host thread tree. */
+  studioDelegated?: true
   delegation?: CodexHostDelegation
   /** Name of the managed git worktree a delegated session works in, never its path. */
   worktree?: string
@@ -184,6 +186,16 @@ export type CodexHostTurnState =
   | 'failed'
   /** Ended, but CodexHost cannot tell how (never shown as success). */
   | 'unknown'
+
+export const isCodexHostTurnRunning = (state?: CodexHostTurnState) =>
+  state !== undefined &&
+  ['running', 'running-elsewhere', 'waiting-question', 'waiting-approval', 'stopping'].includes(
+    state,
+  )
+
+export function managesCodexHostApproval(view: CodexHostSessionView) {
+  return view.approval?.mode === 'full' && !view.approval.protected
+}
 
 /** Why a turn was interrupted, when Studio knows it. */
 export type CodexHostInterruptReason = 'stopped' | 'denied' | 'host-restart'

@@ -1,3 +1,4 @@
+import { isBoundedIpcEventString } from '../../shared/ipc/event-payload'
 import { randomUUID } from 'node:crypto'
 import { chmod, copyFile, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -294,6 +295,7 @@ function sanitizeMessage(value: unknown): CclinkRemoteMessage | null {
       id: message['id'],
       timestamp: message['timestamp'],
       requestId: message['requestId'],
+      ...(isBoundedIpcEventString(message['traceId'], 512) ? { traceId: message['traceId'] } : {}),
       toolUseId: message['toolUseId'],
       questions,
       ...(message['answered'] === true ? { answered: true } : {}),

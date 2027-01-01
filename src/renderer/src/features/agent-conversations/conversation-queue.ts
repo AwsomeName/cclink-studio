@@ -1,3 +1,4 @@
+import type { MissingAttachments } from './remote-draft-recovery'
 import type { TransientImageAttachment } from '@shared/image-attachment'
 import type { AgentMountedResource } from '../../types'
 
@@ -14,7 +15,8 @@ export interface QueueMessage {
 }
 
 /** A waiting message keeps the grants it was submitted with, never ones mounted later. */
-export interface TerminalQueueMessage extends QueueMessage {
+export interface TerminalQueueMessage extends QueueMessage, MissingAttachments {
+  needsReview?: boolean
   /** Frozen at enqueue. Editing, previews and recovery keep the user-authored content. */
   wireContent?: string
   terminalMounts?: string[]

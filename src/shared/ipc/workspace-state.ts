@@ -97,7 +97,15 @@ export type WorkspaceStatePersistenceFailureCode =
 
 export type WorkspaceConversationHistoryMutation =
   | { type: 'clear-messages'; conversationId: string }
-  | { type: 'delete-conversation'; conversationId: string }
+  | {
+      type: 'delete-conversation'
+      conversationId: string
+      expectedArchivedAt?: number
+      expectedGeneration?: number
+      expectedHubSource?: string | null
+    }
+
+export const archiveRetentionMs = 30 * 86_400_000
 
 export interface WorkspaceStateSetSectionOptions {
   /** Clear only this saved selection while preserving concurrent history writes. */
@@ -295,6 +303,7 @@ export interface WorkspaceActivation {
 
 export interface WorkspaceActivationRequest {
   requestId: string
+  companySwitch?: { previous: string | null; projectId: string }
   expected: Pick<WorkspaceActivation, 'ref' | 'generation'>
   remote?: RemoteWorkspaceRef
 }
@@ -364,21 +373,32 @@ export interface CompanySpaceCandidate {
   state: 'company' | 'empty' | 'unavailable'
   name?: string
   enabled?: boolean
-  relatedData?: 'ledger' | 'manuscripts'
+  hasFiles?: boolean
+  relatedData?: 'ledger' | 'manuscripts' | 'both'
   error?: string
 }
-export interface ConnectCompanySpaceResult extends FixedSpaces {
-  gitError?: string
-}
-export interface ConnectCompanySpaceInput {
+export type PreparedCompanySpace = FixedSpaceRef & { gitIsolationWritten: boolean }
+
+export interface PrepareCompanySpaceInput {
   /** Omitted only when explicitly creating a new company in the managed root. */
   workspacePath?: string
   initializeName?: string
-  gitPolicy?: CompanyGitPolicy
-  shortcutOnly?: boolean
+  expectedCompany: string | null
+  expectedProjectId?: string | null
+}
+
+export interface ArchivedConversationInfo {
+  id: string
+  bytes: number | null
+  blocked?: 'affair' | 'bot' | 'busy'
 }
 
 export interface WorkspaceStateApiContract {
+  inspectArchived: (
+    generation: number,
+    owner: string,
+    ids: string[],
+  ) => Promise<ArchivedConversationInfo[]>
   draftRemoteHome: (
     ref: import('../workspace-ref').RemoteWorkspaceRef,
     id: string,
@@ -413,10 +433,10 @@ export interface WorkspaceStateApiContract {
   undoDiaryChange: (reportId: string) => Promise<DiaryUndoResult>
   initializePersonalSpace: () => Promise<FixedSpaces>
   ensurePersonalSpace: () => Promise<FixedSpaces>
-  listCompanySpaces: () => Promise<CompanySpaceCandidate[]>
+  saveCompanyGit: (path: string, policy: CompanyGitPolicy) => Promise<CompanyGitStatus>
   inspectCompanyGit: (workspacePath: string) => Promise<CompanyGitStatus | null>
   inspectCompanySpace: (workspacePath: string) => Promise<CompanySpaceCandidate>
-  connectCompanySpace: (input: ConnectCompanySpaceInput) => Promise<ConnectCompanySpaceResult>
+  prepareCompanySpace: (input: PrepareCompanySpaceInput) => Promise<PreparedCompanySpace>
   resolveFixedSpace: (role: FixedSpaceRole) => Promise<DefaultWorkspaceResult>
   getDefaultWorkspace: () => Promise<DefaultWorkspaceResult>
   ensureDefaultWorkspace: () => Promise<DefaultWorkspaceResult>
@@ -458,6 +478,9 @@ export interface WorkspaceStateApiContract {
 }
 
 export const workspaceStateIpc = {
+  inspectArchived: defineIpcCall<[number, string, string[]], ArchivedConversationInfo[]>(
+    'workspaceState:inspectArchived',
+  ),
   draftRemoteHome: defineIpcCall<[import('../workspace-ref').RemoteWorkspaceRef, string], string>(
     'workspaceState:draftRemoteHome',
   ),
@@ -510,15 +533,17 @@ export const workspaceStateIpc = {
   undoDiaryChange: defineIpcCall<[string], DiaryUndoResult>('workspaceState:undoDiaryChange'),
   initializePersonalSpace: defineIpcCall<[], FixedSpaces>('workspaceState:initializePersonalSpace'),
   ensurePersonalSpace: defineIpcCall<[], FixedSpaces>('workspaceState:ensurePersonalSpace'),
-  listCompanySpaces: defineIpcCall<[], CompanySpaceCandidate[]>('workspaceState:listCompanySpaces'),
+  saveCompanyGit: defineIpcCall<[path: string, policy: CompanyGitPolicy], CompanyGitStatus>(
+    'workspaceState:saveCompanyGit',
+  ),
   inspectCompanyGit: defineIpcCall<[workspacePath: string], CompanyGitStatus | null>(
     'workspaceState:inspectCompanyGit',
   ),
   inspectCompanySpace: defineIpcCall<[workspacePath: string], CompanySpaceCandidate>(
     'workspaceState:inspectCompanySpace',
   ),
-  connectCompanySpace: defineIpcCall<[input: ConnectCompanySpaceInput], ConnectCompanySpaceResult>(
-    'workspaceState:connectCompanySpace',
+  prepareCompanySpace: defineIpcCall<[input: PrepareCompanySpaceInput], PreparedCompanySpace>(
+    'workspaceState:prepareCompanySpace',
   ),
   resolveFixedSpace: defineIpcCall<[role: FixedSpaceRole], DefaultWorkspaceResult>(
     'workspaceState:resolveFixedSpace',

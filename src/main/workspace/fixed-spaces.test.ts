@@ -63,6 +63,29 @@ const configure = async (
   })
 }
 
+async function connect(
+  input: { workspacePath?: string; initializeName?: string },
+  init: typeof configure,
+  authorize?: (path: string) => void,
+) {
+  const previous = service.getFixedSpaces().company?.workspacePath ?? null
+  const target = await service.prepareCompanySpace(
+    { ...input, expectedCompany: previous },
+    init,
+    authorize,
+  )
+  await service.setActiveLocalWorkspace(
+    target.workspacePath,
+    false,
+    {
+      requestId: crypto.randomUUID(),
+      expected: service.getActivation(),
+      companySwitch: { previous, projectId: target.projectId },
+    },
+    () => true,
+  )
+  return service.getFixedSpaces()
+}
 describe('fixed spaces preserve original data', () => {
   it('lazily binds one independent Hub, persists its identity and never repairs a missing root', async () => {
     const fixed = await service.ensurePersonalSpace()
@@ -78,9 +101,7 @@ describe('fixed spaces preserve original data', () => {
     expect(bound.company).toBeNull()
     expect(bound.hub?.projectId).not.toEqual(fixed.personal!.projectId)
     expect(bound.hubDirectory).toBeUndefined()
-    await expect(
-      service.connectCompanySpace({ workspacePath: path, shortcutOnly: true }, configure),
-    ).rejects.toThrow('独立目录')
+    await expect(connect({ workspacePath: path }, configure)).rejects.toThrow('独立目录')
     await expect(service.hubOverview(path)).rejects.toThrow('独立目录')
     await service.flush()
     const restarted = new WorkspaceStateService()
@@ -109,9 +130,7 @@ describe('fixed spaces preserve original data', () => {
     const bound = service.getFixedSpaces()
     expect(bound.hub?.workspacePath).toBe(hub)
     expect(bound.hosts?.projectId).not.toBe(bound.hub?.projectId)
-    await expect(
-      service.connectCompanySpace({ workspacePath: path, shortcutOnly: true }, configure),
-    ).rejects.toThrow('独立目录')
+    await expect(connect({ workspacePath: path }, configure)).rejects.toThrow('独立目录')
     await service.flush()
     const restarted = new WorkspaceStateService()
     await restarted.loadState()
@@ -151,36 +170,6 @@ describe('fixed spaces preserve original data', () => {
     )
     expect((await service.getWorkspaceSettings(personal.workspacePath)).customSpace).toBeFalsy()
   })
-  it('allows explicit ordinary-project shortcuts without initializing or forcing a company type', async () => {
-    await service.ensurePersonalSpace()
-    const path = join(paths.root, '工程')
-    await mkdir(path)
-    await service.getSnapshot(path)
-    await service.saveWorkspaceSettings({
-      workspacePath: path,
-      revision: null,
-      settings: { version: 1, name: '工程', type: 'electronics' },
-    })
-    const configureSpy = vi.fn(configure)
-    const linked = await service.connectCompanySpace(
-      { workspacePath: path, shortcutOnly: true },
-      configureSpy,
-    )
-    expect(linked.company?.requireCompanyData).toBe(false)
-    expect(configureSpy).not.toHaveBeenCalled()
-    expect(await service.resolveFixedSpace('company')).toBe(path)
-    await expect(
-      service.connectCompanySpace({ workspacePath: path, shortcutOnly: true }, configureSpy),
-    ).resolves.toEqual(linked)
-    const restarted = new WorkspaceStateService()
-    await restarted.loadState()
-    expect(await restarted.resolveFixedSpace('company')).toBe(path)
-    expect((await restarted.getWorkspaceSettings(path)).settings.type).toBe('electronics')
-    await expect(
-      readFile(join(path, '.cclink-studio/company-workspace/company.sqlite')),
-    ).rejects.toThrow()
-  })
-
   it('creates nothing before first-use confirmation, then binds only the fixed folder', async () => {
     const unbound = await service.ensurePersonalSpace('', { createDefault: false })
     expect(unbound.personal).toBeNull()
@@ -378,12 +367,12 @@ describe('fixed spaces preserve original data', () => {
     const before = await Promise.all(files.map((file) => readFile(join(path, file))))
     const personal = await service.ensurePersonalSpace(path)
     expect(personal.personal?.workspacePath).not.toBe(path)
-    const candidates = await service.listCompanySpaces()
+    const candidates = [await service.inspectCompanySpace(path)]
     expect(candidates).toEqual([
       expect.objectContaining({ workspacePath: path, name: '旧公司', state: 'company' }),
     ])
     const noWrite = vi.fn(configure)
-    const connected = await service.connectCompanySpace({ workspacePath: path }, noWrite)
+    const connected = await connect({ workspacePath: path }, noWrite)
     expect(noWrite).not.toHaveBeenCalled()
     expect(connected.company?.workspacePath).toBe(path)
     expect(await Promise.all(files.map((file) => readFile(join(path, file))))).toEqual(before)
@@ -394,14 +383,14 @@ describe('fixed spaces preserve original data', () => {
     await writeFile(join(b, '.cclink-studio/company-workspace/company.sqlite'), 'broken')
     await service.ensurePersonalSpace(b)
     expect(service.getFixedSpaces().company).toBeNull()
-    expect(await service.listCompanySpaces()).toEqual(
+    expect(await Promise.all([a, b].map((path) => service.inspectCompanySpace(path)))).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ workspacePath: a, state: 'company' }),
         expect.objectContaining({ workspacePath: b, state: 'unavailable' }),
       ]),
     )
     await expect(
-      service.connectCompanySpace({ workspacePath: b, initializeName: 'replacement' }, configure),
+      connect({ workspacePath: b, initializeName: 'replacement' }, configure),
     ).rejects.toThrow()
     expect(await readFile(join(b, '.cclink-studio/company-workspace/company.sqlite'), 'utf8')).toBe(
       'broken',
@@ -411,7 +400,7 @@ describe('fixed spaces preserve original data', () => {
     const personal = await service.ensurePersonalSpace()
     const path = personal.personal!.workspacePath
     await expect(
-      service.connectCompanySpace({ workspacePath: path, initializeName: '新公司' }, configure),
+      connect({ workspacePath: path, initializeName: '新公司' }, configure),
     ).rejects.toThrow('我的空间的目录')
     expect(service.getFixedSpaces()).toEqual(personal)
   })
@@ -421,50 +410,43 @@ describe('fixed spaces preserve original data', () => {
     const copy = join(paths.root, 'copy')
     await cp(path, copy, { recursive: true })
     const manifest = await readFile(join(copy, '.cclink-studio/project.json'), 'utf8')
-    await expect(service.connectCompanySpace({ workspacePath: copy }, configure)).rejects.toThrow(
-      '身份冲突',
-    )
+    await expect(connect({ workspacePath: copy }, configure)).rejects.toThrow('身份冲突')
     expect(await readFile(join(copy, '.cclink-studio/project.json'), 'utf8')).toBe(manifest)
     const alias = join(paths.root, 'alias')
     await symlink(fixed.personal!.workspacePath, alias)
     await expect(
-      service.connectCompanySpace({ workspacePath: alias, initializeName: 'alias' }, configure),
+      connect({ workspacePath: alias, initializeName: 'alias' }, configure),
     ).rejects.toThrow('我的空间的目录')
     const nested = join(fixed.personal!.workspacePath, 'nested')
     await mkdir(nested)
     await service.getSnapshot(nested)
     await expect(
-      service.connectCompanySpace({ workspacePath: nested, initializeName: 'nested' }, configure),
+      connect({ workspacePath: nested, initializeName: 'nested' }, configure),
     ).rejects.toThrow('独立目录')
   })
   it('keeps a missing binding and resolves a relocated original without creating replacement', async () => {
     await service.ensurePersonalSpace()
     const path = await original()
-    const fixed = await service.connectCompanySpace({ workspacePath: path }, configure)
+    const fixed = await connect({ workspacePath: path }, configure)
     await rename(path, path + '-moved')
     await expect(service.resolveFixedSpace('company')).rejects.toThrow()
-    await expect(
-      service.connectCompanySpace({ initializeName: 'empty' }, configure),
-    ).rejects.toThrow('原目录')
+    await expect(connect({ initializeName: 'empty' }, configure)).rejects.toThrow('原目录')
     expect(service.getFixedSpaces()).toEqual(fixed)
-    const recovered = await service.connectCompanySpace(
-      { workspacePath: path + '-moved' },
-      configure,
-    )
+    const recovered = await connect({ workspacePath: path + '-moved' }, configure)
     expect(recovered.company?.projectId).toBe(fixed.company?.projectId)
     await expect(readFile(join(path, '.cclink-studio/project.json'))).rejects.toThrow()
   })
   it('never reinitializes a bound company whose database is missing', async () => {
     await service.ensurePersonalSpace()
     const path = await original()
-    const fixed = await service.connectCompanySpace({ workspacePath: path }, configure)
+    const fixed = await connect({ workspacePath: path }, configure)
     const database = join(path, '.cclink-studio/company-workspace/company.sqlite')
     const before = await readFile(database)
     await rename(database, database + '.saved')
     expect(await service.inspectCompanySpace(path)).toMatchObject({ state: 'unavailable' })
     const noWrite = vi.fn(configure)
     await expect(
-      service.connectCompanySpace({ workspacePath: path, initializeName: '空公司' }, noWrite),
+      connect({ workspacePath: path, initializeName: '空公司' }, noWrite),
     ).rejects.toThrow('原公司数据库不可用')
     expect(noWrite).not.toHaveBeenCalled()
     expect(service.getFixedSpaces()).toEqual(fixed)
@@ -479,13 +461,11 @@ describe('fixed spaces preserve original data', () => {
     const renameTarget = join(paths.root, 'workspace-state.json')
     await rename(renameTarget, renameTarget + '.saved')
     await mkdir(renameTarget)
-    await expect(service.connectCompanySpace({ workspacePath: path }, configure)).rejects.toThrow()
+    await expect(connect({ workspacePath: path }, configure)).rejects.toThrow()
     expect(service.getFixedSpaces()).toEqual(fixed)
     await rm(renameTarget, { recursive: true })
     await rename(renameTarget + '.saved', renameTarget)
-    expect(
-      (await service.connectCompanySpace({ workspacePath: path }, configure)).personal,
-    ).toEqual(fixed.personal)
+    expect((await connect({ workspacePath: path }, configure)).personal).toEqual(fixed.personal)
   })
 
   it('keeps the lazy memory identity independent and private conversation data in userData across restarts', async () => {
@@ -503,9 +483,7 @@ describe('fixed spaces preserve original data', () => {
     const fixed = service.getFixedSpaces()
     expect(fixed.personal).toBeNull()
     expect(fixed.memory!.projectId).not.toBe(fixed.settings!.projectId)
-    await expect(
-      service.connectCompanySpace({ workspacePath: path, shortcutOnly: true }, configure),
-    ).rejects.toThrow('独立目录')
+    await expect(connect({ workspacePath: path }, configure)).rejects.toThrow('独立目录')
     const section = {
       conversations: {
         chat: {
@@ -589,9 +567,7 @@ describe('fixed spaces preserve original data', () => {
 
     const bound = service.getFixedSpaces()
     expect(bound.settings?.projectId).not.toBe(fixed.personal!.projectId)
-    await expect(
-      service.connectCompanySpace({ workspacePath: expectedPath, shortcutOnly: true }, configure),
-    ).rejects.toThrow('独立目录')
+    await expect(connect({ workspacePath: expectedPath }, configure)).rejects.toThrow('独立目录')
 
     await service.flush()
     const restarted = new WorkspaceStateService()
@@ -610,11 +586,10 @@ it('inspects an unregistered Git folder read-only and initializes only on explic
   execFileSync('git', ['init', '-q'], { cwd: path })
   expect(await service.inspectCompanySpace(path)).toMatchObject({ state: 'empty', projectId: null })
   expect(await readdir(path)).toEqual(['.git'])
-  const bound = await service.connectCompanySpace(
+  const bound = await connect(
     {
       workspacePath: path,
       initializeName: '公司',
-      gitPolicy: { workspace: true, accounts: true, operations: false },
     },
     (target, name) => company.enableForBinding(target, name),
   )
@@ -623,8 +598,12 @@ it('inspects an unregistered Git folder read-only and initializes only on explic
   expect((await inspectCompanyGit(path))?.ignored).toEqual({
     workspace: true,
     accounts: true,
-    operations: false,
+    operations: true,
   })
+  const chosen = { workspace: true, accounts: false, operations: false }
+  await service.updateCompanyGit(path, chosen, () => {})
+  await connect({ workspacePath: path }, configure)
+  expect((await inspectCompanyGit(path))?.ignored).toEqual(chosen)
   expect(await service.resolveFixedSpace('company')).toBe(path)
 })
 
@@ -637,7 +616,7 @@ it('R1 checks the canonical grant before initializing a fresh company', async ()
     if (root !== alias) throw Error('未授权根目录')
   }
   await expect(
-    service.connectCompanySpace(
+    connect(
       { workspacePath: alias, initializeName: '公司' },
       (target, name) => company.enableForBinding(target, name),
       authorize,
@@ -656,42 +635,82 @@ it('R1 reads project sync without changing the shared scope', async () => {
   expect((await service.inspectCompanyGit(path))?.projectSyncEnabled).toBe(false)
   await service.setSection(path, 'project-sync', { remoteUrl: 'https://example.org/private.git' })
   expect((await service.inspectCompanyGit(path))?.projectSyncEnabled).toBe(true)
-  await service.connectCompanySpace({ workspacePath: path }, configure)
+  await connect({ workspacePath: path }, configure)
   await expect(readFile(join(path, '.gitignore'))).rejects.toMatchObject({ code: 'ENOENT' })
   expect((await service.inspectCompanyGit(path))?.projectSyncEnabled).toBe(true)
+  const manual = '# BEGIN CCLink Studio company data\n'
+  await writeFile(join(path, '.gitignore'), manual)
+  await connect({ workspacePath: path }, configure)
+  expect(await readFile(join(path, '.gitignore'), 'utf8')).toBe(manual)
 })
 
-it('R1 commits binding before isolation and permits retry after a Git failure', async () => {
+it('fails closed before creating data when Git isolation cannot be written', async () => {
   const path = join(paths.root, 'retry')
   await mkdir(path)
   const { execFileSync } = await import('node:child_process')
   execFileSync('git', ['init', '-q'], { cwd: path })
-  const input = {
-    workspacePath: path,
-    initializeName: '公司',
-    gitPolicy: { workspace: true, accounts: true, operations: false },
-  }
-  await expect(
-    service.connectCompanySpace(input, async () => {
-      throw Error('初始化失败')
-    }),
-  ).rejects.toThrow('初始化失败')
-  const file = join(path, '.gitignore')
-  await expect(readFile(file)).rejects.toMatchObject({ code: 'ENOENT' })
-  await writeFile(file, '# BEGIN CCLink Studio company data\n')
-  const result = await service.connectCompanySpace(input, (target, name) =>
-    company.enableForBinding(target, name),
+  await writeFile(join(path, '.gitignore'), '# BEGIN CCLink Studio company data\n')
+  const init = vi.fn(configure)
+  await expect(connect({ workspacePath: path, initializeName: '公司' }, init)).rejects.toThrow(
+    '隔离未生效',
   )
-  expect(await service.resolveFixedSpace('company')).toBe(path)
-  expect(result.gitError).toContain('已绑定，隔离未生效')
-  await writeFile(file, '# restored\n')
-  expect((await service.connectCompanySpace(input, configure)).gitError).toBeUndefined()
-  expect(await readFile(file, 'utf8')).toContain('!/运营/')
+  expect(init).not.toHaveBeenCalled()
+  expect(service.getFixedSpaces().company).toBeNull()
+})
+it('checks the old folder and activates only after the central commit', async () => {
+  const path = await original()
+  const next = await original('新位置')
+  await connect({ workspacePath: path }, configure)
+  const expected = service.getActivation()
+  await service.setSection(null, 'projectStrip', {
+    openProjectPaths: [path],
+    pinnedWorkspaceKeys: [path],
+  })
+  const ref = await service.prepareCompanySpace(
+    { workspacePath: next, expectedCompany: path },
+    configure,
+  )
+  const request = {
+    requestId: crypto.randomUUID(),
+    expected,
+    companySwitch: { previous: path, projectId: ref.projectId },
+  }
+  await expect(service.setActiveLocalWorkspace(next, false, request, () => false)).rejects.toThrow()
+  expect(service.getActivation()).toEqual(expected)
+  expect(service.getFixedSpaces().company?.workspacePath).toBe(path)
+  expect(service.isPersistedProjectStripPath(path)).toBe(true)
+  await service.setActiveLocalWorkspace(next, false, request, () => true)
+  expect(service.isPersistedProjectStripPath(path)).toBe(false)
+  expect((await service.getSnapshot(null)).sections.projectStrip).toMatchObject({
+    pinnedWorkspaceKeys: [],
+  })
+})
+it('distinguishes missing folders, occupied folders, manuscripts, identity and database damage', async () => {
+  const path = join(paths.root, 'target')
+  expect((await service.inspectCompanySpace(path)).error).toContain('找不到')
+  const personal = await service.ensurePersonalSpace()
+  expect((await service.inspectCompanySpace(personal.personal!.workspacePath)).error).toContain(
+    '占用',
+  )
+  await mkdir(join(path, '运营/原稿'), { recursive: true })
+  const denied = await service.inspectCompanySpace(path, () => {
+    throw Object.assign(Error('denied'), { code: 'EACCES' })
+  })
+  expect(denied).toMatchObject({ state: 'unavailable', error: expect.stringContaining('权限') })
+  expect(await service.inspectCompanySpace(path)).toMatchObject({
+    hasFiles: true,
+    relatedData: 'manuscripts',
+  })
+  await mkdir(join(path, '.cclink-studio'))
+  expect((await service.inspectCompanySpace(path)).error).toContain('身份')
+  const broken = await original()
+  await writeFile(join(broken, '.cclink-studio/company-workspace/company.sqlite'), 'broken')
+  expect((await service.inspectCompanySpace(broken)).error).toContain('数据库')
 })
 
 it('公司选择工程只读取身份，拒绝固定空间重叠、目录别名和工作空间范围外的路径', async () => {
   const path = await original()
-  await service.connectCompanySpace({ workspacePath: path }, configure)
+  await connect({ workspacePath: path }, configure)
   const project = join(paths.root, 'external')
   await mkdir(project)
   expect(await service.companyHostingIdentity(project, path)).toMatch(/^directory:/)
@@ -705,4 +724,16 @@ it('公司选择工程只读取身份，拒绝固定空间重叠、目录别名�
     await expect(service.companyHostingIdentity(target, path)).rejects.toThrow()
   }
   await expect(service.companyHostingIdentity(project, '/wrong')).rejects.toThrow()
+})
+
+it('never offers initialization on reselecting a failed company import', async () => {
+  const path = await original()
+  await service.setSection(path, 'project-sync', {
+    remoteUrl: 'https://github.com/me/library.git',
+    companyImportError: 'COMPANY_DATA_ERROR',
+  })
+  expect(await service.inspectCompanySpace(path)).toMatchObject({
+    state: 'unavailable',
+    error: expect.stringContaining('导入失败'),
+  })
 })

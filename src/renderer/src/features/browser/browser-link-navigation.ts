@@ -20,15 +20,17 @@ export function normalizeHttpUrl(value: string | null): string | null {
   }
 }
 
-export function resolveBrowserLinkClick(event: MouseEvent): BrowserLinkTarget | null {
-  if (event.button !== 0 || !(event.target instanceof Element)) return null
-  const anchor = event.target.closest('a[href]')
+export function resolveBrowserLink(origin: EventTarget | null) {
+  if (!(origin instanceof Element)) return null
+  const anchor = origin.closest('a[href]')
   const url = normalizeHttpUrl(anchor?.getAttribute('href') ?? null)
-  if (!url) return null
-  return {
-    url,
-    title: anchor?.textContent?.trim().slice(0, 40) || '链接',
-  }
+  return anchor && url ? { anchor, url } : null
+}
+
+export function resolveBrowserLinkClick(event: MouseEvent): BrowserLinkTarget | null {
+  const link = event.button === 0 ? resolveBrowserLink(event.target) : null
+  if (!link) return null
+  return { url: link.url, title: link.anchor.textContent?.trim().slice(0, 40) || '链接' }
 }
 
 export async function openHttpUrlInNewBrowserTab(input: {

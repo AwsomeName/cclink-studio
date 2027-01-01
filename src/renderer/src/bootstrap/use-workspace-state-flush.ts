@@ -1,3 +1,6 @@
+import { installRemoteConversationPersistence } from './remote-conversation-persistence'
+import { flushRemoteConversationDrafts } from '../features/agent-conversations/remote-draft-flush'
+import { stopArchiveDeletion } from '../features/agent-conversations/delete-archived-sessions'
 import { dirtyExternalEditors, confirmExternalEditorsOnQuit } from '../utils/close-tab'
 import { useEffect } from 'react'
 import { pendingConversationSends } from '../features/agent-conversations/conversation-run-controller'
@@ -79,7 +82,14 @@ export function inspectRendererUpdateImpacts(): UpdateInstallImpact[] {
   return impacts
 }
 
-type FlushStep = '会话' | '标签页' | '网页标签' | 'Markdown 文档' | '远程文件草稿' | '文档草稿'
+type FlushStep =
+  | '会话'
+  | '标签页'
+  | '网页标签'
+  | 'Markdown 文档'
+  | '远程会话草稿和队列'
+  | '远程文件草稿'
+  | '文档草稿'
 
 function projectLabel(workspaceKey: string | null): string {
   if (!workspaceKey) return '未归属项目'
@@ -121,13 +131,16 @@ export function describeFlushFailure(step: FlushStep, error: unknown): string {
 /** 主进程关闭窗口前，确保 renderer 尚未送达的最终工作空间快照已经写盘。 */
 export function useWorkspaceStateFlush(): void {
   useEffect(() => {
+    const disposeDrafts = installRemoteConversationPersistence()
     const flushBeforeUnload = (): void => {
-      void flushRemoteFileDrafts().catch((error: unknown) => {
-        recordRendererDiagnosticLog('error', [
-          '[RemoteDraftPersistence] beforeunload-flush-failed',
-          error,
-        ])
-      })
+      void Promise.all([flushRemoteFileDrafts(), flushRemoteConversationDrafts()]).catch(
+        (error: unknown) => {
+          recordRendererDiagnosticLog('error', [
+            '[RemoteDraftPersistence] beforeunload-flush-failed',
+            error,
+          ])
+        },
+      )
     }
     window.addEventListener('beforeunload', flushBeforeUnload)
     const unsubscribe = window.cclinkStudio.workspaceState.onFlushRequest((requestId) => {
@@ -139,6 +152,7 @@ export function useWorkspaceStateFlush(): void {
         })
         return
       }
+      stopArchiveDeletion()
       void (async () => {
         if (requestId.startsWith('quit:')) {
           const tabs = dirtyExternalEditors()
@@ -172,6 +186,8 @@ export function useWorkspaceStateFlush(): void {
           step = '文档草稿'
           await persistEditorDrafts()
           await flushPendingWorkspaceStateWrites()
+          step = '远程会话草稿和队列'
+          await flushRemoteConversationDrafts()
           success = true
           recordRendererDiagnosticLog('info', ['[ConversationPersistence] shutdown-flush-complete'])
         } catch (error) {
@@ -197,6 +213,7 @@ export function useWorkspaceStateFlush(): void {
     return () => {
       window.removeEventListener('beforeunload', flushBeforeUnload)
       unsubscribe()
+      disposeDrafts?.()
     }
   }, [])
 }

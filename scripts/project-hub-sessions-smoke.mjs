@@ -400,12 +400,10 @@ try {
   await remote.click()
   await activeRemote.waitFor()
   await fixed('我的公司').click()
-  await page.getByLabel(/启用一份新公司/).check()
+  await page.getByRole('button', { name: '新建公司', exact: true }).click()
   await page.getByLabel('新公司名称').fill('离线隔离验证')
-  await page.getByRole('button', { name: '启用新公司', exact: true }).click()
-  await page
-    .getByRole('dialog', { name: '连接已有公司，或开始新公司' })
-    .waitFor({ state: 'hidden' })
+  await page.getByRole('button', { name: '创建并打开', exact: true }).click()
+  await page.locator('.company-folder-page').waitFor({ state: 'hidden' })
   const spaces = await checkActive('我的公司', 'company')
   assert.equal(
     new Set([spaces.company.projectId, spaces.personal.projectId, spaces.hub.projectId]).size,

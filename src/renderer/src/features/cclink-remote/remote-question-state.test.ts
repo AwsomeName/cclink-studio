@@ -6,6 +6,7 @@ import { useCclinkStore } from '../../stores/cclink-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { remoteAgentComposerKey } from './remote-message-queue-state'
 import { installRemoteMessageQueue } from './remote-message-queue'
+import { SKIP_QUESTION_REPLY } from '../agent-conversations/question-skip'
 import { findReplyableRemoteQuestion, remoteQuestionKey } from './remote-question-state'
 
 const ref = remoteWorkspaceRef({ endpointId: 'agent-1', workspaceId: 'ws-1', path: '/workspace' })
@@ -112,6 +113,43 @@ describe('remote question replies', () => {
       replyTexts: { [remoteQuestionKey(question)]: reply },
       submitting: false,
     })
+  })
+
+  it('skips only the current request without consuming a draft or starting a new turn', async () => {
+    const skip = () =>
+      store().answerRemoteQuestion(ref, 'session-1', remoteQuestionKey(question), { kind: 'skip' })
+    useCclinkStore.setState({
+      messages: { [key]: [question, { ...question, requestId: 'different' }] },
+    })
+    expect(await skip()).toBe(false)
+    useCclinkStore.setState({ messages: { [key]: [{ ...question, status: 'expired' }] } })
+    expect(await skip()).toBe(false)
+    expect(api.answerQuestion).not.toHaveBeenCalled()
+    useCclinkStore.setState({ messages: { [key]: [question] } })
+    expect(await skip()).toBe(true)
+    expect(api.answerQuestion.mock.calls[0][0].answers).toEqual({
+      market: SKIP_QUESTION_REPLY,
+      breadth: SKIP_QUESTION_REPLY,
+    })
+    expect(store().remoteAgentDrafts[key]).toBe(reply)
+    expect(store().remoteQuestionControls[key].replyTexts[remoteQuestionKey(question)]).toBeNull()
+  })
+
+  it('does not announce a skip after sign-out during the post-ACK read', async () => {
+    const refresh = deferred<CclinkRemoteMessage[]>()
+    api.listMessages.mockReturnValueOnce(refresh.promise)
+    const pending = store().answerRemoteQuestion(ref, 'session-1', remoteQuestionKey(question), {
+      kind: 'skip',
+    })
+    await settle()
+    expect(api.listMessages).toHaveBeenCalledTimes(1)
+    useCclinkStore.setState({
+      session: { loggedIn: false, user: null },
+      remoteQuestionControls: {},
+    })
+    refresh.resolve([{ ...question, answered: true }])
+    expect(await pending).toBe(false)
+    expect(store().remoteQuestionControls).toEqual({})
   })
 
   it('rejects an old card when the same message ID now belongs to another request', async () => {

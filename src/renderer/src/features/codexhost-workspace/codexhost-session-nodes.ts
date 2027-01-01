@@ -4,7 +4,8 @@ import {
   type CodexHostLinkState,
   type CodexHostSessionSummary,
 } from '@shared/codexhost-session'
-import type { RemoteWorkspaceRef } from '@shared/workspace-ref'
+import type { ProjectActivityItem } from '../agent-conversations/project-activity'
+import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import { useUIStore } from '../../stores/ui-store'
 import { sessionPinKey } from '../agent-conversations/session-pins'
 import { activeTabSessionId, useTabStore } from '../../stores/tab-store'
@@ -159,3 +160,46 @@ export async function removeCodexHostSession(ref: RemoteWorkspaceRef, id: string
 }
 
 export type CodexHostLogicalSession = LogicalSession<CodexHostNode>
+
+export function* codexHostProjectActivity(
+  state: Pick<HostState, 'workspaces' | 'activities' | 'seenTurns' | 'links'>,
+  refs: readonly RemoteWorkspaceRef[],
+): Generator<ProjectActivityItem> {
+  for (const ref of refs) {
+    if (ref.transport !== 'codexhost') continue
+    const data = codexHostWorkspaceEntry(state, ref)?.data
+    if (!data) continue
+    const workspaceKey = workspaceRefKey(ref)!
+    const link = state.links[ref.endpointId] ?? data.link
+    const rows = data.sessions.filter(
+      (row) => !row.archivedAt && !state.activities[row.id]?.removed,
+    )
+    // Only the visible continuation can clear an unread result. Keep older live alerts.
+    const projection = rows.some((row) => row.handoff)
+      ? projectSessions(codexHostNodes(rows, state, link))
+      : undefined
+    for (const row of rows) {
+      const badge = codexHostActivityBadge(
+        state.activities[row.id],
+        state.seenTurns[row.id] ?? row.seenTurnId,
+        link,
+      )
+      if (!badge) continue
+      const owner = projection?.ownerOf(row.id)
+      yield {
+        workspaceKey,
+        running: badge !== '新完成',
+        waiting: badge === '待确认',
+        unread: badge === '新完成' && (!owner || owner.row.id === row.id),
+        primary:
+          !row.delegation &&
+          !row.studioDelegated &&
+          !row.branch &&
+          !owner?.branch &&
+          !owner?.segments.some(
+            ({ session }) => session.delegation || session.studioDelegated || session.branch,
+          ),
+      }
+    }
+  }
+}

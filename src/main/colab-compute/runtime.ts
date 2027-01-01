@@ -1,4 +1,4 @@
-import { app, dialog } from 'electron'
+import { app } from 'electron'
 import { join } from 'node:path'
 import { colabIpcEvents, colabIpc } from '../../shared/ipc/colab-compute'
 import {
@@ -54,34 +54,5 @@ export function createColabRuntime(runtime: CclinkStudioRuntimeState): RuntimeSe
         console.warn('[Colab] 服务启动失败', failure(e).error)
       }
     },
-  }
-}
-
-// Called by the existing macOS before-quit flush, before the main window is destroyed.
-export async function canQuitColab(service?: ColabComputeService) {
-  if (!service) return true
-  try {
-    return await service.confirmQuit(
-      async () =>
-        (
-          await dialog.showMessageBox({
-            type: 'warning',
-            title: '退出 Studio',
-            message: 'Colab 实例可能仍在消耗 CU',
-            detail:
-              '全部释放将停止当前账号的所有实例（含外部实例），未保存的数据会丢失。保留运行后 Studio 不再执行空闲释放。',
-            buttons: ['全部释放并退出（推荐）', '保留运行并退出', '取消'],
-            defaultId: 0,
-            cancelId: 2,
-          })
-        ).response,
-    )
-  } catch (e) {
-    await dialog.showMessageBox({
-      type: 'error',
-      message: '未确认全部释放，已取消退出',
-      detail: failure(e).error,
-    })
-    return false
   }
 }

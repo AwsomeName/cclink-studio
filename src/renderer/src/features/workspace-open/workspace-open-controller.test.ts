@@ -1293,3 +1293,143 @@ describe('workspace-open-controller', () => {
     expect(after['conv-mem-only']?.runtime.workspaceRef).toEqual(localWorkspaceRef(newPath))
   })
 })
+
+describe('company folder selection', () => {
+  const path = '/workspace/picked'
+  const old = localRef.path
+  const inspect = vi.fn()
+  const tasks = vi.fn()
+  const prepare = vi.fn()
+  const folder = async () => import('./company-folder-switch')
+  const prompt = async (kind: string) => {
+    const { useCompanyPrompt } = await folder()
+    await vi.waitFor(() => expect(useCompanyPrompt.getState().prompt?.kind).toBe(kind))
+    return useCompanyPrompt.getState().prompt!
+  }
+  beforeEach(async () => {
+    const api = window.cclinkStudio
+    const spaces = await api.workspaceState.ensurePersonalSpace()
+    useFixedSpacesStore.setState({
+      spaces: { ...spaces, company: { workspacePath: old, projectId: old } },
+    })
+    const projects = useOpenProjectsStore.getState()
+    projects.addProject(old)
+    projects.toggleWorkspacePinned(old)
+    inspect.mockReset().mockImplementation(async (workspacePath: string) => ({
+      state: 'company',
+      projectId: workspacePath,
+      workspacePath,
+      name: '示例',
+    }))
+    prepare.mockReset().mockImplementation(async ({ workspacePath }) => ({
+      workspacePath,
+      projectId: workspacePath,
+    }))
+    tasks.mockReset().mockResolvedValue({ success: true, tasks: [] })
+    Object.assign(api.workspaceState, {
+      inspectCompanySpace: inspect,
+      prepareCompanySpace: prepare,
+    })
+    Object.assign(api, {
+      scheduledTasks: { inspect: tasks },
+      webAffairs: { getSnapshot: async () => ({ success: true, data: { affairs: [] } }) },
+    })
+  })
+  function retained() {
+    expect(useFixedSpacesStore.getState().spaces?.company?.workspacePath).toBe(old)
+    expect(useOpenProjectsStore.getState().pinnedWorkspaceKeys).toContain(old)
+    expect(useWorkspaceStore.getState().activeWorkspaceRef).toEqual(localRef)
+  }
+  it('does not inspect work on picker cancel, invalid target, or creation cancel', async () => {
+    const { changeCompanyFolder } = await folder()
+    vi.mocked(window.cclinkStudio.dialog.showOpenDialog).mockResolvedValueOnce({
+      canceled: true,
+      filePaths: [],
+    })
+    await changeCompanyFolder('pick')
+    expect(inspect).not.toHaveBeenCalled()
+    for (const state of ['unavailable', 'empty']) {
+      inspect.mockResolvedValueOnce({ state, workspacePath: path, hasFiles: true })
+      const switching = changeCompanyFolder('pick')
+      ;(await prompt(state === 'empty' ? 'create' : 'error')).answer()
+      await switching
+    }
+    retained()
+    expect(tasks).not.toHaveBeenCalled()
+    expect(prepare).not.toHaveBeenCalled()
+  })
+  it('retains the downloaded folder and offers re-selection before old work', async () => {
+    const { changeCompanyFolder } = await folder()
+    inspect.mockResolvedValueOnce({ state: 'empty', workspacePath: path, hasFiles: true })
+    const switching = changeCompanyFolder('download')
+    ;(await prompt('download')).answer({ action: 'continue', path })
+    const decision = await prompt('create')
+    expect(decision.downloaded).toBe(true)
+    expect(decision.candidate?.workspacePath).toBe(path)
+    decision.answer()
+    await switching
+    expect(tasks).not.toHaveBeenCalled()
+    retained()
+  })
+  it.each(['cancel', 'save-error'])('protects the old draft and tasks on %s', async (reason) => {
+    const { changeCompanyFolder } = await folder()
+    const saveFile = vi.fn().mockRejectedValue(Error('disk full'))
+    const files = {
+      '/draft.md': { dirty: true, loading: false, currentContent: '原稿', savedContent: '' },
+    }
+    useEditorStore.setState({ files, saveFile })
+    inspect.mockResolvedValueOnce({ state: 'empty', workspacePath: path })
+    const switching = changeCompanyFolder('pick')
+    const create = await prompt('create')
+    expect(tasks).not.toHaveBeenCalled()
+    create.answer({ action: 'continue', name: '新建' })
+    const work = await prompt('work')
+    expect(tasks).toHaveBeenCalledWith(old)
+    work.answer(reason === 'cancel' ? undefined : { action: 'continue', save: true, stop: true })
+    await switching
+    expect(saveFile).toHaveBeenCalledTimes(reason === 'cancel' ? 0 : 1)
+    expect(prepare).not.toHaveBeenCalled()
+    expect(useEditorStore.getState().files).toEqual(files)
+    retained()
+  })
+  it('does not publish a new company or remove the pinned tab if activation fails', async () => {
+    const { changeCompanyFolder } = await folder()
+    vi.mocked(window.cclinkStudio.workspaceState.setActiveLocalWorkspace).mockResolvedValueOnce({
+      success: false,
+      error: 'failed',
+    })
+    await changeCompanyFolder('pick')
+    expect(prepare).toHaveBeenCalledOnce()
+    expect(window.cclinkStudio.workspaceState.setActiveLocalWorkspace).toHaveBeenCalledOnce()
+    retained()
+  })
+  it.each([true, false])(
+    'reports Git isolation only for an actual write (%s)',
+    async (gitIsolationWritten) => {
+      const { changeCompanyFolder } = await folder()
+      const { useToastStore } = await import('../../components/common/Toast')
+      prepare.mockResolvedValueOnce({ workspacePath: path, projectId: path, gitIsolationWritten })
+      await changeCompanyFolder('pick')
+      expect(useToastStore.getState().message.includes('已设置公司经营数据不进 Git')).toBe(
+        gitIsolationWritten,
+      )
+      expect(useFixedSpacesStore.getState().spaces?.company).not.toHaveProperty(
+        'gitIsolationWritten',
+      )
+    },
+  )
+  it('removes the old pin and rechecks both folder and work on undo', async () => {
+    const { changeCompanyFolder, useCompanyPrompt } = await folder()
+    const { useToastStore } = await import('../../components/common/Toast')
+    await changeCompanyFolder('pick')
+    expect(useOpenProjectsStore.getState().openProjectPaths).toEqual([path])
+    expect(useOpenProjectsStore.getState().pinnedWorkspaceKeys).not.toContain(old)
+    expect(useToastStore.getState().action?.label).toBe('撤销')
+    useToastStore.getState().action!.run()
+    await vi.waitFor(() => expect(useCompanyPrompt.getState().busy).toBe(false))
+    expect(inspect).toHaveBeenLastCalledWith(old)
+    expect(tasks).toHaveBeenLastCalledWith(path)
+    retained()
+    expect(useOpenProjectsStore.getState().openProjectPaths).toEqual([old])
+  })
+})

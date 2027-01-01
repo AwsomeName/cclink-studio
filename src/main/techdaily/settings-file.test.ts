@@ -50,15 +50,29 @@ describe('default settings', () => {
     expect(settings.taste?.blacklist_brands).toEqual(['华为', '昇腾', '鸿蒙'])
     expect(settings).toMatchObject({
       enabled: true,
-      search_provider: 'deepseek',
+      search_provider: 'web_search',
       keep_undated: true,
     })
   })
 
-  it('retains DeepSeek for automatic runs before the first explicit save', async () => {
-    expect((await readTechDailySettings(root)).settings.search_provider).toBe('deepseek')
-    await writeTechDailyOptions(root, { ...options, search_provider: 'web_search' }, null)
-    expect((await readTechDailySettings(root)).settings.search_provider).toBe('web_search')
+  it('normalizes only the legacy choice on read and rewrites it on the next save', async () => {
+    const file = join(root, '科技日报/设置.yaml')
+    await mkdir(join(root, '科技日报'))
+    const legacy =
+      'search_provider: deepseek # keep\ndomains: [{id: ar, name: AR, queries: {zh: [AR]}}]\n'
+    await writeFile(file, legacy)
+    const before = await readTechDailySettings(root)
+    expect(before).toMatchObject({ status: 'saved', settings: { search_provider: 'web_search' } })
+    expect(await readFile(file, 'utf8')).toBe(legacy)
+    await writeTechDailyOptions(
+      root,
+      { ...options, search_provider: before.settings.search_provider },
+      before.revision,
+    )
+    expect(await readFile(file, 'utf8')).toContain('search_provider: web_search # keep')
+    expect(() => parseTechDailySettings(legacy.replace('deepseek', 'unknown'))).toThrow(
+      /search_provider/,
+    )
   })
 
   it('accepts a pasted Argus queries.yaml (no Studio keys)', () => {
@@ -76,7 +90,7 @@ taste:
     - 只要产品
 `
     expect(parseTechDailySettings(argus)).toMatchObject({
-      search_provider: 'deepseek',
+      search_provider: 'web_search',
       enabled: true,
       daily_call_limit: 80,
     })
@@ -108,6 +122,7 @@ describe('read/write 科技日报/设置.yaml', () => {
   it('missing → defaults; first save writes the commented default file', async () => {
     const before = await readTechDailySettings(root)
     expect(before.status).toBe('missing')
+    expect(before.settings.search_provider).toBe('web_search')
     expect(before.queryCount).toBe(54)
     const after = await writeTechDailyOptions(root, options, null)
     expect(after.status).toBe('saved')

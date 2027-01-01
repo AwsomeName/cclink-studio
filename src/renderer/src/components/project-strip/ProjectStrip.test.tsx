@@ -7,6 +7,11 @@ import { useOpenProjectsStore, useWorkspaceStore } from '../../stores'
 import { WorkspaceSources } from '../../features/workspace-open/WorkspaceSources'
 import type { BrowserAudioTab } from '@shared/ipc/browser'
 import { useBrowserAudioStore } from '../../features/browser-audio/browser-audio-store'
+import { useAgentStore } from '../../stores/agent-store'
+import { usePendingProjects } from '../../features/project-affair/project-blockers'
+import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-state'
+import { createAgentConversationState } from '../../features/agent-conversations/conversation-state'
+import { useCodexHostSessionStore } from '../../features/codexhost-workspace/codexhost-session-store'
 import { ProjectStrip } from './ProjectStrip'
 
 class Observer {
@@ -39,7 +44,7 @@ it('keeps host colors across active, inactive, pinned, history and recent projec
   const opened = [first, second, cloud]
   const colors = (selector: string) =>
     Array.from(container.querySelectorAll<SVGElement>(selector), (svg) => svg.style.color)
-  const strip = '.project-strip-item[data-workspace-key] > svg'
+  const strip = '.project-strip-item[data-workspace-key] > .project-status-icon > svg'
   try {
     useOpenProjectsStore.setState({
       openWorkspaceRefs: opened,
@@ -59,14 +64,14 @@ it('keeps host colors across active, inactive, pinned, history and recent projec
     const mint = 'var(--remote-host-mint)'
     const cyan = 'var(--remote-host-cyan)'
     expect(colors(strip)).toEqual([violet, mint, cyan])
-    expect(colors('.project-strip-item.active > svg')).toEqual([violet])
+    expect(colors('.project-strip-item.active > .project-status-icon > svg')).toEqual([violet])
     await act(async () => {
       useOpenProjectsStore.setState({ pinnedWorkspaceKeys: [workspaceRefKey(second)!] })
       useWorkspaceStore.setState({ activeWorkspaceRef: cloud })
       container.querySelector<HTMLButtonElement>('.project-strip-history-button')!.click()
     })
     expect(colors(strip)).toEqual([mint, violet, cyan])
-    expect(colors('[title^="已固定"] > svg')).toEqual([mint])
+    expect(colors('[title^="已固定"] > .project-status-icon > svg')).toEqual([mint])
     expect(colors('.project-history-item[title$="/old"] > svg')).toEqual([violet])
     expect(colors('.workspace-open-recent button > svg')).toEqual([violet, cyan])
   } finally {
@@ -179,6 +184,117 @@ it('shows which project is playing sound, mutes without switching and falls back
     useBrowserAudioStore.setState({ tabs: [] })
     useOpenProjectsStore.setState(projects)
     useWorkspaceStore.setState(workspace)
+    HTMLElement.prototype.scrollIntoView = scroll
+    vi.unstubAllGlobals()
+  }
+})
+
+it('fuses counts into a single priority dot on the first icon or before a plain name', async () => {
+  vi.stubGlobal('React', React)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', Observer)
+  vi.stubGlobal('cclinkStudio', {
+    workspaceState: {
+      getFixedSpaces: async () => ({ personal: { workspacePath: '/home' } }),
+      getSettings: async (path: string) => ({
+        settings: { name: path.slice(1) },
+        customSpace: path === '/app' || path === '/pin',
+      }),
+    },
+  })
+  const scroll = HTMLElement.prototype.scrollIntoView
+  HTMLElement.prototype.scrollIntoView = vi.fn()
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  const paths = ['/plain', '/app', '/pin', '/home']
+  const locals = paths.map((path) => ({ kind: 'local' as const, path }))
+  const host = remoteWorkspaceRef(
+    { endpointId: 'host', endpointName: 'Mac', workspaceId: 'w', path: '/plain' },
+    'codexhost',
+  )
+  const key = workspaceRefKey(host)!
+  const agent = useAgentStore.getState()
+  const workspace = useWorkspaceStore.getState()
+  const projects = useOpenProjectsStore.getState()
+  const hostState = useCodexHostSessionStore.getState()
+  const spaces = useFixedSpacesStore.getState()
+  const affairs = usePendingProjects.getState()
+  try {
+    useWorkspaceStore.setState({ activeWorkspaceRef: locals[0] })
+    useOpenProjectsStore.setState({
+      openProjectPaths: paths,
+      openWorkspaceRefs: [host, ...locals],
+      openRemoteWorkspaceRefs: [host],
+      pinnedWorkspaceKeys: ['/pin'],
+    })
+    usePendingProjects.setState({ paths: new Set(['/plain', '/pin']) })
+    const chats = locals.map((workspaceRef, i) => ({
+      ...createAgentConversationState('agent-1-' + i, { workspaceRef }),
+      loading: true,
+    }))
+    useAgentStore.setState({ conversations: Object.fromEntries(chats.map((c) => [c.id, c])) })
+    useCodexHostSessionStore.setState({
+      workspaces: {
+        [key]: {
+          selectedSessionId: null,
+          data: {
+            machineName: 'Mac',
+            link: 'online',
+            chatEnabled: true,
+            sessions: ['a', 'b'].map((id) => ({
+              id,
+              machineId: 'host',
+              workspacePath: '/plain',
+              title: id,
+              harness: 'codex',
+              createdAt: 1,
+              updatedAt: 2,
+            })),
+          },
+        },
+      },
+      activities: {
+        a: { turnId: 't', state: 'completed', waiting: false, preview: '' },
+        b: { waiting: true, preview: '' },
+      },
+    })
+    await act(async () => root.render(<ProjectStrip openButton={null} fixedSetup={undefined} />))
+    const buttons = container.querySelectorAll<HTMLButtonElement>(
+      '.project-strip-item[data-project-path],.project-strip-item[data-workspace-key]',
+    )
+    expect(buttons).toHaveLength(5)
+    for (const button of buttons) {
+      const path = button.dataset.projectPath
+      const dots = button.querySelectorAll('.project-status-dot')
+      expect(dots).toHaveLength(1)
+      expect(dots[0].getAttribute('aria-hidden')).toBe('true')
+      expect(dots[0].parentElement === button).toBe(path === '/plain')
+      expect(dots[0].getAttribute('data-dot')).toBe(!path || path === '/pin' ? 'unread' : 'running')
+      expect(button.textContent).toBe(
+        path?.slice(1) === 'home' ? '我的空间' : (path?.slice(1) ?? 'plain'),
+      )
+    }
+    expect(container.querySelector('[data-project-path="/home"]')?.getAttribute('aria-label')).toBe(
+      '我的空间',
+    )
+    expect(container.querySelector('[data-project-path="/pin"]')?.getAttribute('title')).toBe(
+      '已固定 · /pin · 1 个会话运行中 · 有项目事务待处理',
+    )
+    const remote = container.querySelector<HTMLButtonElement>('[data-workspace-key]')!
+    expect(remote.title).toBe(
+      'CodexHost · Mac · /plain · 1 个原生主会话待查看 · 1 个会话运行中（其中 1 个待确认）',
+    )
+    await act(async () => useCodexHostSessionStore.setState({ seenTurns: { a: 't' } }))
+    expect(remote.querySelector('[data-dot="running"]')).toBeTruthy()
+  } finally {
+    await act(async () => root.unmount())
+    useAgentStore.setState(agent, true)
+    useWorkspaceStore.setState(workspace, true)
+    useOpenProjectsStore.setState(projects, true)
+    useCodexHostSessionStore.setState(hostState, true)
+    useFixedSpacesStore.setState(spaces, true)
+    usePendingProjects.setState(affairs, true)
+
     HTMLElement.prototype.scrollIntoView = scroll
     vi.unstubAllGlobals()
   }

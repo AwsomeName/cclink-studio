@@ -14,7 +14,7 @@ export function GithubRepositoryValue({
     return (
       <span className="muted">
         {repository === null
-          ? '未关联 GitHub 仓库'
+          ? '未设置 GitHub 仓库'
           : loading
             ? '正在读取…'
             : '未读取到 GitHub 地址'}

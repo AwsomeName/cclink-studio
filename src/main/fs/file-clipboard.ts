@@ -33,6 +33,30 @@ export async function fileCopyRevision() {
   return revision
 }
 
+// Writes real file URLs, so Finder and the chat composer accept the same copy as the file tree.
+// The path travels as an argument and is never part of the script.
+const fileWriter = `
+ObjC.import('AppKit')
+function run(argv){
+ const board = $.NSPasteboard.generalPasteboard
+ board.clearContents
+ if (!board.writeObjects($([$.NSURL.fileURLWithPath(argv[0])]))) throw Error('write failed')
+ return Number(board.changeCount)
+}
+`
+
+export async function writeFileClipboard(path: string): Promise<number> {
+  if (process.platform !== 'darwin') return 0
+  const { stdout } = await run('/usr/bin/osascript', ['-l', 'JavaScript', '-e', fileWriter, path], {
+    timeout: 3000,
+    maxBuffer: 1024,
+  }).catch(() => {
+    throw Error('写入系统剪贴板失败，请重新复制')
+  })
+  if (!/^\d+$/.test(stdout.trim())) throw Error('无法确认剪贴板状态，请重试')
+  return Number(stdout.trim())
+}
+
 // Read only explicit file URLs, never paths inferred from plain text. Electron's
 // single-format clipboard API does not enumerate all items of a Finder selection.
 const finderItems = `

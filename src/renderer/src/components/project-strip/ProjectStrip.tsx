@@ -24,7 +24,18 @@ import { remoteProjectName } from '../../features/workspace-open/project-name'
 import { projectStripEntries } from '../../stores/open-projects-store'
 import type { ContextTarget } from '../../features/context-actions/context-target'
 import { localWorkspaceRef, remoteWorkspaceSubtitle, workspaceRefKey } from '@shared/workspace-ref'
-import { getRunningProjectCounts } from '../../features/agent-conversations/project-activity'
+import { useCclinkStore } from '../../stores/cclink-store'
+import { cclinkProjectActivity } from '../../features/cclink-remote/remote-session-rows'
+import { useCodexHostSessionStore } from '../../features/codexhost-workspace/codexhost-session-store'
+import { codexHostProjectActivity } from '../../features/codexhost-workspace/codexhost-session-nodes'
+import {
+  localProjectActivity,
+  summarizeProjectActivity,
+  projectStatusDot,
+  projectStatusTitle,
+  type ProjectActivity,
+  type ProjectActivityItem,
+} from '../../features/agent-conversations/project-activity'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
 import {
   IconBookmark,
@@ -82,17 +93,26 @@ function buildProjectLabels(paths: string[]): Map<string, string> {
   )
 }
 
-function ProjectRunCount({ count = 0 }: { count?: number }): React.ReactElement | null {
-  if (!count) return null
-  return (
-    <span
-      className="project-strip-run-status"
-      title={`${count} 个任务运行中`}
-      aria-label={`${count} 个任务运行中`}
-    >
-      <span className="project-strip-run-dot" />
-      {count}
+// Subscribe to counts only. Token deltas must not re-render the entire title bar.
+function activitySignature(items: Iterable<ProjectActivityItem>) {
+  return JSON.stringify([...summarizeProjectActivity(items)])
+}
+
+function ProjectStatusIcon({
+  dot,
+  children,
+}: {
+  dot: ReturnType<typeof projectStatusDot>
+  children: React.ReactNode
+}) {
+  const mark = dot && <span className="project-status-dot" data-dot={dot} aria-hidden="true" />
+  return children ? (
+    <span className="project-status-icon">
+      {children}
+      {mark}
     </span>
+  ) : (
+    mark
   )
 }
 
@@ -105,11 +125,6 @@ export function ProjectStrip({
 }): React.ReactElement {
   const spaces = useFixedSpacesStore((state) => state.spaces)
   const pendingPaths = usePendingProjects((s) => s.paths)
-  const pendingMark = (path: string | null | undefined, active: boolean) =>
-    path && !active && pendingPaths.has(path) ? (
-      <span className="project-affair-pending" title="项目有待决事务" aria-hidden="true" />
-    ) : null
-
   const allOpenProjectPaths = useOpenProjectsStore((state) => state.openProjectPaths)
   const personalPath = spaces?.personal?.workspacePath
   const companyPath = spaces?.company?.workspacePath
@@ -137,7 +152,31 @@ export function ProjectStrip({
   const workspacePicking = useFsStore((state) => state.picking)
   const closeWorkspace = useFsStore((state) => state.closeWorkspace)
   const activeWorkspaceRef = useWorkspaceStore((state) => state.activeWorkspaceRef)
-  const conversations = useAgentStore((state) => state.conversations)
+  const hubSource = useAppPageStore((s) => s.hubSource)
+  const local = useAgentStore((s) =>
+    activitySignature(
+      localProjectActivity(s.conversations, s.pendingConfirmations, hubPath, hubSource),
+    ),
+  )
+  const host = useCodexHostSessionStore((s) =>
+    activitySignature(codexHostProjectActivity(s, openRemoteWorkspaceRefs)),
+  )
+  const cloud = useCclinkStore((s) =>
+    activitySignature(cclinkProjectActivity(s, openRemoteWorkspaceRefs)),
+  )
+  const activities = useMemo(
+    () =>
+      new Map<string, ProjectActivity>([local, host, cloud].flatMap((value) => JSON.parse(value))),
+    [local, host, cloud],
+  )
+  function status(key: string | undefined, title: string, active: boolean) {
+    const activity = key ? activities.get(key) : undefined
+    const affair = !!key && !active && pendingPaths.has(key)
+    return {
+      dot: projectStatusDot(activity, affair),
+      title: projectStatusTitle(title, activity, affair),
+    } as const
+  }
   const showToast = useToastStore((state) => state.show)
 
   const [historyOpen, setHistoryOpen] = useState(false)
@@ -227,10 +266,6 @@ export function ProjectStrip({
       }
     return fallback
   }, [openProjectPaths, projectNames])
-  const runningProjectCounts = useMemo(
-    () => getRunningProjectCounts(conversations),
-    [conversations],
-  )
   const historyWorkspaceRefs = useMemo(() => {
     const openLocalPaths = new Set(openProjectPaths)
     const openKeys = new Set(openRemoteWorkspaceRefs.map(workspaceRefKey))
@@ -550,7 +585,7 @@ export function ProjectStrip({
       <ProjectCloseDialog />
       <WorkCleanupDialog />
       <div className="project-strip-shell">
-        <div className="project-strip-spaces" role="group" aria-label="固定空间">
+        <div className="project-strip-spaces" role="group" aria-label="工作空间">
           {(
             [
               ['personal', '我的空间', personalPath, openPersonalSpace, IconHome],
@@ -563,6 +598,7 @@ export function ProjectStrip({
             const active =
               !inGlobalOverlay && (fixedSetup ? role === fixedSetup : !!path && path === activePath)
             const pending = !active && pendingKey === role
+            const activity = status(path, path ? `${label} · ${path}` : label, active)
             return (
               <Fragment key={label}>
                 <button
@@ -571,7 +607,7 @@ export function ProjectStrip({
                   aria-busy={pending || undefined}
                   aria-label={label}
                   data-project-path={path}
-                  title={path ? `${label} · ${path}` : label}
+                  title={activity.title}
                   aria-current={active ? 'page' : undefined}
                   disabled={workspaceBusy}
                   ref={(element) => {
@@ -581,20 +617,20 @@ export function ProjectStrip({
                   }}
                   {...(path && projectMenuHandlers({ kind: 'project', workspaceKey: path, path }))}
                   onClick={() => {
-                    if (fixedSetup === 'personal') {
+                    if (fixedSetup) {
                       if (active) return
                       dismissIdleFirstUse()
-                      if (path && path === activePath) return
+                      if (role !== 'company' && path && path === activePath) return
                     } else if (active) useUIStore.getState().showProjectNav(path === hubPath)
                     void openWithProgress(role, open).catch((error) =>
                       showToast(String(error), 'error'),
                     )
                   }}
                 >
-                  <Icon size={14} />
+                  <ProjectStatusIcon dot={activity.dot}>
+                    <Icon size={14} />
+                  </ProjectStatusIcon>
                   <span className={active ? undefined : 'sr-only'}>{label}</span>
-                  {pendingMark(path, active)}
-                  <ProjectRunCount count={path ? runningProjectCounts.get(path) : undefined} />
                 </button>
                 {audioButton(path, label)}
               </Fragment>
@@ -631,6 +667,13 @@ export function ProjectStrip({
               const target: ContextTarget = remote
                 ? { kind: 'remote-workspace', workspaceKey: key, name }
                 : { kind: 'project', workspaceKey: key, path, name }
+              const activity = status(key, pinned ? `已固定 · ${title}` : title, active)
+              const appIcon =
+                !remote && appPaths.has(path) ? (
+                  <span title="项目应用">
+                    <IconProjects size={13} />
+                  </span>
+                ) : null
               const button = (
                 <button
                   type="button"
@@ -644,13 +687,12 @@ export function ProjectStrip({
                   draggable={!workspaceBusy}
                   data-project-path={remote ? undefined : path}
                   data-workspace-key={remote ? key : undefined}
-                  title={pinned ? `已固定 · ${title}` : title}
+                  title={activity.title}
                   aria-current={active ? 'page' : undefined}
                   disabled={workspaceBusy}
                   onClick={() => {
                     if (suppressClickRef.current) return
-                    if (fixedSetup === 'personal' && key === activeWorkspaceKey)
-                      return dismissIdleFirstUse()
+                    if (fixedSetup && key === activeWorkspaceKey) return dismissIdleFirstUse()
                     void openWithProgress(key, () =>
                       remote ? activateRemoteProject(ref) : activateProject(path),
                     )
@@ -666,19 +708,17 @@ export function ProjectStrip({
                   }}
                   onDragEnd={finishDrag}
                 >
-                  {remote ? (
-                    <RemoteHostIcon host={ref} pinned={pinned} size={13} />
-                  ) : pinned ? (
-                    <IconBookmark size={13} />
-                  ) : null}
-                  {!remote && appPaths.has(path) && (
-                    <span title="项目应用">
-                      <IconProjects size={13} />
-                    </span>
-                  )}
+                  <ProjectStatusIcon dot={activity.dot}>
+                    {remote ? (
+                      <RemoteHostIcon host={ref} pinned={pinned} size={13} />
+                    ) : pinned ? (
+                      <IconBookmark size={13} />
+                    ) : (
+                      appIcon
+                    )}
+                  </ProjectStatusIcon>
+                  {pinned && appIcon}
                   <span className="project-strip-label">{label}</span>
-                  {!remote && pendingMark(path, active)}
-                  {!remote && <ProjectRunCount count={runningProjectCounts.get(path) ?? 0} />}
                 </button>
               )
               const audio = audioButton(key, label)

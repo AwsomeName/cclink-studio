@@ -5,22 +5,27 @@ import { useAppPageStore } from '../../../stores/app-page-store'
 import { isWorkspaceTargetCurrent, type WorkspaceTarget } from '../../../stores/workspace-store'
 import type { SessionTarget } from './session-menu'
 
+export function matchesSessionTab(
+  target: SessionTarget,
+  tab: ReturnType<typeof useTabStore.getState>['tabs'][number],
+) {
+  if ((tab.workspaceRef ? workspaceRefKey(tab.workspaceRef) : null) !== target.workspaceKey)
+    return false
+  if (target.kind === 'thread')
+    return tab.type === 'conversation' && tab.conversation?.sessionId === target.conversationId
+  return (
+    target.kind === 'remote-thread' &&
+    !!tab.workspaceRef &&
+    sameWorkspaceIdentity(tab.workspaceRef, target.ref) &&
+    tab.type === 'remote-conversation' &&
+    tab.remoteConversation?.sessionId === target.sessionId
+  )
+}
+
 /** Only close tabs after the owning store has confirmed the mutation. */
 export function closeSessionTabs(target: SessionTarget) {
   const { tabs, activeTabId, closeTab } = useTabStore.getState()
-  const matches = (tab: (typeof tabs)[number]) => {
-    if ((tab.workspaceRef ? workspaceRefKey(tab.workspaceRef) : null) !== target.workspaceKey)
-      return false
-    if (target.kind === 'thread')
-      return tab.type === 'conversation' && tab.conversation?.sessionId === target.conversationId
-    return (
-      target.kind === 'remote-thread' &&
-      !!tab.workspaceRef &&
-      sameWorkspaceIdentity(tab.workspaceRef, target.ref) &&
-      tab.type === 'remote-conversation' &&
-      tab.remoteConversation?.sessionId === target.sessionId
-    )
-  }
+  const matches = (tab: (typeof tabs)[number]) => matchesSessionTab(target, tab)
   const index = tabs.findIndex(matches)
   if (index < 0) return
   const closed = tabs[index]

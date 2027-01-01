@@ -1,3 +1,4 @@
+import { CodexHostSessionNotifications } from './codexhost-session-notifications'
 import { capabilityPrompt } from '../../shared/custom-capability/capability-prompt'
 import { userRequest } from './codexhost-session-projection'
 import { SnapshotTurns, knownTurns, restoreTurns } from './codexhost-snapshot-turns'
@@ -113,6 +114,8 @@ describe('CodexHostSessionService', () => {
   const onNewSessionAction = vi.fn()
   const authorize = vi.fn()
   const onTurnSettled = vi.fn()
+  const sendNotice = vi.fn(() => 'ok')
+  let notifications: CodexHostSessionNotifications
   let fullAccess = false
   let permissionModeOverride: 'strict' | 'auto' | 'full' | undefined | null = null
   let service: CodexHostSessionService
@@ -137,7 +140,12 @@ describe('CodexHostSessionService', () => {
     authorize.mockReset().mockResolvedValue({ behavior: 'allow' })
     promptSuggestion.mockReset()
     onNewSessionAction.mockReset()
+    notifications = new CodexHostSessionNotifications({
+      send: sendNotice.mockClear(),
+      fullAccess: () => fullAccess,
+    })
     service = new CodexHostSessionService({
+      notifications,
       bindTerminalMounts: bindTerminalMounts.mockReset(),
       terminalContext: terminalContext.mockReset(),
       promptSuggestion,
@@ -234,12 +242,32 @@ describe('CodexHostSessionService', () => {
     expect(client.chat).toHaveBeenCalledTimes(3)
   })
 
+  it('records a Studio child before sending and projects the note after restart', async () => {
+    service.setChatEnabled(MACHINE, true)
+    client.chat.mockImplementation(async (method: string) => {
+      if (method === 'thread/start') return { thread: { id: 'th1' } }
+      expect(new CodexHostSessionStore(directory).get('th1')?.studioDelegated).toBe(true)
+      return { turn: { id: 't1' } }
+    })
+    const created = await service.createSession({
+      ref,
+      harness: 'codex',
+      text: 'child',
+      studioDelegation: true,
+    })
+    expect(projectSession(created)).toMatchObject({ studioDelegated: true })
+    expect(new CodexHostSessionStore(directory).get(sessionKey(created))?.studioDelegated).toBe(
+      true,
+    )
+  })
+
   it('requests native full access only for dedicated reporting threads', async () => {
     service.setChatEnabled(MACHINE, true)
     await service.createSession(
       { ref, harness: 'codex', text: '汇报', delegatedMode: 'full' },
       true,
     )
+    expect(store.get('th1')?.studioDelegated).toBeUndefined()
     expect(client.chat).toHaveBeenCalledWith('thread/start', {
       cwd: ref.path,
       permissions: ':danger-full-access',
@@ -595,7 +623,7 @@ describe('CodexHostSessionService', () => {
       }
     }
     let hello: () => void
-    let change: (method: string, sequence: number) => void
+    let change: (method: string, sequence: number, turnId?: string) => void
     beforeEach(async () => {
       store.upsert({
         id: 'th1',
@@ -610,10 +638,11 @@ describe('CodexHostSessionService', () => {
       client.openEvents.mockResolvedValue(
         new ReadableStream({
           start(controller) {
-            change = (method, sequence) => {
+            change = (method, sequence, turnId) => {
               const event = {
                 type: 'changed',
                 threadId: 'th1',
+                turnId,
                 method,
                 cursor: { epoch: 'e1', sequence },
               }
@@ -693,6 +722,63 @@ describe('CodexHostSessionService', () => {
       expect(client.chat).not.toHaveBeenCalled()
     })
 
+    it('isolates notification exceptions and observes only scoped, committed reads', async () => {
+      const spy = vi.spyOn(notifications, 'observe').mockImplementationOnce(() => {
+        throw Error('notification')
+      })
+      client.snapshot.mockResolvedValueOnce(snapshot(done))
+      const view = await service.readSession('th1', false)
+      expect(view.session.id).toBe('th1')
+      expect(spy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          session: expect.objectContaining({ id: sessionKey(view.session) }),
+        }),
+        'e1',
+        true,
+      )
+    })
+    it('coalesces open thread events, ignores text and cancels a covered approval read', async () => {
+      service.watch([MACHINE], [ref])
+      client.snapshot.mockResolvedValueOnce(snapshot(done))
+      await service.readSession('th1', false)
+      vi.useFakeTimers()
+      try {
+        const count = client.snapshot.mock.calls.length
+        change('item/agentMessage/delta', 4)
+        await vi.advanceTimersByTimeAsync(300)
+        expect(client.snapshot).toHaveBeenCalledTimes(count)
+        client.snapshot.mockResolvedValueOnce(snapshot({ ...done, id: 'short' }))
+        change('turn/started', 5, 'short')
+        change('turn/completed', 6, 'short')
+        change('turn/completed', 7, 'short')
+        await vi.advanceTimersByTimeAsync(300)
+        expect(client.snapshot).toHaveBeenCalledTimes(count + 1)
+        expect(sendNotice).toHaveBeenCalledWith(
+          'notifySuccess',
+          '远程 Agent 已回复',
+          expect.any(String),
+          {
+            kind: 'codexhost',
+            workspaceKey: workspaceRefKey(ref),
+            id: sessionKey(store.get('th1')!),
+          },
+        )
+        change('item/commandExecution/requestApproval', 8)
+        change('interaction/updated', 9)
+        await vi.advanceTimersByTimeAsync(20)
+        client.snapshot.mockResolvedValueOnce({
+          ...approvalSnapshot(),
+          thread: { id: 'th1', cwd: ref.path },
+        })
+        await service.readSession('th1', false)
+        await vi.advanceTimersByTimeAsync(300)
+        expect(client.snapshot).toHaveBeenCalledTimes(count + 2)
+        expect(sendNotice).toHaveBeenCalledTimes(2)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
     function delayReply() {
       let release!: (value: unknown) => void
       let fail!: (error: Error) => void
@@ -707,6 +793,7 @@ describe('CodexHostSessionService', () => {
       'keeps the latest busy state and fingerprints after a late %s',
       async (stage) => {
         const { reply, release, fail } = delayReply()
+        const observed = vi.spyOn(notifications, 'observe')
         const older = { ...snapshot(stub), cursor: { epoch: 'e1', sequence: 4 } }
         const delayed = vi.fn(() => reply)
         if (stage === 'history') {
@@ -729,6 +816,7 @@ describe('CodexHostSessionService', () => {
         if (stage === 'missing thread') fail(new CodexHostError('remote-error', 'thread not found'))
         else release(stage === 'history' ? { data: [] } : older)
         await expect(earlier).rejects.toMatchObject({ code: 'STALE' })
+        expect(observed).toHaveBeenCalledOnce()
         expect(service.connectionBusy(MACHINE)).toBe(true)
         client.snapshot.mockResolvedValueOnce(current)
         await service.readSession('th1', false)
@@ -3728,6 +3816,100 @@ describe('CodexHostSessionService', () => {
     })
   })
 
+  it('rejects a stale question reply when the same ID now denotes an approval', async () => {
+    service.setChatEnabled(MACHINE, true)
+    await service.createSession({ ref, harness: 'codex', text: 'test' })
+    const snapshot = approvalSnapshot()
+    const approval = snapshot.interactions[0]!
+    client.snapshot.mockResolvedValue({
+      ...snapshot,
+      interactions: [
+        {
+          ...approval,
+          request: { method: 'mcpServer/elicitation/request' },
+          interaction: {
+            ...approval.interaction,
+            actions: [{ id: 'answer', label: 'Allow', effect: 'allowOnce' }],
+          },
+        },
+      ],
+    })
+    await expect(
+      service.respond({
+        sessionId: 'th1',
+        requestId: 'r1',
+        epoch: 'e1',
+        actionId: 'answer',
+        answers: { step: ['跳过'] },
+      }),
+    ).rejects.toMatchObject({ code: 'STALE' })
+    expect(client.respond).not.toHaveBeenCalled()
+  })
+
+  it('resumes the original turn on a free-form skip without selecting a choice', async () => {
+    service.setChatEnabled(MACHINE, true)
+    await service.createSession({ ref, harness: 'codex', text: 'hi' })
+    const pending = {
+      ...approvalSnapshot(),
+      interactions: [
+        {
+          kind: 'question',
+          requestId: 'q',
+          interaction: {
+            turnId: 't1',
+            questions: [
+              {
+                id: 'step',
+                type: 'choice',
+                prompt: '进度',
+                allowOther: true,
+                options: [{ label: '已验收' }],
+              },
+            ],
+          },
+        },
+      ],
+    }
+    client.snapshot.mockResolvedValue(pending)
+    const view = await service.readSession('th1')
+    expect(view.turns[0]?.state).toBe('waiting-question')
+    expect(view.interactions[0]?.questions?.[0]?.freeText).toBe(true)
+    const reply = '跳过本次提问，请继续执行。'
+    const input = {
+      sessionId: 'th1',
+      requestId: 'q',
+      epoch: 'e1',
+      actionId: 'answer',
+      answers: { step: [reply] },
+      questionTurnId: 't1',
+    }
+    // A card rendered without a turn must not match a later turn with the same request ID.
+    await expect(service.respond({ ...input, questionTurnId: undefined })).rejects.toMatchObject({
+      code: 'STALE',
+    })
+    await expect(service.respond({ ...input, questionTurnId: 'previous' })).rejects.toMatchObject({
+      code: 'STALE',
+    })
+    await expect(service.respond({ ...input, epoch: undefined })).rejects.toMatchObject({
+      code: 'STALE',
+    })
+    expect(client.respond).not.toHaveBeenCalled()
+    await service.respond(input)
+    expect(client.respond).toHaveBeenCalledWith({
+      threadId: 'th1',
+      requestId: 'q',
+      epoch: 'e1',
+      result: { answers: { step: { answers: [reply] } } },
+    })
+    client.snapshot.mockResolvedValue({ ...pending, interactions: [] })
+    expect((await service.readSession('th1')).turns[0]).toMatchObject({
+      id: 't1',
+      state: 'running',
+    })
+    await expect(service.respond(input)).rejects.toMatchObject({ code: 'STALE' })
+    expect(client.respond).toHaveBeenCalledTimes(1)
+  })
+
   it('answers a multiple-choice and text card only in its displayed epoch', async () => {
     service.setChatEnabled(MACHINE, true)
     await service.createSession({ ref, harness: 'codex', text: 'hi' })
@@ -3763,6 +3945,8 @@ describe('CodexHostSessionService', () => {
       sessionId: 'th1',
       requestId: 'q',
       actionId: 'answer',
+      epoch: 'e1',
+      questionTurnId: 't1',
       answers: { choices: ['one', 'two'], note: ['okay'] },
     }
     await expect(service.respond({ ...input, epoch: 'old' })).rejects.toThrow('失效')

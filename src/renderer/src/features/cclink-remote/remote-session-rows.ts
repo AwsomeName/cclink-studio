@@ -8,7 +8,8 @@ import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import { useCclinkStore, type CclinkState } from '../../stores/cclink-store'
 import { needsApproval } from './remote-control-state'
 import { findReplyableRemoteQuestion } from './remote-question-state'
-import { remoteAgentComposerKey } from './remote-message-queue-state'
+import type { ProjectActivityItem } from '../agent-conversations/project-activity'
+import { deviceAvailable, remoteAgentComposerKey } from './remote-message-queue-state'
 
 export function remoteThreadTargetFor(ref: RemoteWorkspaceRef, sessionId: string) {
   return {
@@ -83,4 +84,25 @@ export function useRemoteSessionRows(ref: RemoteWorkspaceRef) {
     }
   })
   return { rows, loading, error }
+}
+
+export function* cclinkProjectActivity(
+  state: CclinkState,
+  refs: readonly RemoteWorkspaceRef[],
+): Generator<ProjectActivityItem> {
+  for (const ref of refs) {
+    if (ref.transport !== 'cclink' || !deviceAvailable(state, ref)) continue
+    for (const session of state.sessions) {
+      if (!sessionMatchesRemoteWorkspace(session, ref)) continue
+      const badge = remoteSessionBadge(state, ref, session)
+      if (badge)
+        yield {
+          workspaceKey: workspaceRefKey(ref)!,
+          running: true,
+          waiting: badge === '待确认',
+          unread: false,
+          primary: true,
+        }
+    }
+  }
 }

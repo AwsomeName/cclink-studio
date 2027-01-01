@@ -25,7 +25,8 @@ import { openTaskInstructionFile } from '../scheduled-tasks/open-task-instructio
 import './workspace-settings.css'
 import { ReminderPanel } from '../reminders/ReminderPanel'
 import { TechDailySettingsSection } from '../techdaily/TechDailySettingsSection'
-import { openBindingSettings } from '../company-workspace/CompanyGit'
+import { CompanyGitSettings } from '../company-workspace/CompanyGit'
+import { changeCompanyFolder } from './company-folder-switch'
 import { RemoteSyncHead } from '../project-sync/GitSyncSections'
 import { openDiarySync } from './open-diary-sync'
 import { RemoteProjectInfo } from './RemoteProjectInfo'
@@ -67,7 +68,7 @@ function TypeSelector({
           </option>
         ))}
       </select>
-      <small>{disabled ? '固定空间不可更改项目类型。' : descriptions[value]}</small>
+      <small>{disabled ? '我的公司使用当前项目类型。' : descriptions[value]}</small>
     </label>
   )
 }
@@ -92,7 +93,7 @@ export function WorkspaceSettingsForm(): React.ReactElement {
   if (!spaces)
     return (
       <SettingsStatus>
-        正在核对固定空间…{' '}
+        正在核对项目目录…{' '}
         <button
           type="button"
           onClick={() =>
@@ -129,6 +130,7 @@ function LocalDirectoryCard({
   workspace: ref,
   isPersonal,
   isFixedCompany,
+  savePending,
   current,
   reveal,
   error,
@@ -136,6 +138,7 @@ function LocalDirectoryCard({
   workspace: LocalWorkspaceRef
   isPersonal: boolean
   isFixedCompany: boolean
+  savePending?: () => Promise<boolean>
   current: () => boolean
   reveal: (targetPath: string) => Promise<void>
   error: string
@@ -154,10 +157,20 @@ function LocalDirectoryCard({
               type="button"
               className="primary"
               onClick={() => {
-                if (current()) openBindingSettings()
+                if (current()) void changeCompanyFolder('pick', undefined, savePending)
               }}
             >
-              更改本地目录…
+              更换文件夹…
+            </button>
+          )}
+          {isFixedCompany && (
+            <button
+              type="button"
+              onClick={() => {
+                if (current()) void changeCompanyFolder('download', undefined, savePending)
+              }}
+            >
+              从 GitHub 下载…
             </button>
           )}
           {isPersonal && (
@@ -176,7 +189,7 @@ function LocalDirectoryCard({
       </div>
       <p className="muted">
         {isFixedCompany
-          ? '更换目录只切换「我的公司」的入口，不移动、不合并、不覆盖原有文件。'
+          ? '换文件夹后，会使用新文件夹自己的公司资料和 GitHub 仓库。原文件夹保留不动。'
           : isPersonal
             ? '我的空间使用固定目录，不能更换。历史资料可以复制导入。'
             : '项目就是这个文件夹。需要迁移时，在访达中移动后从顶部「+」重新打开。'}
@@ -256,8 +269,8 @@ function LocalSettings({
       setBusy(false)
     }
   }
-  const save = async (): Promise<void> => {
-    if (!current() || changedExternally || busy) return
+  const save = async (): Promise<boolean> => {
+    if (!current() || changedExternally || busy) return false
     setBusy(true)
     setError('')
     const nextType = isFixedCompany || isPersonal ? snapshot.settings.type : draft.type
@@ -273,11 +286,11 @@ function LocalSettings({
         revision: snapshot.revision,
         settings,
       })
-      if (!current()) return
+      if (!current()) return false
       if (saved.workspacePath !== ref.path || saved.status !== 'saved')
         throw Error(saved.error || '未能核实项目设置写入结果，请重新加载。')
       await useWorkspaceStore.getState().refreshSettings()
-      if (!current()) return
+      if (!current()) return false
       const latest = useWorkspaceStore.getState().settingsSnapshot
       if (
         latest?.workspacePath !== ref.path ||
@@ -297,8 +310,10 @@ function LocalSettings({
             : '项目设置已保存；原文件与任务保持原位。',
           'success',
         )
+      return true
     } catch (e) {
       setError(String(e))
+      return false
     } finally {
       setBusy(false)
     }
@@ -310,11 +325,7 @@ function LocalSettings({
           <div className="workspace-settings-title-row">
             <h2>项目设置 · {isPersonal ? '我的空间' : snapshot.settings.name}</h2>
             <span className="workspace-settings-badge">
-              {isPersonal
-                ? '固定空间 · 我的空间'
-                : isFixedCompany
-                  ? '固定空间 · 我的公司'
-                  : '本地项目'}
+              {isPersonal ? '固定空间 · 我的空间' : isFixedCompany ? '我的公司' : '本地项目'}
             </span>
           </div>
         </div>
@@ -448,7 +459,7 @@ function LocalSettings({
           <div className="workspace-form-actions">
             <button
               type="button"
-              className="primary"
+              className={isFixedCompany ? '' : 'primary'}
               disabled={
                 busy || !!changedExternally || !['saved', 'missing'].includes(snapshot.status)
               }
@@ -496,12 +507,14 @@ function LocalSettings({
         workspace={ref}
         isPersonal={isPersonal}
         isFixedCompany={isFixedCompany}
+        savePending={edit ? save : undefined}
         current={current}
         reveal={reveal}
         error={directoryError}
       />
       {(diarySync || syncPath === ref.path) && (
         <section className="workspace-settings-group" aria-label="远程与同步">
+          {isFixedCompany && <CompanyGitSettings key={ref.path} path={ref.path} />}
           {diarySync ? (
             <>
               <RemoteSyncHead />

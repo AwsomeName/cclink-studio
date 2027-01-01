@@ -35,6 +35,7 @@ import { localResourceActions } from './tab-conversation-actions'
 import { isMarkdownDocumentPath } from '@shared/markdown-document'
 import { usesMarkdownResources } from '@shared/markdown-paths'
 import { isImageFileExtension } from '@shared/file-types'
+import { copyTextToClipboard } from '../../../utils/clipboard'
 import { copyLocalImageToClipboard } from '../../../utils/image-clipboard'
 
 let fileTaskRequest = 0
@@ -148,7 +149,7 @@ function isHtml(target: FileTarget | null): boolean {
 
 async function copyText(text: string, successMessage: string): Promise<void> {
   try {
-    await navigator.clipboard.writeText(text)
+    await copyTextToClipboard(text)
     useToastStore.getState().show(successMessage, 'success')
   } catch (error) {
     useToastStore.getState().show(`复制失败: ${String(error)}`, 'error')

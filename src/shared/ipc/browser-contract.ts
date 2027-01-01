@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { httpUrlSchema } from './bounded-text-schema'
 import type { IpcInvokeDefinition } from './contract'
 import { bindIpcParser, ipcArgs } from './contract'
 import { browserDownloadIpc, browserIpc, browserTaskIpc } from './browser'
@@ -85,6 +86,14 @@ export const browserIpcContracts = {
   goForward: bindIdentifier(browserIpc.goForward),
   reload: bindIdentifier(browserIpc.reload),
   clearCacheAndReload: bindIdentifier(browserIpc.clearCacheAndReload),
+  openConversationLink: bindBrowserParser(browserIpc.openConversationLink, (args) => {
+    requireArgs(args, 1, browserIpc.openConversationLink.channel)
+    try {
+      return ipcArgs(httpUrlSchema().parse(args[0]))
+    } catch {
+      throw Error('链接无效、过长或包含明文凭证，不能交给系统浏览器')
+    }
+  }),
   pageAction: bindBrowserParser(browserIpc.pageAction, (args) => {
     requireArgs(args, 2, browserIpc.pageAction.channel)
     return ipcArgs(

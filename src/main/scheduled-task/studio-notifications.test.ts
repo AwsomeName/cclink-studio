@@ -203,6 +203,7 @@ it('routes a remote waiting notice only to the scoped CodexHost child and respec
   service.bind(
     {
       isDestroyed: () => false,
+      isFocused: () => false,
       isMinimized: () => false,
       show: vi.fn(),
       focus: vi.fn(),
@@ -215,8 +216,81 @@ it('routes a remote waiting notice only to the scoped CodexHost child and respec
   shown.mock.calls[0][1].emit('click')
   expect(parseReminderEvent(deliver.mock.calls[0][0])).toEqual(target)
   expect(parseReminderEvent({ ...target, id: 'agent-1-child' })).toBeNull()
+  const scoped = { ...target, workspaceKey: 'codexhost://host/w' }
+  expect(parseReminderEvent(scoped)).toEqual(scoped)
+  expect(parseReminderEvent({ ...scoped, extra: true })).toBeNull()
   settings.notifyApproval = false
   service.send('notifyApproval', '远程委派等待回答', '打开子会话', target)
   expect(shown).toHaveBeenCalledOnce()
+  service.dispose()
+})
+
+it('suppresses only focused remote views, honors settings and clicks without a local directory', () => {
+  const settings = { ...DEFAULT_SETTINGS }
+  const service = new StudioNotifications(() => settings)
+  const deliver = vi.fn()
+  let focused = true
+  const win = {
+    isDestroyed: () => false,
+    isMinimized: () => true,
+    isFocused: () => focused,
+    restore: vi.fn(),
+    show: vi.fn(),
+    focus: vi.fn(),
+  }
+  service.bind(win as unknown as BrowserWindow, deliver)
+  const target = {
+    kind: 'codexhost',
+    id: 'ch1:' + 'a'.repeat(43),
+    workspaceKey: 'codexhost://machine/w',
+  } as const
+  service.viewing = [target.id]
+  service.viewingWorkspace = target.workspaceKey
+  const send = () => service.send('notifySuccess', 'reply', 'body', target)
+  expect(send()).toBe('正在查看此会话')
+  service.viewingWorkspace = 'codexhost://another/w'
+  expect(service.send('notifyApproval', 'wait', 'body', { kind: 'codexhost', id: target.id })).toBe(
+    '正在查看此会话',
+  )
+  send()
+  expect(shown).toHaveBeenCalledOnce()
+  shown.mock.calls[0][1].emit('click')
+  expect(deliver).toHaveBeenCalledWith(target)
+  expect(win.restore).toHaveBeenCalledOnce()
+  service.viewingWorkspace = target.workspaceKey
+  focused = false
+  for (const key of ['notifySuccess', 'notifyFailure', 'notifyApproval'] as const) {
+    settings[key] = false
+    expect(service.send(key, 'reply', 'body', target)).toBe('已关闭此类通知')
+    settings[key] = true
+  }
+  settings.notifyPreview = false
+  send()
+  expect(shown.mock.calls[1][0]).toEqual({
+    title: 'CCLink Studio',
+    body: '你有一条新通知，点击查看。',
+  })
+  service.dispose()
+})
+
+it('skips only successful local child runs and keeps failures and approvals', () => {
+  const service = new StudioNotifications(() => DEFAULT_SETTINGS)
+  service.bind(
+    { isDestroyed: () => false, isFocused: () => false } as unknown as BrowserWindow,
+    vi.fn(),
+  )
+  const run = {
+    conversationId: 'agent-1-child',
+    runId: 'a',
+    status: 'succeeded',
+  } as AgentRuntimeRunRecord
+  service.run(run, true)
+  expect(shown).not.toHaveBeenCalled()
+  service.run({ ...run, runId: 'b', status: 'failed' }, true)
+  service.approval(run.conversationId)
+  expect(shown.mock.calls.map(([options]) => options.title)).toEqual([
+    '本轮运行失败',
+    'CCLink Studio 工具审批',
+  ])
   service.dispose()
 })

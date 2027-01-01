@@ -14,7 +14,7 @@ import {
   UpdateAssetVerificationError,
   type VerifiedDmgInspector,
 } from './mac-dmg-verifier'
-import { UpdateInstallFlushError } from './update-installer'
+import { UpdateInstallFlushError, UpdateQuitCancelled } from './update-installer'
 
 const temporaryDirectories: string[] = []
 
@@ -494,6 +494,24 @@ describe('transactional automatic installation', () => {
       (await service.installAndRestart({ confirmationToken: prepared.confirmationToken! })).ok,
     ).toBe(false)
     expect((await service.setTrack('beta')).ok).toBe(false)
+    await service.stop()
+  })
+
+  it('cancels the staged update before commit when the quit guard declines', async () => {
+    const { service, lifecycle, staged } = await fixture()
+    const prepared = await service.prepareInstall()
+    lifecycle.acquire.mockImplementationOnce(() => {
+      throw new UpdateQuitCancelled()
+    })
+    const result = await service.installAndRestart({
+      confirmationToken: prepared.confirmationToken!,
+    })
+    expect(result.snapshot.phase).toBe('readyToInstall')
+    expect(result.snapshot.error?.code).toBe('install_blocked')
+    expect(result.snapshot.error?.userMessage).toContain('已取消退出')
+    expect(staged.cancel).toHaveBeenCalledOnce()
+    expect(staged.commit).not.toHaveBeenCalled()
+    expect(lifecycle.quit).not.toHaveBeenCalled()
     await service.stop()
   })
 
@@ -1683,6 +1701,19 @@ describe('manual update exit', () => {
     expect(flush).toHaveBeenCalledTimes(2)
     expect(flush.mock.invocationCallOrder[1]).toBeLessThan(quit.mock.invocationCallOrder[0])
     expect(quit).toHaveBeenCalledOnce()
+    await service.stop()
+  })
+  it('honors a declined compute quit in the manual installer guide', async () => {
+    const { service, acquire, quit, act } = await setup()
+    await service.openManualInstaller()
+    await act('requestQuit')
+    acquire.mockImplementationOnce(() => {
+      throw new UpdateQuitCancelled()
+    })
+    const result = await act('confirmQuit')
+    expect(result.ok).toBe(false)
+    expect(result.snapshot.phase).toBe('readyToInstall')
+    expect(quit).not.toHaveBeenCalled()
     await service.stop()
   })
   it.each(['late work', 'flush failure', 'inspection failure'])(

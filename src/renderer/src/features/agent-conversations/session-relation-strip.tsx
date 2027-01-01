@@ -135,7 +135,7 @@ function DelegatedTasks<T extends SessionNode>({
   onOpen: (id: string) => void
 }): React.ReactElement {
   const collapsed = useUIStore((state) => state.delegatedTasksCollapsed)
-  const { badge, text, detail } = delegationSummary(tasks)
+  const { badge, text, detail } = delegationSummary(tasks, 'relation-strip')
   return (
     <div role="group" aria-label="已派生子任务">
       <button

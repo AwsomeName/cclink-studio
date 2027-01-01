@@ -5,7 +5,11 @@ import type { UpdateInstallImpact } from '../../shared/update'
 import type { CclinkStudioRuntimeState } from '../runtime/app-runtime'
 import { inspectTerminalActivities, type ListProcesses } from '../terminal/terminal-activity'
 import { workspaceRefLabel } from '../../shared/workspace-ref'
-import { UpdateInstallFlushError, type UpdateInstallLifecycle } from './update-installer'
+import {
+  UpdateQuitCancelled,
+  UpdateInstallFlushError,
+  type UpdateInstallLifecycle,
+} from './update-installer'
 
 const PATIENT_FLUSH_TIMEOUT_MS = 30_000
 
@@ -40,9 +44,21 @@ export function createUpdateInstallLifecycle(
         agent?.endConfigurationChange()
         throw new Error('Scheduled task became active')
       }
-      return () => {
+      const coordinator = runtime.rendererWorkspaceStateFlush
+      const resume = () => {
         agent?.endConfigurationChange()
         resumeScheduler?.()
+      }
+      try {
+        if (!coordinator || !(await coordinator.prepareUpdateQuit()))
+          throw new UpdateQuitCancelled()
+      } catch (error) {
+        resume()
+        throw error
+      }
+      return () => {
+        coordinator.cancelUpdateQuit()
+        resume()
       }
     },
     flush: async (options) => {
@@ -95,6 +111,9 @@ export function createUpdateInstallLifecycle(
       }
     },
     quit: () => {
+      const coordinator = runtime.rendererWorkspaceStateFlush
+      if (!coordinator) throw new UpdateQuitCancelled()
+      coordinator.commitUpdateQuit()
       // Installing an update should not wait on My Space's network round.
       runtime.skipPersonalSpaceExitSync = true
       app.quit()

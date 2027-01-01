@@ -3,6 +3,7 @@ import type { AppSettings } from '../../shared/settings-constants'
 import type { AgentRuntimeRunRecord } from '../../shared/agent-protocol'
 import type { ReminderEvent } from '../../shared/scheduled-task/reminder'
 
+import { remoteHostKeyFromWorkspaceKey } from '../../shared/workspace-ref'
 import { workspaceDirectoryIdentity } from '../workspace/workspace-output'
 const requested = '已向系统请求通知'
 
@@ -92,7 +93,7 @@ export class StudioNotifications {
     if (ids.size > 512) ids.delete(ids.values().next().value!)
     return true
   }
-  run(run: AgentRuntimeRunRecord) {
+  run(run: AgentRuntimeRunRecord, delegated = false) {
     const { conversationId: id, runId, status } = run
     if (status !== 'failed' && status !== 'succeeded') return
     if (
@@ -103,6 +104,7 @@ export class StudioNotifications {
     )
       return
     const success = status === 'succeeded'
+    if (success && delegated) return
     this.send(
       success ? 'notifySuccess' : 'notifyFailure',
       success ? 'Agent 已回复' : '本轮运行失败',
@@ -155,10 +157,11 @@ export class StudioNotifications {
       const settings = this.settings()
       if (category !== 'test' && settings[category] === false) return '已关闭此类通知'
       if (
-        target.kind === 'conversation' &&
+        (target.kind === 'conversation' || target.kind === 'codexhost') &&
         category !== 'notifyMessage' &&
         win.isFocused() &&
-        this.viewingWorkspace === target.workspaceKey &&
+        (this.viewingWorkspace === target.workspaceKey ||
+          (target.kind === 'codexhost' && !target.workspaceKey)) &&
         this.viewing.includes(target.id)
       )
         return '正在查看此会话'
@@ -171,12 +174,13 @@ export class StudioNotifications {
         title: show ? title.slice(0, 120) : 'CCLink Studio',
         body: show ? body.slice(0, 240) : '你有一条新通知，点击查看。',
       })
-      const root =
+      const scope =
         target.kind === 'conversation'
           ? target.workspaceKey
           : target.kind === 'plan'
             ? target.scope
             : null
+      const root = scope && !remoteHostKeyFromWorkspaceKey(scope) ? scope : null
       const origin = root ? workspaceDirectoryIdentity(root) : undefined
       this.live.add(n)
       const release = () => this.live.delete(n)

@@ -1,10 +1,15 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- Fixture only in disposable Electron. */
 const { ipcMain, BrowserWindow } = require('electron')
-module.exports = () => {
+module.exports = (runtime) => {
   let dispatch
   return (action, ref) => {
     if (action !== 'install') return dispatch(action, ref)
     if (dispatch || ref.endpointId !== 'queue-fixture-agent') throw Error('Invalid remote fixture')
+    // Match the renderer fixture while exercising the real owner-checked draft IPC.
+    runtime.cclinkRemoteService.auth.currentSession = () => ({
+      loggedIn: true,
+      user: { id: 'fixture-account' },
+    })
     const session = {
       id: 'remote-queue-fixture',
       name: '队列验收',

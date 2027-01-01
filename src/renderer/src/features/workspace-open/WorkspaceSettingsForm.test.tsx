@@ -40,7 +40,7 @@ const mockState = vi.hoisted(() => ({
     refresh: vi.fn(async () => {}),
     openOperationDialog: vi.fn(),
   },
-  openBindingSettings: vi.fn(),
+  changeFolder: vi.fn(),
   openDiarySync: vi.fn(),
   openSettings: vi.fn(),
   openBrowser: vi.fn(async () => ({})),
@@ -113,7 +113,10 @@ vi.mock('../personal-app/ProjectAppControls', () => ({
 }))
 
 vi.mock('../company-workspace/CompanyGit', () => ({
-  openBindingSettings: mockState.openBindingSettings,
+  CompanyGitSettings: () => null,
+}))
+vi.mock('./company-folder-switch', () => ({
+  changeCompanyFolder: mockState.changeFolder,
 }))
 vi.mock('./open-diary-sync', () => ({ openDiarySync: mockState.openDiarySync }))
 vi.mock('../project-sync/ProjectSyncCard', () => ({
@@ -190,7 +193,7 @@ describe('WorkspaceSettingsForm', () => {
     saveSettings.mockReset()
     mockState.workspace.generation = 1
     mockState.workspace.committing = false
-    mockState.openBindingSettings.mockReset()
+    mockState.changeFolder.mockReset()
     mockState.openDiarySync.mockReset()
     mockState.setPage.mockReset()
     mockState.openSettings.mockReset()
@@ -254,7 +257,7 @@ describe('WorkspaceSettingsForm', () => {
       await render()
       expect(card('项目基本信息').textContent).not.toContain('GitHub')
       expect(card('本地目录').textContent).toContain('/demo')
-      expect(button('更改本地目录…')).toBeUndefined()
+      expect(button('更换文件夹…')).toBeUndefined()
       await selectType('diary')
       expect(card('远程与同步').textContent).toBe('sync:/demo')
       await click('保存项目设置')
@@ -264,16 +267,16 @@ describe('WorkspaceSettingsForm', () => {
     },
   )
 
-  it('opens the existing company binding dialog only for the current generation', async () => {
+  it('opens the company folder picker only for the current generation', async () => {
     local('/spaces/company')
     mockState.workspace.settingsSnapshot!.settings.type = 'company'
     await render()
-    expect(card('本地目录').contains(button('更改本地目录…'))).toBe(true)
-    await click('更改本地目录…')
-    expect(mockState.openBindingSettings).toHaveBeenCalledOnce()
+    expect(card('本地目录').contains(button('更换文件夹…'))).toBe(true)
+    await click('更换文件夹…')
+    expect(mockState.changeFolder).toHaveBeenCalledOnce()
     mockState.workspace.generation++
-    await click('更改本地目录…')
-    expect(mockState.openBindingSettings).toHaveBeenCalledOnce()
+    await click('更换文件夹…')
+    expect(mockState.changeFolder).toHaveBeenCalledOnce()
     expect(saveSettings).not.toHaveBeenCalled()
   })
 
@@ -729,7 +732,7 @@ describe('WorkspaceSettingsForm', () => {
     try {
       Object.assign(mockState.fixedSpaces, { spaces: null })
       await render()
-      expect(status()).toContain('正在核对固定空间…')
+      expect(status()).toContain('正在核对项目目录…')
       mockState.refreshFixedSpaces.mockRejectedValueOnce(Error('读取失败'))
       await click('重试')
       expect(mockState.toastShow).toHaveBeenCalledWith('Error: 读取失败', 'error')

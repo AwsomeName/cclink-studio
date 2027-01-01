@@ -3,6 +3,7 @@ import {
   type ConversationBranches,
 } from '../../agent-conversations/conversation-branch'
 import { visibleBoundMessage } from '../../agent-conversations/bound-tab-context'
+import { sanitizedAgentError } from '@shared/agent-error'
 import { userCopyText, editMessageBody } from '@shared/message-parts'
 import { resolvePanelMessage } from '../message-panel-target'
 import { workspaceRefKey } from '@shared/workspace-ref'
@@ -10,10 +11,11 @@ import type { AgentMessage } from '../../../types'
 import type { Command } from '../../../stores/command-store'
 import { useAgentStore } from '../../../stores/agent-store'
 import { useUIStore } from '../../../stores/ui-store'
+import { IconExternalLink } from '../../../components/common/Icons'
 import { useToastStore } from '../../../components/common/Toast'
 import { copyTextToClipboard } from '../../../utils/clipboard'
 import { revealAgentChatAndFocus } from '../../agent-conversations/project-conversations'
-import type { CommandContext } from '../context-target'
+import { StaleContextTargetError, type CommandContext } from '../context-target'
 import type { MenuContribution } from '../menu-contribution-registry'
 
 function resolveMessage(context?: CommandContext): {
@@ -54,8 +56,33 @@ function messageText(resolved: { message: AgentMessage; conversationId: string }
     .trim()
 }
 
+function conversationLinkResolver(context?: CommandContext) {
+  const target = context?.target
+  return target?.kind === 'message' || target?.kind === 'conversation-selection'
+    ? target.resolveLinkUrl
+    : undefined
+}
+
 export function createMessageContextCommands(): Command[] {
   return [
+    {
+      id: 'conversation.openExternalLink',
+      label: '用本机默认浏览器打开',
+      risk: 'external-side-effect',
+      category: '会话消息',
+      contextOnly: true,
+      visible: (context) => Boolean(conversationLinkResolver(context)),
+      action: async (context) => {
+        const url = conversationLinkResolver(context)?.()
+        if (!url) throw new StaleContextTargetError('链接已变化，请重新右键打开')
+        try {
+          if (await window.cclinkStudio.browser.openConversationLink(url))
+            useToastStore.getState().show('已交给本机默认浏览器', 'success')
+        } catch (error) {
+          throw sanitizedAgentError(error)
+        }
+      },
+    },
     {
       id: 'agent.branchConversation',
       label: '从这里新建分支',
@@ -150,6 +177,14 @@ export function createMessageContextCommands(): Command[] {
 }
 
 export const messageMenuContributions: MenuContribution[] = [
+  {
+    id: 'message.open-external-link',
+    targetKinds: ['message', 'conversation-selection'],
+    group: '10-link',
+    order: 10,
+    commandId: 'conversation.openExternalLink',
+    menuIcon: IconExternalLink,
+  },
   {
     id: 'message.branch',
     targetKinds: ['message'],

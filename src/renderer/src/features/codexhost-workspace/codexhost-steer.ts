@@ -1,3 +1,5 @@
+import { attachmentWarning } from '../agent-conversations/remote-draft-recovery'
+import { checkpointRemoteSend } from '../agent-conversations/remote-draft-flush'
 import { boundMessage, remoteSendBlocked } from '../agent-conversations/bound-tab-context'
 import { followUpBlock, type FollowUpAction } from '../agent-conversations/follow-up-actions'
 import { MAX_SUPPLEMENT_LENGTH } from '@shared/agent-protocol'
@@ -82,6 +84,8 @@ export function codexHostSteerReason(
   const draft = item
     ? { text: item.content, images: item.pendingImages }
     : (state.drafts[id] ?? EMPTY_DRAFT)
+  const missing = attachmentWarning(item ?? state.drafts[id])
+  if (missing) return missing
   const terminals = item
     ? allowedTerminalMounts(id, item.terminalMounts)
     : (state.terminalMounts[id] ?? [])
@@ -133,13 +137,31 @@ export async function steerCodexHost(
   const content = (item ? item.content : current.drafts[id].text).trim()
   const wireContent = item ? (item.wireContent ?? content) : boundMessage(content, id, ref)
   const messageId = crypto.randomUUID()
-  const pending = { turnId, epoch, content, messageId, status: 'pending' as const }
+  const pending = {
+    turnId,
+    epoch,
+    content,
+    messageId,
+    queueId: queuedId,
+    status: 'pending' as const,
+  }
   store.setState({ steering: { ...current.steering, [id]: pending } })
   if (item) current.updateOutbox(id, (box) => ({ ...box, dispatchId: item.id }))
   else current.updateDraft(id, () => EMPTY_DRAFT)
   const cancel = current.trackLocalSend(id, content)
+  let submitted = false
   let result: CodexHostSteerResult
   try {
+    const saving = checkpointRemoteSend('codexhost', id, true)
+    if (saving) {
+      await saving
+      if (
+        store.getState().steering[id] !== pending ||
+        store.getState().views[id]?.activeTurnId !== turnId
+      )
+        throw Error('任务已变化')
+    }
+    submitted = true
     const reply = await window.cclinkStudio.codexHostWorkspace.steer({
       ref,
       sessionId: id,
@@ -149,8 +171,10 @@ export async function steerCodexHost(
       content: wireContent,
     })
     result = reply.success ? reply.value : { status: 'rejected', error: reply.error.message }
-  } catch {
-    result = { status: 'unknown', error: '远端接收未确认，请核对会话，勿重复发送' }
+  } catch (error) {
+    result = submitted
+      ? { status: 'unknown', error: '远端接收未确认，请核对会话，勿重复发送' }
+      : { status: 'rejected', error: error instanceof Error ? error.message : '远程会话草稿未保存' }
   }
   const state = store.getState()
   if (result.status !== 'received') cancel()

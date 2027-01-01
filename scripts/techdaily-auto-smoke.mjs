@@ -1,5 +1,5 @@
 // Real Electron, ADR 0029: tech daily starts by itself.
-// 0. Fresh My Space, nothing configured: on by default, today's catch-up starts ~30 s later.
+// 0. Fresh My Space, nothing configured: on by default, follows Studio and schedules 06:10 or catch-up.
 // 1. 项目设置 · 科技日报 · 什么时候生成 → saved into 设置.yaml; the page shows the next time.
 // 2. Studio open at that time → today's page shows “定时 · 正在生成” (then stopped by the user).
 // 3. Restart with today stopped → no automatic run.
@@ -81,23 +81,34 @@ try {
   const space = await firstUse(s)
   await pinSidebarEntries(s.page, '科技日报')
 
-  // 0. Default on: no 设置.yaml, no click; today's time (06:10) has passed → catch-up.
+  // 0. No YAML: the effective default matches the unconfigured Studio service.
   let view = await openToday(page)
-  await view.getByText(/今天的生成时间已过，.* 自动补生成。/).waitFor({ timeout: 20_000 })
-  await view
-    .getByLabel('执行详情')
-    .getByText('补生成 · ', { exact: false })
-    .waitFor({ timeout: 60_000 })
-  assert.equal((await readRunFile())?.trigger, 'catch-up')
+  await view.getByText('跟随 Studio 联网搜索不可用：联网搜索未启用', { exact: false }).waitFor()
+  assert(await view.getByRole('button', { name: '生成今天的日报' }).isDisabled())
+  const initial = await page.evaluate(async (workspacePath) => {
+    const api = window.cclinkStudio.techDaily
+    return [await api.getSettings({ workspacePath }), await api.getStatus({ workspacePath })]
+  }, space)
+  assert.equal(initial[0].data.status, 'missing')
+  assert.equal(initial[0].data.settings.search_provider, 'web_search')
+  assert.equal(initial[1].data.provider, 'web_search')
+  if (hm(Date.now()) < '06:10') {
+    await view.getByText(/今天 .* 自动生成。/).waitFor({ timeout: 20_000 })
+    assert.equal(await readRunFile(), null)
+    step('before 06:10: Studio search is disabled and the default run is scheduled')
+  } else {
+    await view.getByText(/今天的生成时间已过，.* 自动补生成。/).waitFor({ timeout: 20_000 })
+    await view
+      .getByLabel('执行详情')
+      .getByText('补生成 · ', { exact: false })
+      .waitFor({ timeout: 60_000 })
+    const first = await readRunFile()
+    assert.equal(first.trigger, 'catch-up')
+    assert.equal(first.status, 'failed')
+    assert.equal(first.error, '联网搜索未启用')
+    step('default catch-up reports the disabled Studio search service')
+  }
   await page.screenshot({ path: join(shots, 'A0-auto-default-on.png') })
-  for (let i = 0; i < 84 && (await readRunFile())?.status === 'running'; i++)
-    await new Promise((r) => setTimeout(r, 5_000))
-  const first = await readRunFile()
-  step(
-    `default on: fresh My Space caught up today by itself (${first.status} ${first.error ?? ''})`,
-  )
-  if (first.status === 'completed' || first.status === 'empty')
-    await rm(reportPath(space), { force: true })
   await page.evaluate(async (base) => {
     const saved = await window.cclinkStudio.techDaily.saveSearxng({
       baseUrl: base,
@@ -122,6 +133,7 @@ try {
   assert.equal(await section.getByLabel('每天生成时间').inputValue(), '06:10')
   assert(await section.getByLabel('那时 Studio 没开，打开时补生成当天的').isChecked())
   await section.getByLabel('开启科技日报').check()
+  assert(await section.getByLabel('跟随 Studio 联网搜索').isChecked())
   await section.getByLabel('使用 SearXNG 远程服务').check()
   await section.getByLabel('单轮上游请求预算').fill('3')
   await section.getByLabel('每天生成时间').fill(at)
@@ -130,6 +142,7 @@ try {
   const yaml = await readFile(join(space, '科技日报', '设置.yaml'), 'utf8')
   assert(new RegExp(`^generate_at: ['"]?${at}['"]?$`, 'm').test(yaml), yaml.slice(0, 1500))
   assert(/^catch_up: true$/m.test(yaml))
+  assert(/^search_provider: searxng$/m.test(yaml))
   await section
     .locator(':scope > summary')
     .getByText(`下一次：今天 ${localTime}`, { exact: false })
@@ -139,7 +152,6 @@ try {
   step(`settings: 每天 ${at} + 补生成 saved to 设置.yaml; page shows 下一次：今天 ${localTime}`)
 
   // 2. Studio stays open: the run starts at that time by itself.
-  if (['completed', 'empty'].includes(first.status)) await rm(runPath())
   view = await openToday(page)
   await view.getByText(`今天 ${localTime} 自动生成。`).waitFor()
   const line = view.getByLabel('执行详情')
@@ -147,15 +159,11 @@ try {
   assert.equal((await readRunFile())?.trigger, 'scheduled')
   await page.screenshot({ path: join(shots, 'A2-auto-scheduled.png') })
   step(`at ${at} today's page shows 定时 · 正在生成 without any click`)
-  // With a 3-search limit the run may finish (short report) before the click lands.
-  await view
-    .getByRole('button', { name: '停止' })
-    .click({ timeout: 5_000 })
-    .catch(() => undefined)
+  await view.getByRole('button', { name: '停止' }).click({ timeout: 5_000 })
   for (let i = 0; i < 60 && (await readRunFile())?.status === 'running'; i++)
     await new Promise((r) => setTimeout(r, 1_000))
   const stopped = await readRunFile()
-  assert(['stopped', 'empty', 'completed'].includes(stopped.status), stopped.status)
+  assert.equal(stopped.status, 'stopped')
   step(`scheduled run ended: ${stopped.status}`)
 
   // 3. Restart: today stopped or done → nothing starts.
@@ -168,6 +176,7 @@ try {
   await s.close()
   await rm(runPath())
   await rm(reportPath(space), { force: true })
+  const beforeCatchUp = counter
   page = await launch()
   view = await openToday(page)
   await view.getByText(/今天的生成时间已过，.* 自动补生成。/).waitFor({ timeout: 20_000 })
@@ -190,6 +199,7 @@ try {
   ])
   await page.screenshot({ path: join(shots, 'A5-auto-catch-up-outcome.png') })
   const finished = await readRunFile()
+  assert.equal(counter - beforeCatchUp, 3, 'restored SearXNG request budget')
   console.log(`catch-up outcome: ${outcome} (${finished.status}) ${finished.error ?? ''}`)
   step(`catch-up run reached a real outcome: ${outcome}`)
 

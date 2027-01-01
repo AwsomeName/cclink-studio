@@ -16,7 +16,12 @@ import { create } from 'zustand'
 import type { ReminderCommand, ReminderEvent } from '@shared/scheduled-task/reminder'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useAgentStore } from '../../stores/agent-store'
-import { useTabStore } from '../../stores/tab-store'
+import { useCclinkStore, selectRemoteComposerSession } from '../../stores/cclink-store'
+import {
+  useCodexHostSessionStore,
+  codexHostWorkspaceEntry,
+} from '../codexhost-workspace/codexhost-session-store'
+import { activeTabSessionId, useTabStore } from '../../stores/tab-store'
 import { useUIStore } from '../../stores/ui-store'
 
 export { visit }
@@ -56,14 +61,23 @@ export function useReminderNavigation() {
   const ref = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const page = useAppPageStore((s) => s.page)
   const source = useAppPageStore((s) => s.hubSource)
-  const panelId = useAgentStore((s) => {
+  const local = useAgentStore((s) => {
     if (ref.kind === 'remote') return undefined
     if (page === 'wechat') return undefined
     return selectedProjectConversation(s, ref, source)?.id
   })
-  const tabId = useTabStore(
-    (s) => s.tabs.find((t) => t.id === s.activeTabId)?.conversation?.sessionId,
+  const host = useCodexHostSessionStore((s) =>
+    ref.kind === 'remote' && ref.transport === 'codexhost'
+      ? codexHostWorkspaceEntry(s, ref)?.selectedSessionId
+      : undefined,
   )
+  const cloud = useCclinkStore((s) =>
+    ref.kind === 'remote' && ref.transport === 'cclink'
+      ? selectRemoteComposerSession(s, ref)?.id
+      : undefined,
+  )
+  const panelId = local ?? host ?? cloud
+  const tabId = useTabStore((s) => activeTabSessionId(s, ref))
   const center = useUIStore((s) => s.agentPanelMode === 'center')
   const visible = useUIStore((s) => s.agentPanelMode !== 'hidden' && s.agentContentMode === 'chat')
   useEffect(() => {
@@ -84,7 +98,7 @@ export function useReminderNavigation() {
         if (event.kind === 'changed') useReminderFocus.setState((s) => ({ version: s.version + 1 }))
         else if (event.kind === 'codexhost')
           void import('../agent-conversations/delegation-link')
-            .then(({ visitDelegation }) => visitDelegation(event.id, null))
+            .then(({ visitDelegation }) => visitDelegation(event.id, event.workspaceKey ?? null))
             .catch((error) => useToastStore.getState().show(String(error), 'error'))
         else if (event.kind === 'conversation')
           void visit(event.id, event).catch((error) =>

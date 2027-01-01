@@ -19,8 +19,10 @@ export function pageAddress(raw: string, external = false): URL {
     throw new Error('当前页面没有可用的网页地址')
   if (external) {
     const secret =
-      /^(?:code|.*token|session(?:id)?|ticket|password|secret|signature|api[_-]?key|authorization|samlresponse|assertion)$/i
-    const fragment = new URLSearchParams(url.hash.slice(1).split('?').at(-1))
+      /^(?:code|.*token|id[_-]?token[_-]?hint|session(?:[_-]?id)?|ticket|password|passwd|(?:client[_-]?)?secret|signature|api[_-]?key|authorization|samlresponse|assertion)$/i
+    // Hash routes and their return paths can both contain '?'. Inspect all keys
+    // without dropping an earlier credential or changing the address we open.
+    const fragment = new URLSearchParams(url.hash.slice(1).replaceAll('?', '&'))
     if (
       /\/(?:oauth2?|auth|login)\/callback(?:\/|$)/i.test(url.pathname) ||
       [...url.searchParams.keys(), ...fragment.keys()].some((k) => secret.test(k))

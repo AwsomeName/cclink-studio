@@ -381,21 +381,25 @@ export function countBadges(sessions: Iterable<{ badge: SessionBadge }>) {
   return counts
 }
 
-/** What a folded session says about its tasks, most urgent first. */
-export function delegationSummary(children: readonly LogicalSession[]) {
+/** In session lists unread results belong only to their own row, including in tooltips. */
+export function delegationSummary(
+  children: readonly LogicalSession[],
+  surface: 'list' | 'relation-strip' = 'list',
+) {
   const counts = countBadges(children)
+  const unread = surface === 'relation-strip' ? counts.新完成 : 0
   const [badge, text] = counts.待确认
     ? (['待确认', counts.待确认 + ' 待确认'] as const)
     : counts.运行中
       ? (['运行中', counts.运行中 + ' 运行中'] as const)
-      : counts.新完成
-        ? (['新完成', counts.新完成 + ' 未读'] as const)
+      : unread
+        ? (['新完成', unread + ' 未读'] as const)
         : ([null, children.length + ' 派生'] as const)
   const detail = [
     '共 ' + children.length + ' 个派生子任务',
     counts.待确认 && counts.待确认 + ' 待确认',
     counts.运行中 && counts.运行中 + ' 运行中',
-    counts.新完成 && counts.新完成 + ' 未读',
+    unread && unread + ' 未读',
   ]
     .filter(Boolean)
     .join(' · ')

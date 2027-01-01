@@ -24,6 +24,8 @@ export interface UpdateInstallLifecycle {
   quit(): void
 }
 
+export class UpdateQuitCancelled extends Error {}
+
 export type UpdateInstallFlushFailureCode =
   | 'agent_conversations_too_large'
   | 'workspace_flush_failed'

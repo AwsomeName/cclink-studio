@@ -1,3 +1,8 @@
+import type { WorkspaceActivationRequest } from '@shared/ipc/workspace-state'
+export interface CompanyActivation {
+  change: NonNullable<WorkspaceActivationRequest['companySwitch']>
+  committed: () => void
+}
 import { create } from 'zustand'
 import { reconcileManuscriptDestination } from '../features/writing/documents'
 import type { AppSettings } from '../../../shared/ipc/settings'
@@ -407,7 +412,11 @@ interface FsState {
   /** `defaultPath` starts the system picker at a folder, e.g. 文件夹标签「作为项目打开」. */
   openWorkspacePicker: (options?: { defaultPath?: string; title?: string }) => Promise<boolean>
   /** 切换到最近打开过的工作区路径 */
-  openRecentWorkspace: (path: string, generation?: number) => Promise<boolean>
+  openRecentWorkspace: (
+    path: string,
+    generation?: number,
+    company?: CompanyActivation,
+  ) => Promise<boolean>
   /** 切换到未归档，回到隐藏系统工作空间 */
   closeWorkspace: () => Promise<void>
   /** 刷新指定目录 */
@@ -636,7 +645,9 @@ async function activateResolvedLocalWorkspace({
   get,
   set,
   entryPolicy,
+  company,
 }: {
+  company?: CompanyActivation
   path: string
   generation: number
   get: FsStateGetter
@@ -645,6 +656,7 @@ async function activateResolvedLocalWorkspace({
 }): Promise<(WorkspaceTreeProjection & { relocatedFromPaths?: string[] }) | null> {
   const transition = await prepareWorkspaceRuntimeTransition(localWorkspaceRef(path), {
     generation,
+    recoveringFrom: company?.change.previous ?? undefined,
   })
   if (!isWorkspaceRuntimeTransitionCurrent(generation)) return null
   set({ loading: true })
@@ -653,7 +665,11 @@ async function activateResolvedLocalWorkspace({
   )
   if (!isWorkspaceRuntimeTransitionCurrent(generation)) return null
   const applied = await applyWorkspaceRuntimeTransition(transition, {
-    commitProjection: () => commitPreparedWorkspaceTree(prepared, set),
+    companySwitch: company?.change,
+    commitProjection: () => {
+      company?.committed()
+      commitPreparedWorkspaceTree(prepared, set)
+    },
   })
 
   if (!applied) {
@@ -856,7 +872,7 @@ export const useFsStore = create<FsState>((set, get) => ({
     }
   },
 
-  openRecentWorkspace: async (path, requestedGeneration) => {
+  openRecentWorkspace: async (path, requestedGeneration, company) => {
     if (
       requestedGeneration !== undefined &&
       !isWorkspaceRuntimeTransitionCurrent(requestedGeneration)
@@ -864,6 +880,7 @@ export const useFsStore = create<FsState>((set, get) => ({
       return false
     if (!path || useWorkspaceStore.getState().committing) return false
     if (
+      !company &&
       path === get().workspacePath &&
       useWorkspaceStore.getState().activeWorkspaceRef.kind === 'local'
     ) {
@@ -919,6 +936,7 @@ export const useFsStore = create<FsState>((set, get) => ({
         get,
         set,
         entryPolicy: 'recent',
+        company,
       })
       if (!prepared) return false
       restoredPath = prepared.path
@@ -1323,7 +1341,10 @@ export const useFsStore = create<FsState>((set, get) => ({
   },
 
   copyEntryToClipboard: async (entry) => {
-    const next = { ...entry, revision: window.cclinkStudio.fs.fileCopyRevision() }
+    const next = {
+      ...entry,
+      revision: window.cclinkStudio.fs.copyFileToClipboard(entry.workspacePath, entry.path),
+    }
     set({ clipboardEntry: next, operationError: null })
     try {
       await next.revision

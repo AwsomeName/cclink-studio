@@ -1,14 +1,16 @@
 import { sameRemoteWorkspace, isRemotePathWithin } from '../../shared/remote-file-path'
 import { randomUUID } from 'node:crypto'
-import { chmod, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import type { RemoteFileDraft } from '../../shared/ipc/remote'
+import {
+  MAX_REMOTE_DRAFT_STORE_BYTES as MAX_STORE_BYTES,
+  MAX_REMOTE_DRAFT_TEXT_BYTES as MAX_TEXT_BYTES,
+  type RemoteFileDraft,
+} from '../../shared/ipc/remote'
 import { remoteMutationIdentityError } from '../../shared/remote-mutation-identity'
 import type { RemoteWorkspaceRef } from '../../shared/workspace-ref'
 
-const MAX_STORE_BYTES = 16 * 1024 * 1024
 const MAX_DRAFTS = 100
-const MAX_TEXT_BYTES = 2 * 1024 * 1024
 
 export class RemoteFileDraftStore {
   private drafts = new Map<string, RemoteFileDraft>()
@@ -96,13 +98,7 @@ export class RemoteFileDraftStore {
     this.drafts = next
     const write = this.writes
       .catch(() => undefined)
-      .then(async () => {
-        await mkdir(dirname(this.filePath), { recursive: true, mode: 0o700 })
-        const temporary = join(dirname(this.filePath), `.remote-drafts.${randomUUID()}.tmp`)
-        await writeFile(temporary, snapshot, { encoding: 'utf8', mode: 0o600 })
-        await rename(temporary, this.filePath)
-        await chmod(this.filePath, 0o600)
-      })
+      .then(() => writeRemoteDraftFile(this.filePath, snapshot))
     this.writes = write
     return write
   }
@@ -141,4 +137,17 @@ function sanitizeDraft(value: unknown): RemoteFileDraft | null {
 
 function key(ref: RemoteWorkspaceRef, path: string): string {
   return JSON.stringify([ref.transport, ref.endpointId, ref.workspaceId, ref.path, path])
+}
+
+export async function writeRemoteDraftFile(filePath: string, snapshot: string) {
+  if (Buffer.byteLength(snapshot) > MAX_STORE_BYTES) throw Error('远程草稿总量超过 16 MiB')
+  await mkdir(dirname(filePath), { recursive: true, mode: 0o700 })
+  const temporary = join(dirname(filePath), `.remote-drafts.${randomUUID()}.tmp`)
+  try {
+    await writeFile(temporary, snapshot, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
+    await rename(temporary, filePath)
+    await chmod(filePath, 0o600)
+  } finally {
+    await rm(temporary, { force: true })
+  }
 }

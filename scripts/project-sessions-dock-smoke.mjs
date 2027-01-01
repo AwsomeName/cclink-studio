@@ -62,7 +62,9 @@ try {
   const edit = dock.getByRole('textbox', { name: '重命名会话' })
   const create = async (title) => {
     await dock.getByRole('button', { name: '新建项目会话', exact: true }).click()
-    await page.waitForFunction(() => document.activeElement?.matches('.agent-workspace .agent-input'))
+    await page.waitForFunction(() =>
+      document.activeElement?.matches('.agent-workspace .agent-input'),
+    )
     await dock.locator('.dock-session-open[aria-current=true]').press('F2')
     await edit.fill(title)
     await edit.press('Enter')
@@ -163,18 +165,31 @@ try {
       width,
     )
   }
-  for (const width of [320, 284, 273, 200, 160]) {
+  for (const width of [320, 307, 290, 289, 270, 240, 239, 205, 160]) {
     await resizeSidebar(width)
-    const filters = dock.locator('.dock-filters')
+    const filters = dock.locator('header > .dock-filters')
     assert.equal(await filters.locator('button').count(), 2)
-    const all = await filter('全部').boundingBox()
-    const archived = await filter('归档').boundingBox()
-    assert.equal(all.width, archived.width, 'equal filter widths at ' + width)
-    const track = await filters.boundingBox()
-    const row = await dock.locator('.dock-session-row').first().boundingBox()
-    assert.equal(track.x, row.x)
-    assert.equal(track.width, row.width)
-    assert.equal(await filters.locator('.dock-archive-count').isVisible(), width > 239)
+    assert.equal(await filters.locator('.dock-count:visible').count(), width >= 290 ? 2 : 0)
+    assert.equal(await heading.locator('.dock-heading-label').isVisible(), width >= 240)
+    assert(
+      await dock.locator('header').evaluate((header) => {
+        const bounds = header.getBoundingClientRect()
+        let end = bounds.left
+        return Array.from(header.querySelectorAll('button')).every((button) => {
+          const box = button.getBoundingClientRect()
+          const fits =
+            box.left >= end &&
+            box.right <= bounds.right &&
+            box.top >= bounds.top &&
+            box.bottom <= bounds.bottom &&
+            button.scrollWidth <= button.clientWidth &&
+            box.width > 0
+          end = box.right
+          return fits
+        })
+      }),
+      'single-row header at ' + width,
+    )
     await active.hover()
     const title = target.locator('.dock-session-title')
     const before = (await title.boundingBox()).width
@@ -452,7 +467,10 @@ try {
     const parent = list.locator('[data-conversation-id="' + parentId + '"]').locator('..')
     const summary = parent.locator('.session-group-summary')
     await summary.waitFor()
-    assert.equal(await parent.locator('.session-group-caret').getAttribute('aria-expanded'), 'false')
+    assert.equal(
+      await parent.locator('.session-group-caret').getAttribute('aria-expanded'),
+      'false',
+    )
     assert.equal(await list.locator('[data-conversation-id="' + childId + '"]').count(), 0)
     await summary.click()
   }

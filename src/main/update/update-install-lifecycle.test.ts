@@ -218,9 +218,38 @@ describe('update installation work protection', () => {
     const resume = vi.fn()
     runtime.agentBridge = { beginConfigurationChange: () => true, endConfigurationChange } as never
     runtime.scheduledTaskService = { pauseForUpdate: () => resume } as never
+    runtime.rendererWorkspaceStateFlush = {
+      prepareUpdateQuit: async () => true,
+      cancelUpdateQuit: vi.fn(),
+    } as never
     const release = await createUpdateInstallLifecycle(runtime).acquire!()
     release()
     expect(endConfigurationChange).toHaveBeenCalledOnce()
     expect(resume).toHaveBeenCalledOnce()
   })
+})
+
+it('checks quit before handing off installation and rolls back a cancelled quit', async () => {
+  const runtime = createRuntimeState(false)
+  const prepareUpdateQuit = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true)
+  const cancelUpdateQuit = vi.fn()
+  const commitUpdateQuit = vi.fn()
+  runtime.rendererWorkspaceStateFlush = {
+    prepareUpdateQuit,
+    cancelUpdateQuit,
+    commitUpdateQuit,
+  } as never
+  const resume = vi.fn()
+  runtime.scheduledTaskService = { pauseForUpdate: () => resume } as never
+  const lifecycle = createUpdateInstallLifecycle(runtime)
+  await expect(lifecycle.acquire!()).rejects.toThrow()
+  expect(resume).toHaveBeenCalledOnce()
+  expect(electron.quit).not.toHaveBeenCalled()
+  const release = await lifecycle.acquire!()
+  release()
+  expect(cancelUpdateQuit).toHaveBeenCalledOnce()
+  await lifecycle.acquire!()
+  lifecycle.quit()
+  expect(commitUpdateQuit).toHaveBeenCalledOnce()
+  expect(electron.quit).toHaveBeenCalledOnce()
 })

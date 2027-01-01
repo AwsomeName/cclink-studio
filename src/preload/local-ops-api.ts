@@ -69,6 +69,8 @@ export const cadApi: CadApiContract = {
 }
 
 export const workspaceStateApi: WorkspaceStateApiContract = {
+  inspectArchived: (generation, owner, ids) =>
+    invokeIpcContract(workspaceStateIpc.inspectArchived, generation, owner, ids),
   draftRemoteHome: (ref, id) => invokeIpcContract(workspaceStateIpc.draftRemoteHome, ref, id),
   homeFile: (path, request) => invokeIpcContract(workspaceStateIpc.homeFile, path, request),
   memory: (path, request) => invokeIpcContract(workspaceStateIpc.memory, path, request),
@@ -107,10 +109,11 @@ export const workspaceStateApi: WorkspaceStateApiContract = {
     invokeIpcContract(workspaceStateIpc.describeDefaultPersonalSpace),
   initializePersonalSpace: () => invokeIpcContract(workspaceStateIpc.initializePersonalSpace),
   ensurePersonalSpace: () => invokeIpcContract(workspaceStateIpc.ensurePersonalSpace),
-  listCompanySpaces: () => invokeIpcContract(workspaceStateIpc.listCompanySpaces),
+  saveCompanyGit: (path, policy) =>
+    invokeIpcContract(workspaceStateIpc.saveCompanyGit, path, policy),
   inspectCompanyGit: (path) => invokeIpcContract(workspaceStateIpc.inspectCompanyGit, path),
   inspectCompanySpace: (path) => invokeIpcContract(workspaceStateIpc.inspectCompanySpace, path),
-  connectCompanySpace: (input) => invokeIpcContract(workspaceStateIpc.connectCompanySpace, input),
+  prepareCompanySpace: (input) => invokeIpcContract(workspaceStateIpc.prepareCompanySpace, input),
   resolveFixedSpace: (role) => invokeIpcContract(workspaceStateIpc.resolveFixedSpace, role),
   getDefaultWorkspace: () => invokeIpcContract(workspaceStateIpc.getDefaultWorkspace),
   ensureDefaultWorkspace: () => invokeIpcContract(workspaceStateIpc.ensureDefaultWorkspace),

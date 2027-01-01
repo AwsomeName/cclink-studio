@@ -2477,6 +2477,81 @@ describe('CclinkRemoteService runtime protocol', () => {
     )
   })
 
+  it('只跳过当前仍在等待的问题，不向设备透传本地校验字段', async () => {
+    const { service, handle } = createService()
+    await service.initialize()
+    bindAutomaticPolicy(service, 'run')
+    const ask = (id: string) =>
+      handle({
+        ...createCclinkEnvelope('user_question', { request_id: 'run' }),
+        session_id: 'session-1',
+        msg_id: id,
+        tool_use_id: id,
+        questions: [{ id: 'step', question: '进度？' }],
+      })
+    await ask('previous')
+    await ask('latest')
+    vi.spyOn(service, 'connect').mockResolvedValue({ state: 'online' })
+    vi.spyOn(service, 'getStatus').mockResolvedValue(onlineStatus)
+    const request = vi.spyOn(service.getRequestRouter(), 'request').mockResolvedValue({
+      ...createCclinkEnvelope('question_answer_ack'),
+      session_id: 'session-1',
+      tool_use_id: 'latest',
+      status: 'accepted',
+    })
+    const skip = (toolUseId: string) =>
+      service.answerQuestion({
+        ref: remoteRef,
+        sessionId: 'session-1',
+        requestId: 'run',
+        toolUseId,
+        currentTurnOnly: true,
+        answers: { step: '跳过本次提问' },
+      })
+    await expect(skip('previous')).resolves.toMatchObject({ success: false })
+    expect(request).not.toHaveBeenCalled()
+    await expect(skip('latest')).resolves.toEqual({ success: true })
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(request.mock.calls[0][1]).not.toHaveProperty('currentTurnOnly')
+    expect(request.mock.calls[0][1]).toMatchObject({
+      tool_use_id: 'latest',
+      answers: { '进度？': '跳过本次提问' },
+    })
+  })
+
+  it.each(['old', 'current'])('按在途轮次校验跳过请求，兼容提问单独编号（%s）', async (turn) => {
+    const { service, handle } = createService()
+    await service.initialize()
+    bindAutomaticPolicy(service, turn)
+    await handle({
+      ...createCclinkEnvelope('user_question', { request_id: 'question', trace_id: turn }),
+      session_id: 'session-1',
+      msg_id: 'm',
+      tool_use_id: 'tool',
+      questions: [{ id: 'step', question: '进度？' }],
+    })
+    // Reconnect can switch the tracked turn without appending a new user message.
+    if (turn === 'old') bindAutomaticPolicy(service, 'current')
+    vi.spyOn(service, 'connect').mockResolvedValue({ state: 'online' })
+    vi.spyOn(service, 'getStatus').mockResolvedValue(onlineStatus)
+    const request = vi.spyOn(service.getRequestRouter(), 'request').mockResolvedValue({
+      ...createCclinkEnvelope('question_answer_ack'),
+      session_id: 'session-1',
+      tool_use_id: 'tool',
+      status: 'accepted',
+    })
+    const result = await service.answerQuestion({
+      ref: remoteRef,
+      sessionId: 'session-1',
+      requestId: 'question',
+      toolUseId: 'tool',
+      currentTurnOnly: true,
+      answers: { step: '跳过本次提问' },
+    })
+    expect(request).toHaveBeenCalledTimes(turn === 'old' ? 0 : 1)
+    expect(result.success).toBe(turn === 'current')
+  })
+
   it('超时问题仍可提交，并接受远端新回合回执；迟到事件不能重开卡片', async () => {
     const { service, handle, store } = createService()
     await service.initialize()
@@ -2516,6 +2591,11 @@ describe('CclinkRemoteService runtime protocol', () => {
       toolUseId: 'tool-question',
       answers: { '哪个市场？': 'A股' },
     }
+    // The card was live on click, but expired before the main process could send.
+    await expect(
+      service.answerQuestion({ ...input, currentTurnOnly: true }),
+    ).resolves.toMatchObject({ success: false })
+    expect(request).not.toHaveBeenCalled()
     await expect(service.answerQuestion(input)).resolves.toEqual({ success: true })
     await handle(expired)
     await handle(question)

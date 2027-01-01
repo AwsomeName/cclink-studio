@@ -58,6 +58,7 @@ export type CodexHostStreamDecision =
       cursorToSet: CodexHostEventCursor | undefined
       clearReplayThrough: boolean
       threadId: string | undefined
+      turnId?: string
       method: string | undefined
       isApprovalEvent: boolean
       isFollowUpEvent: boolean
@@ -124,6 +125,7 @@ export function decideCodexHostStreamEvent(
   }
   const threadId = text(event['threadId'])
   const method = text(event['method'])
+  const turnId = text(event['turnId']) ?? text(record(event['turn']).id)
   const isApprovalEvent =
     /approval|interaction|request|question/i.test(method ?? '') &&
     !/\/(?:[^/]*delta|progress|tokenUsage\/updated)$/i.test(method ?? '')
@@ -134,6 +136,7 @@ export function decideCodexHostStreamEvent(
     cursorToSet: cursor,
     clearReplayThrough: Boolean(replayThrough && cursor),
     threadId,
+    ...(turnId && { turnId }),
     method,
     isApprovalEvent,
     isFollowUpEvent,

@@ -76,7 +76,13 @@ async function readIgnore(root: string) {
 }
 
 async function inGit(root: string) {
-  return (await git(root, ['rev-parse', '--is-inside-work-tree'])).trim() === 'true'
+  if ((await git(root, ['rev-parse', '--is-inside-work-tree'])).trim() === 'true') return true
+  const marker = await lstat(join(root, '.git')).catch((e: NodeJS.ErrnoException) => {
+    if (e.code === 'ENOENT') return null
+    throw e
+  })
+  if (marker) throw Error('无法检查 Git 仓库，请检查 Git 安装与目录权限')
+  return false
 }
 
 export async function inspectCompanyGit(root: string): Promise<CompanyGitStatus | null> {
@@ -112,9 +118,14 @@ export async function inspectCompanyGit(root: string): Promise<CompanyGitStatus 
   }
 }
 
-export async function saveCompanyGit(root: string, policy: CompanyGitPolicy) {
-  if (!(await inGit(root))) return
-  const { file, info, bytes, outside, bom, eol } = await readIgnore(root)
+export async function saveCompanyGit(
+  root: string,
+  policy: CompanyGitPolicy,
+  onlyIfUnmanaged = false,
+) {
+  if (!(await inGit(root))) return false
+  const { file, info, bytes, outside, bom, eol, managed } = await readIgnore(root)
+  if (onlyIfUnmanaged && managed) return false
   // .git/info/exclude already ignores /.cclink-studio/*. Reopen the parent, then
   // keep unrelated Studio state private even when one database is explicitly shared.
   const rules =
@@ -133,14 +144,18 @@ export async function saveCompanyGit(root: string, policy: CompanyGitPolicy) {
     Buffer.from(prefix, 'latin1'),
     Buffer.from([begin, ...rules, end, ''].join(eol)),
   ])
-  if (next.equals(bytes)) return
-  if (!info) return writeFile(file, next, { flag: 'wx' })
+  if (next.equals(bytes)) return false
+  if (!info) {
+    await writeFile(file, next, { flag: 'wx' })
+    return true
+  }
   const temp = file + '.' + randomUUID() + '.tmp'
   try {
     await writeFile(temp, next, { mode: info.mode, flag: 'wx' })
     if (!(await readIgnore(root)).bytes.equals(bytes))
       throw Error('.gitignore 已改变，请刷新后重试')
     await rename(temp, file)
+    return true
   } finally {
     await rm(temp, { force: true })
   }

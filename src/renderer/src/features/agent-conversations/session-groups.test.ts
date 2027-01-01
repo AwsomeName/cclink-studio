@@ -274,8 +274,17 @@ it('sums up folded tasks by urgency, and a pinned task lifts its group', () => {
       ...badges.map((badge, index) => node('t' + index, by('root'), { badge })),
     ]).groups[0]!.children
   expect(delegationSummary(children([null, '运行中', '待确认'])).text).toBe('1 待确认')
-  expect(delegationSummary(children([null, '新完成'])).text).toBe('1 未读')
-  expect(delegationSummary(children([null, null])).text).toBe('2 派生')
+  const unread = children([null, '新完成'])
+  expect(delegationSummary(unread)).toEqual({
+    badge: null,
+    text: '2 派生',
+    detail: '共 2 个派生子任务',
+  })
+  expect(delegationSummary(unread)).toEqual(delegationSummary(children([null, null])))
+  expect(delegationSummary(unread, 'relation-strip')).toMatchObject({
+    badge: '新完成',
+    text: '1 未读',
+  })
   expect(delegationSummary(children(['运行中', '运行中', '新完成'])).text).toBe('2 运行中')
   const [first] = projectSessions([
     node('new', {}, { sortedAt: T + 9 }),
