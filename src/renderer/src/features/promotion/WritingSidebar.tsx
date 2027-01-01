@@ -26,6 +26,7 @@ import { AssetPreview } from './AssetPreview'
 import { filters } from './asset-library'
 import {
   openManuscript,
+  draftStatus,
   statusFilters,
   topicProgress,
   useWritingIndex,
@@ -376,7 +377,7 @@ export function WritingSidebar({ workspaceRef: ref }: Props) {
               {opened?.writing && (opened.writing.mode === 'body' ? ' · 正文' : ' · 大纲')}
               <small>{d.folder}/</small>
             </span>
-            <small>{opened?.dirty ? '未保存' : d.final ? '已定稿' : '写作中'}</small>
+            <small>{opened?.dirty ? '未保存' : draftStatus(d)}</small>
           </button>
         )
       })}

@@ -334,6 +334,7 @@ export function ContextMenuHost(): React.ReactElement | null {
     >
       <div className="context-menu-items">
         {items.map((item, index) => {
+          const heading = item.contribution.heading?.(context)
           const separator = previousGroup !== null && previousGroup !== item.contribution.group
           previousGroup = item.contribution.group
           const RowIcon =
@@ -343,6 +344,7 @@ export function ContextMenuHost(): React.ReactElement | null {
           return (
             <div key={item.key ?? item.contribution.id}>
               {separator && <div className="context-menu-separator" role="separator" />}
+              {heading && <div className="context-menu-heading">{heading}</div>}
               {editing ? (
                 <form
                   className="tab-context-rename"

@@ -1,0 +1,54 @@
+.terminal-list {
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 0;
+}
+.terminal-list > button {
+  width: calc(100% - 24px);
+  margin: 0 12px;
+  justify-content: center;
+}
+.terminal-list h3 {
+  margin: 14px 12px 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.terminal-list-row {
+  display: flex;
+  align-items: center;
+  padding-right: 6px;
+}
+.terminal-list-row .project-panel-row {
+  flex: 1;
+  padding: 7px 8px 7px 12px;
+}
+.terminal-list-row .project-panel-row-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  white-space: nowrap;
+}
+.terminal-list-row .project-panel-row-meta span,
+.terminal-list-row .terminal-sidebar-error {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.terminal-list-row .terminal-sidebar-error {
+  font-size: 11px;
+}
+.terminal-record-view {
+  overflow: auto;
+}
+.terminal-record-view .terminal-record-header {
+  flex-wrap: wrap;
+}
+.terminal-record-header > div {
+  flex: 1;
+  min-width: 130px;
+}
+.terminal-record-view .terminal-record-output {
+  background: #1e1e1e;
+  padding: 6px;
+  overflow: hidden;
+}

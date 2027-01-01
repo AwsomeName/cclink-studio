@@ -16,6 +16,8 @@ const validKey = (id: unknown): id is string =>
   typeof id === 'string' && /^[\p{L}\p{N}:-]{1,96}$/u.test(id)
 export function migratePanelId(id: string) {
   switch (id) {
+    case 'new-terminal':
+      return 'terminal'
     case 'workspace-apps':
     case 'apps':
       return 'frontend-hosting'
@@ -54,7 +56,7 @@ export function readCapabilities(raw: unknown, legacyHidden?: string[]): Capabil
     visible,
     hidden: hidden.filter(
       (id) =>
-        !['scheduled-tasks', 'backend-hosting', 'frontend-hosting'].includes(id) ||
+        !['terminal', 'scheduled-tasks', 'backend-hosting', 'frontend-hosting'].includes(id) ||
         !visible.includes(id),
     ),
   }
@@ -80,6 +82,7 @@ export function diaryScheduleLayout(layout: CapabilityLayout): CapabilityLayout 
 export interface Placement {
   id: string
   locked?: boolean
+  directoryOnly?: boolean
   recommended?: boolean
   legacy?: boolean
 }
@@ -91,7 +94,9 @@ export function layoutEntries<T extends Placement>(items: T[], layout: Capabilit
     others: T[] = []
   for (const item of items) {
     const preset = layout.legacy ? item.legacy !== false : item.recommended !== false
-    const show = item.locked || (!hidden.has(item.id) && (visible.has(item.id) || preset))
+    const show =
+      !item.directoryOnly &&
+      (item.locked || (!hidden.has(item.id) && (visible.has(item.id) || preset)))
     ;(show ? pinned : others).push(item)
   }
   const order = new Map(layout.order.map((id, i) => [id, i]))

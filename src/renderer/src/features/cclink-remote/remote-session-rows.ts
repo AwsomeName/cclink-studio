@@ -1,4 +1,4 @@
-import { remoteScopes, remoteTitle } from '../promotion/remote-binding'
+import { remoteScopes, remoteTitle } from '../remote-session/project-session-bindings'
 import { useMemo } from 'react'
 import { useClearArchivedMarks } from '../agent-conversations/session-pins'
 import { lastUserMessageAt, sessionSortTime } from '../agent-conversations/session-order'

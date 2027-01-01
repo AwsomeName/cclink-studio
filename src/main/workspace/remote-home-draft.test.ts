@@ -1,5 +1,6 @@
+import { RemoteProjectFiles } from '../fs/remote-project-files'
 import { expect, it, vi } from 'vitest'
-import { draftRemoteHome } from './remote-home-draft'
+import { draftRemoteHome as draft } from './remote-home-draft'
 import { remoteWorkspaceRef } from '../../shared/workspace-ref'
 import type { CodexHostSessionView } from '../../shared/codexhost-session'
 const ref = remoteWorkspaceRef(
@@ -73,6 +74,37 @@ function setup() {
     controller: new AbortController(),
   }
 }
+function draftRemoteHome(
+  target: typeof ref,
+  signal: AbortSignal,
+  provider: ReturnType<typeof setup>['provider'],
+  sessions: ReturnType<typeof setup>['sessions'],
+  generate: ReturnType<typeof setup>['generate'],
+) {
+  const source = new RemoteProjectFiles(
+    target,
+    {
+      ...provider,
+      getStatus: async () => {
+        throw Error('unexpected probe')
+      },
+    },
+    () => undefined,
+    () => {},
+  )
+  return draft(target, signal, source, sessions, generate)
+}
+it('does not send incomplete evidence to a model', async () => {
+  const { provider, controller, sessions, generate } = setup()
+  const result = await provider.readFile()
+  result.file.complete = false
+  provider.readFile.mockResolvedValue(result)
+  await expect(
+    draftRemoteHome(ref, controller.signal, provider, sessions, generate),
+  ).rejects.toThrow('未读完')
+  expect(sessions.startReview).not.toHaveBeenCalled()
+  expect(generate).not.toHaveBeenCalled()
+})
 it('uses the same Host read-only review and a filtered remote README without a local model fallback', async () => {
   const { provider, sessions, generate, controller } = setup()
   const result = await draftRemoteHome(ref, controller.signal, provider, sessions, generate)
@@ -117,4 +149,51 @@ it('uses the text-only model for CCLink, never starts a writable remote agent to
   )
   expect(result).toContain('观测站')
   expect(sessions.startReview).not.toHaveBeenCalled()
+})
+
+it.each(['original', 'machine', 'session', 'turn', 'epoch', 'removed'])(
+  'checks the %s before interrupting a review cancelled during start',
+  async (scenario) => {
+    const { provider, sessions, view, generate, controller } = setup()
+    sessions.startReview.mockImplementation(async () => {
+      controller.abort()
+      return { sessionId: 'session', turnId: 'target' }
+    })
+    sessions.readSession.mockResolvedValue({
+      ...view,
+      session: {
+        ...view.session,
+        machineId: scenario === 'machine' ? 'other' : 'mac',
+        id: scenario === 'session' ? 'other' : 'session',
+      },
+      removed: scenario === 'removed',
+      epoch: scenario === 'epoch' ? undefined : 'e',
+      activeTurnId: scenario === 'turn' ? 'other' : 'target',
+      turns: [],
+    })
+    await expect(
+      draftRemoteHome(ref, controller.signal, provider, sessions, generate),
+    ).rejects.toThrow()
+    if (scenario !== 'original') return expect(sessions.interrupt).not.toHaveBeenCalled()
+    expect(sessions.interrupt).toHaveBeenCalledExactlyOnceWith({
+      ref: { ...ref, path: '/isolated', workspaceId: '/isolated' },
+      sessionId: 'session',
+      turnId: 'target',
+      epoch: 'e',
+    })
+  },
+)
+
+it('does not poll a stale project after start when there is no cancellation to clean up', async () => {
+  const { provider, sessions, generate, controller } = setup()
+  const target = { ...ref }
+  sessions.startReview.mockImplementation(async () => {
+    target.workspaceId = 'changed'
+    return { sessionId: 'session', turnId: 'target' }
+  })
+  await expect(
+    draftRemoteHome(target, controller.signal, provider, sessions, generate),
+  ).rejects.toMatchObject({ code: 'stale' })
+  expect(sessions.readSession).not.toHaveBeenCalled()
+  expect(sessions.interrupt).not.toHaveBeenCalled()
 })

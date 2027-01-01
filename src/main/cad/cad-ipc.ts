@@ -1,3 +1,7 @@
+import type { DesignRequest } from '../../shared/ipc/cad'
+import type { ProjectFiles } from '../fs/project-files'
+import { sameWorkspaceIdentity } from '../../shared/workspace-ref'
+
 import { cadIpcContracts } from '../../shared/ipc/workbench-contract'
 import { realpath } from 'node:fs/promises'
 import type { CadConversionService } from './cad-conversion-service'
@@ -158,4 +162,18 @@ export function registerCadIpc(
     (event, rootId, name) =>
       inWorkspace(event, (root) => parts.adoptLegacyGroup({ workspaceRoot: root, rootId, name })),
   )
+}
+
+export function cadProjectSource(
+  projects: ProjectFiles,
+  request: Extract<DesignRequest, { ref: unknown }>,
+) {
+  const active = projects.options?.activation?.()
+  if (
+    !active ||
+    active.generation !== request.generation ||
+    !sameWorkspaceIdentity(active.ref, request.ref)
+  )
+    throw Error('操作目标与当前项目不一致，请刷新')
+  return projects.open(request.ref)
 }

@@ -19,7 +19,7 @@ import {
   type SessionNode,
   type SessionProjection,
 } from './session-groups'
-import { BADGE_CLASS, HarnessTag, revealSession } from './session-group-view'
+import { BADGE_CLASS, HarnessTag } from './session-group-view'
 
 /** Below the title of an open conversation: where it came from and what it delegated. */
 export function SessionRelationStrip<T extends SessionNode>({
@@ -66,16 +66,12 @@ export function SessionRelationStrip<T extends SessionNode>({
     )
   }
   const ancestors = sessionAncestors(session)
-  const openTask = (target: LogicalSession<T>, id = target.row.id) => {
-    revealSession(target)
-    onOpen(id)
-  }
   return (
     <div className="session-relations" aria-label="会话关联">
       {earlier && (
         <div>
           <span>正在查看原段 · {viewed.relation?.label}</span>
-          <button type="button" onClick={() => openTask(session)}>
+          <button type="button" onClick={() => onOpen(row.id)}>
             返回当前段 · {row.relation?.label}
           </button>
         </div>
@@ -86,7 +82,7 @@ export function SessionRelationStrip<T extends SessionNode>({
           <button
             type="button"
             className={BADGE_CLASS[waiting.badge!]}
-            onClick={() => openTask(session, waiting.id)}
+            onClick={() => onOpen(waiting.id)}
           >
             {waiting.relation?.label} · {waiting.badge}
           </button>
@@ -103,7 +99,7 @@ export function SessionRelationStrip<T extends SessionNode>({
                   <button
                     type="button"
                     title={'返回父会话「' + ancestor.row.title + '」'}
-                    onClick={() => openTask(ancestor)}
+                    onClick={() => onOpen(ancestor.row.id)}
                   >
                     <b>{ancestor.row.title}</b>
                     {ancestor.row.relation && <small>{ancestor.row.relation.label}</small>}
@@ -123,7 +119,7 @@ export function SessionRelationStrip<T extends SessionNode>({
           {worktree && <span title={'独立 worktree：' + worktree}>worktree · {worktree}</span>}
         </div>
       )}
-      {children.length > 0 && <DelegatedTasks tasks={children} target={target} onOpen={openTask} />}
+      {children.length > 0 && <DelegatedTasks tasks={children} target={target} onOpen={onOpen} />}
     </div>
   )
 }
@@ -136,7 +132,7 @@ function DelegatedTasks<T extends SessionNode>({
 }: {
   tasks: LogicalSession<T>[]
   target?: SessionTarget
-  onOpen: (task: LogicalSession<T>) => void
+  onOpen: (id: string) => void
 }): React.ReactElement {
   const collapsed = useUIStore((state) => state.delegatedTasksCollapsed)
   const { badge, text, detail } = delegationSummary(tasks)
@@ -154,7 +150,12 @@ function DelegatedTasks<T extends SessionNode>({
       </button>
       {!collapsed &&
         tasks.map((task) => (
-          <DelegatedTask key={task.key} task={task} target={target} onOpen={() => onOpen(task)} />
+          <DelegatedTask
+            key={task.key}
+            task={task}
+            target={target}
+            onOpen={() => onOpen(task.row.id)}
+          />
         ))}
     </div>
   )

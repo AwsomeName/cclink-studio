@@ -1,7 +1,11 @@
 import { browserAutomationLines } from './browser-automation-diagnostic'
 import type { WorkspaceStateDiagnostics } from '@shared/ipc/workspace-state'
 import type { BrowserRuntimeDiagnosticSummary } from '@shared/ipc/browser'
-import { sanitizeDiagnosticText, type DiagnosticLogSnapshot } from '@shared/diagnostics'
+import {
+  formatRecentDiagnosticEntries,
+  sanitizeDiagnosticText,
+  type DiagnosticLogSnapshot,
+} from '@shared/diagnostics'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { formatWorkspaceSwitchTraceReport } from '@shared/workspace-switch-trace'
 import { formatRuntimeLagReport } from '@shared/runtime-lag'
@@ -32,7 +36,6 @@ interface DiagnosticSection {
 }
 
 const MAX_SECTION_LENGTH = 100_000
-const MAX_LOG_ENTRIES = 200
 /** 单个章节的采集上限：某个后台服务卡住时，其余章节仍能复制出来。 */
 export const DIAGNOSTIC_SECTION_TIMEOUT_MS = 8_000
 export const SWITCH_TRACE_SECTION_TITLE = '项目切换与卡顿记录'
@@ -363,11 +366,7 @@ function formatFrameworkLogSnapshot(snapshot: DiagnosticLogSnapshot): string {
     lines.push('- 暂无框架日志')
     return lines.join('\n')
   }
-  for (const entry of entries.slice(-MAX_LOG_ENTRIES)) {
-    lines.push(
-      `- ${entry.timestamp} · ${entry.level} · ${entry.source} · ${entry.message.replace(/\s+/g, ' ')}`,
-    )
-  }
+  lines.push(...formatRecentDiagnosticEntries(entries, snapshot.capturedAt))
   return lines.join('\n')
 }
 

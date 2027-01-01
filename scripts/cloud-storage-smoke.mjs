@@ -273,6 +273,25 @@ try {
   await open(root)
   console.log('opened')
   await button('设置 Google Drive').click()
+  const search = p.getByPlaceholder('搜索设置', { exact: true })
+  for (const query of ['Google Drive', '云盘', '其他服务连接', '素材与云服务']) {
+    await search.fill(query)
+    const hit = p.locator('.settings-search-result').first()
+    assert((await hit.innerText()).includes('Google Drive'))
+    await hit.click()
+    await p.getByLabel('Client ID', { exact: true }).waitFor()
+  }
+  await button('返回工作台').click()
+  await selectCapability(p, '文件')
+  await p
+    .locator('.file-tree-item')
+    .filter({ hasText: 'sample.txt' })
+    .first()
+    .click({ button: 'right' })
+  await p
+    .locator('.unified-context-menu button')
+    .filter({ hasText: '上传并校验后移入废纸篓' })
+    .click()
   await p.getByLabel('Client ID', { exact: true }).fill('desktop-test')
   await p.getByLabel('Client Secret', { exact: true }).fill('fixture')
   await button('连接 Google Drive').click()
@@ -282,6 +301,17 @@ try {
     .waitFor()
   console.log('connected')
   await button('返回工作台').click()
+  await p.locator('.drive-dialog').waitFor({ timeout: 8000 })
+  assert(await p.locator('.drive-dialog input[type=checkbox]').isChecked())
+  assert((await p.locator('.drive-dialog').innerText()).includes('sample.txt'))
+  await p.locator('.drive-dialog').getByText('取消', { exact: true }).click()
+  assert.deepEqual(
+    await p.evaluate(
+      async () => (await window.cclinkStudio.cloudStorage.query({ action: 'transfers' })).transfers,
+    ),
+    [],
+  )
+  await selectCapability(p, '云盘')
   await button('全部 Studio').click()
   await button('绑定项目').first().click()
   await p.locator('.drive-page tbody tr').filter({ hasText: 'launch.mp4' }).waitFor()
@@ -318,6 +348,12 @@ try {
     .filter({ hasText: '上传到 Google Drive' })
     .first()
     .click({ timeout: 4000 })
+  await button('选择项目子目录').click()
+  await p.locator('.drive-dialog').getByText('▸ exports', { exact: true }).click()
+  await p
+    .locator('.drive-dialog')
+    .getByText(/当前目录 · exports/)
+    .waitFor()
   await button('开始上传').click({ timeout: 5000 })
   await p
     .locator('.drive-transfers')
@@ -334,6 +370,8 @@ try {
   console.log('right click, 308 + offline OK')
   assert.equal(await s.app.evaluate(() => globalThis.media), 0)
   await button('下载到项目').first().click()
+  await s.pickDirectory(root)
+  await button('选择目录').click()
   await p.getByLabel('项目子目录').fill('weights')
   await button('开始下载').first().click()
   const queue = () =>
@@ -383,6 +421,8 @@ try {
   )
   await open(other)
   await p.getByText(/当前项目未绑定/).waitFor()
+  await button('创建并绑定 CCLink Studio/Project-B').click()
+  await p.locator('.drive-colab').filter({ hasText: 'Project-B' }).waitFor()
   await p
     .locator('.project-strip-item[data-project-path="' + root + '"]')
     .first()
@@ -495,6 +535,9 @@ try {
   await paused.waitFor()
   assert.equal(await s.app.evaluate(() => globalThis.localTrash), 0)
   assert(existsSync(join(root, 'disposable.txt')))
+  await p.locator('.status-bar-item').filter({ hasText: '配额暂停' }).waitFor()
+  await p.locator('.drive-page tbody').getByText('▸ exports', { exact: true }).click()
+  await p.locator('.drive-page tbody tr').filter({ hasText: 'sample.txt' }).waitFor()
   await paused.getByText('断点续传').click()
   await p
     .locator('.drive-transfers article')
@@ -503,11 +546,20 @@ try {
     .waitFor()
   assert.deepEqual(await s.app.evaluate(() => globalThis.injected), [403, 429, 503])
   console.log('quota 403 paused and retained, 429/503 retried OK')
+  await p
+    .locator('.drive-page tbody tr')
+    .filter({ hasText: 'disposable.txt' })
+    .waitFor({ timeout: 6000 })
+  assert.equal(await p.locator('.file-tree-item').filter({ hasText: 'disposable.txt' }).count(), 0)
   assert.equal(await s.app.evaluate(() => globalThis.localTrash), 1)
   assert.equal(await readFile(join(s.home, 'isolated-trash'), 'utf8'), 'discard')
   assert(!existsSync(join(root, 'disposable.txt')))
   assert(existsSync(source))
   console.log('trash OK, reversible cloud PATCH, isolated shell adapter once')
+  await button('默认能力').click()
+  await p.locator('.project-home-shell > main:only-child').waitFor({ timeout: 7000 })
+  await p.getByTitle(/^打开 Google Drive 云盘/).click()
+  await p.locator('.drive-page').waitFor()
   await button('连接设置').click()
   await button('重新核验').click()
   await button('断开本机连接').click()

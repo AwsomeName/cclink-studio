@@ -523,6 +523,23 @@ it('右键和 Shift+F10 命中其他节点及引用，不触发点击选择', as
   useContextMenuStore.getState().hide()
 })
 
+it('keeps the same iframe on a fresh snapshot with an unchanged grant', async () => {
+  const render = async (origin: string) => {
+    const page = { ...child, mockupPath: 'product/f/mockups/test.html' }
+    const view = {
+      ...props(page),
+      mockupOrigin: origin,
+      snapshot: { ...snapshot, nodes: snapshot.nodes.map((n) => (n === child ? page : n)) },
+    }
+    await act(async () => root.render(<AppDevelopmentDetail {...view} />))
+    return host.querySelector('iframe')
+  }
+  const original = await render('https://mockup.test')
+  expect(original).toBeTruthy()
+  expect(await render('https://mockup.test')).toBe(original)
+  expect(await render('https://new.test')).not.toBe(original)
+})
+
 it('normal and fullscreen frames only open menus for their own origin and bounded context data', async () => {
   document.body.appendChild(host)
   const origin = 'https://mockup.test'

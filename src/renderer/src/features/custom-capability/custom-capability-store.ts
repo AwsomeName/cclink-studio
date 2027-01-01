@@ -1,4 +1,4 @@
-import type { CapabilityInputs } from '@shared/ipc/custom-capability-contract'
+import type { CapabilityAction } from '@shared/ipc/custom-capability-contract'
 import {
   sameWorkspaceIdentity,
   type ProjectRef,
@@ -14,14 +14,13 @@ import type {
 import type { Tab } from '../../types'
 import { useTabStore, useUIStore, useWorkspaceStore } from '../../stores'
 import { captureWorkbenchIntent } from '../../utils/workbench-intent'
+import { runChange } from '../remote-session/project-change'
+
 import {
-  RemoteDeliveryUnknown,
-  dispatchRemote,
-  waitForRemote,
-  type Receipt,
-} from '../remote-session/remote-session-command'
-import { useCclinkStore } from '../../stores/cclink-store'
-import { remoteTarget, selectCapabilitySession, type Intent } from './capability-session-port'
+  ProjectSessionPort,
+  projectCurrent,
+  type Intent,
+} from '../remote-session/project-session-port'
 import { useCapabilities, type Page, type DialogAction } from './capability-projection'
 export { useCapabilities, type DialogAction }
 const { getState: get, setState: set } = useCapabilities
@@ -57,23 +56,25 @@ export function refreshCapabilityList() {
 async function readCapabilityList() {
   const workspaceRef = get().root
   if (!workspaceRef) return
+  const active = projectCurrent(workspaceRef)
   const sequence = ++listing
   try {
     const { items, truncated, canUseAgent } = await api().list({ workspaceRef })
-    if (listing !== sequence || get().root !== workspaceRef) return
+    if (!active() || listing !== sequence || get().root !== workspaceRef) return
     // Rehydrate the persisted bindings even when no capability page has been opened.
     const sessions: ReturnType<typeof get>['sessions'] = {}
     if (workspaceRef.kind === 'remote') {
       await Promise.all(
         items.map(async ({ id }) => {
           for (const mode of ['design', 'work'] as const) {
-            const { conversationId } = await api().session({ workspaceRef, id, mode })
+            const { conversationId } = await ProjectSessionPort.lookup(workspaceRef, id, mode)
+            if (!active() || sequence !== listing) return
             if (conversationId) sessions[id] = { ...sessions[id], [mode]: conversationId }
           }
         }),
       )
     }
-    if (listing === sequence && get().root === workspaceRef)
+    if (active() && listing === sequence && get().root === workspaceRef)
       set({
         items,
         canUseAgent,
@@ -81,7 +82,7 @@ async function readCapabilityList() {
         warning: truncated ? '能力数量超过上限，已截断' : undefined,
       })
   } catch (e) {
-    if (listing === sequence) set({ warning: message(e), canUseAgent: false })
+    if (active() && listing === sequence) set({ warning: message(e), canUseAgent: false })
   }
 }
 function viewChanged(p: Page, view: CapabilityViewDto) {
@@ -240,7 +241,7 @@ export async function showMode(
   })
   try {
     const name = options.name ?? p.detail?.name ?? get().items.find((t) => t.id === id)?.name ?? id
-    return await selectCapabilitySession(
+    return await ProjectSessionPort.selectCapability(
       ref,
       id,
       mode,
@@ -367,8 +368,6 @@ export function useCapabilityWorkspace(active: Tab | undefined, tabs: Tab[]) {
       root,
       items: [],
       canUseAgent: undefined,
-      operation: undefined,
-      sending: false,
       pages: {},
       sessions: {},
       sessionRead: undefined,
@@ -443,75 +442,28 @@ export async function previewSnapshot(id: string, snapshotId?: string) {
 
 export async function runCapabilityAction(
   ref: RemoteWorkspaceRef,
-  action: CapabilityInputs['plan']['action'],
+  action: CapabilityAction,
   sent?: () => void,
 ) {
   const intent = captureWorkbenchIntent(ref)
-  const account = useCclinkStore.getState().session.user?.id
-  const current = () =>
-    intent.workspaceCurrent() &&
-    (ref.transport !== 'cclink' || account === useCclinkStore.getState().session.user?.id)
+  const current = projectCurrent(ref)
   const check = () => {
     if (!current()) throw Error('项目或账号已切换')
   }
-  const update = (operation: string) => {
-    if (current()) set({ operation })
-  }
+
+  const detail = await runChange(ref, {
+    plan: { scope: 'capability', action },
+    sent,
+    bound: (id, session) => {
+      const page = get().pages[id]
+      if (page && intent.current()) patch(page, { mode: 'design' })
+      rememberSession(id, 'design', session)
+    },
+  })
   check()
-  if (get().sending) throw Error('请先核对上一次能力操作')
-  set({ sending: true, operation: '正在准备远端操作…' })
-  let unknown = false
-  let submitted = false
-  try {
-    const plan = await api().plan({ workspaceRef: ref, action })
-    check()
-    const { conversationId } = await api().session({
-      workspaceRef: ref,
-      id: plan.id,
-      mode: 'design',
-    })
-    check()
-    const receipt: Receipt = { marker: plan.marker }
-    try {
-      await dispatchRemote(
-        ref,
-        remoteTarget(conversationId, plan.id, 'design', plan.name),
-        plan.text,
-        check,
-        (session, turn) => {
-          check()
-          Object.assign(receipt, { session, turn })
-          const page = get().pages[plan.id]
-          if (page && intent.current()) patch(page, { mode: 'design' })
-          rememberSession(plan.id, 'design', session)
-        },
-        () => {
-          check()
-          submitted = true
-          update('已发送')
-          sent?.()
-        },
-      )
-    } catch (error) {
-      if (!submitted || !(error instanceof RemoteDeliveryUnknown)) throw error
-      unknown = true
-    }
-    check()
-    if (!unknown)
-      unknown = (await waitForRemote(ref, receipt, check, update, undefined, true)) === 'unknown'
-    check()
-    update(unknown ? '投递结果未知，正在核对，未重发' : '正在核对')
-    const detail = await api().verify({ workspaceRef: ref, marker: plan.marker })
-    check()
-    if (detail && get().pages[detail.id]?.view?.preview) await previewSnapshot(detail.id)
-    await refreshCapabilityList()
-    check()
-    update(action.type === 'restore' ? '已完成 · 已恢复远端' : '已完成 · 已回读核对')
-    return detail
-  } catch (error) {
-    update((unknown ? '投递结果未知，未重发 · ' : '失败 · ') + message(error))
-    throw error
-  } finally {
-    if (current()) set({ sending: false })
-  }
+  if (detail && get().pages[detail.id]?.view?.preview) await previewSnapshot(detail.id)
+  check()
+  await refreshCapabilityList()
+  check()
+  return detail
 }

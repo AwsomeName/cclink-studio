@@ -58,6 +58,7 @@ export interface CodexHostPolicy {
 export interface HostsSnapshot {
   colab?: boolean
   modal?: boolean
+  kaggle?: boolean
   hosts: SshHost[]
   sshpass: SshpassStatus
   codexHostUsage?: CodexHostUsage[]

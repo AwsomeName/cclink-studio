@@ -58,6 +58,7 @@ export interface CCLinkStudioAPI {
   localCapture: import('../shared/ipc/local-capture').LocalCaptureApi
   remoteDesktop: import('../shared/ipc/remote-desktop').DesktopApi
   modalCompute?: import('../shared/ipc/modal-compute').ModalApi
+  kaggleCompute?: import('../shared/ipc/kaggle-compute').KaggleApi
   cloudStorage: import('../shared/ipc/cloud-storage').CloudStorageApi
   colab?: import('../shared/ipc/colab-compute').ColabApi
   hosts: import('../shared/ipc/hosts').HostsApi
@@ -96,6 +97,7 @@ export interface CCLinkStudioAPI {
   botSupervisor: import('../shared/ipc/bot-supervisor').BotSupervisorApiContract
   projectAffair: ProjectAffairApiContract
   historyFiles: HistoryApiContract
+  projectChange: import('../shared/ipc/project-change').ProjectChangeApi
   customCapability: import('../shared/ipc/custom-capability').CustomCapabilityApiContract
   companyWorkspace: CompanyWorkspaceApiContract
 

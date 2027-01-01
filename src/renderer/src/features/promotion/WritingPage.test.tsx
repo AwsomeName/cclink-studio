@@ -2,11 +2,15 @@ import { captureClosedTabEntry } from '../tab-recovery/recently-closed-model'
 import { closeTabWithDraftPolicy } from '../../utils/close-tab'
 // @vitest-environment jsdom
 import React, { act } from 'react'
+import { webcrypto } from 'node:crypto'
+import { activatePromotion } from './promotion-navigation'
+import { createProjectConversation } from '../agent-conversations/project-conversations'
+import { useBoundTab } from '../agent-conversations/bound-tab-context'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { useCclinkStore } from '../../stores/cclink-store'
 import { boundMessage, editableRemoteText } from '../agent-conversations/bound-tab-context'
-import { storageKey } from './remote-session'
+import { storageKey } from '../remote-session/project-session-port'
 import { useWritingAgent } from './writing-agent'
 import { localWorkspaceRef, remoteWorkspaceRef } from '@shared/workspace-ref'
 import {
@@ -58,6 +62,7 @@ const fill = async (css: string, value: string) =>
   })
 function Shell() {
   const workspace = useWorkspaceStore((s) => s.activeWorkspaceRef)
+  const tabId = useTabStore((s) => s.activeTabId)
   const stage = useUIStore((s) => s.activePanel)
   if (workspace.kind !== 'local') return null
   return (
@@ -67,7 +72,7 @@ function Shell() {
       ) : (
         <SubmissionSidebar workspaceRef={workspace} />
       )}
-      <WritingPage />
+      {tabId && <WritingPage tabId={tabId} />}
     </>
   )
 }
@@ -245,6 +250,36 @@ it('filters schedule, opens the grid, creates a temporary topic and initializes 
     platformId: 'xiaohongshu',
   })
 })
+it('prefers an open manuscript to the overview and re-enters its original chat and draft', async () => {
+  vi.stubGlobal('crypto', webcrypto)
+  const ordinary = createProjectConversation(ref)
+  await act(async () => activatePromotion(ref, 'drafts'))
+  await vi.waitFor(() => expect(agent().activeConversationId).toMatch(/^drafts-/))
+  const overview = tabs().activeTabId
+  await act(async () => openManuscript(ref, first, '功能测试'))
+  const manuscript = tabs().activeTabId
+  const chat = packet(first).conversationId
+  expect(agent().activeConversationId).toBe(chat)
+  await act(async () => {
+    agent().setInput('原稿件草稿', chat)
+    tabs().activateTab(overview)
+  })
+  await vi.waitFor(() => expect(agent().activeConversationId).toMatch(/^drafts-/))
+  await act(async () => activatePromotion(ref, 'drafts'))
+  expect(tabs().activeTabId).toBe(manuscript)
+  expect(agent().activeConversationId).toBe(chat)
+  act(() => {
+    agent().switchConversation(ordinary)
+    useUIStore.setState({ agentPanelMode: 'hidden' })
+  })
+  expect(useBoundTab.getState()?.phase).toBe('left')
+  await act(async () => activatePromotion(ref, 'drafts'))
+  expect(agent().activeConversationId).toBe(chat)
+  expect(agent().input).toBe('原稿件草稿')
+  expect(useUIStore.getState().agentPanelMode).toBe('right')
+  expect(tabs().tabs).toHaveLength(2)
+})
+
 it('binds one conversation and independent mode per folder, reverses sidebar selection and survives hydration', async () => {
   await click('button.pw-draft')
   const a = tabs().getActiveTab()!

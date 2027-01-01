@@ -121,6 +121,7 @@ export interface CclinkStudioRuntimeState {
   permissionManager: PermissionManager | null
   mcpClientMgr: McpClientManager | null
   localIdentityService: LocalIdentityService | null
+  projectFiles?: import('../fs/project-files').ProjectFiles
   fileService: FileService | null
   editorModule: EditorToolModule | null
   productRuns?: import('../fs/product-runs').ProductRuns
@@ -151,6 +152,7 @@ export interface CclinkStudioRuntimeState {
   projectFrontends?: import('../project-frontends/project-frontends-service').ProjectFrontendsService
   cloudCleanup?: () => void
   modalCompute?: import('../modal-compute/service').ModalComputeService
+  kaggleCompute?: import('../kaggle-compute/service').KaggleComputeService
   cloudStorage?: import('../cloud-storage/service').CloudStorageService
   colab?: import('../colab-compute/service').ColabComputeService
   localBackends?: import('../local-backends/service').LocalBackendService

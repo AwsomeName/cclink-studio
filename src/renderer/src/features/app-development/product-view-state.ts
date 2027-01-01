@@ -10,6 +10,7 @@ export type ProductView = AppDevelopmentViewProps & {
   checking: boolean
 }
 export const empty: ProductView = {
+  readOnly: false,
   process: undefined,
   onViewRun: undefined,
   treeEdit: undefined,

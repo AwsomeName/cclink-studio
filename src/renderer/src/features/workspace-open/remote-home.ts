@@ -26,26 +26,33 @@ function pathOf(
 }
 export class HomeTransportError extends Error {}
 
-export async function readRemoteHome(ref: RemoteWorkspaceRef, verify = false) {
-  return readHomeText(ref, pathOf(ref), verify)
+export async function readRemoteHome(ref: RemoteWorkspaceRef, verify = false, check?: () => void) {
+  return readHomeText(ref, pathOf(ref), verify, check)
 }
 
 export async function readRemoteRules(ref: RemoteWorkspaceRef) {
   try {
-    return (await readHomeText(ref, pathOf(ref, studioHomeRules), false)) ?? undefined
+    return (await readHomeText(ref, pathOf(ref, studioHomeRules))) ?? undefined
   } catch {
     return null
   }
 }
 
-async function readHomeText(ref: RemoteWorkspaceRef, path: string, verify: boolean) {
+async function readHomeText(
+  ref: RemoteWorkspaceRef,
+  path: string,
+  verify = false,
+  check?: () => void,
+) {
   const result = await window.cclinkStudio.remote.readFile({ ref, path })
+  check?.()
   if (!result.success || !result.file) {
     const code = result.remoteError?.code
     // Older CCLink providers wrap the filesystem failure in FILE_FAILED.
     if (
       !result.success &&
       !result.unavailable &&
+      result.remoteError?.layer !== 'transport' &&
       (code === REMOTE_ERROR_CODE.FILE_NOT_FOUND ||
         (ref.transport === 'cclink' &&
           (!code || code === REMOTE_ERROR_CODE.FILE_FAILED) &&
@@ -68,6 +75,7 @@ async function readHomeText(ref: RemoteWorkspaceRef, path: string, verify: boole
     // Host line reads omit the final newline. Its preview uses version-bound
     // byte reads, preserving the difference between a final LF and no LF.
     const original = await window.cclinkStudio.remote.preview({ ref, path })
+    check?.()
     if (!original.success || original.value.kind !== 'text') throw Error('未能读取远程原文')
     return checkedText(original.value.text, original.value.complete)
   }

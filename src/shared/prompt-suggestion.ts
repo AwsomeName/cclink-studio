@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { agentModelIdSchema, localModelRuntimeKeySchema } from './agent-model'
 
 // Inline suggestions are plain user text. Avoid commands, invisible controls and sensitive actions.
 export function safeSuggestion(text: string): boolean {
@@ -22,6 +23,9 @@ export const promptSuggestionRequest = z
     workspaceKey: z.string().min(1).max(8192),
     conversationId: id,
     runId: id,
+    // A stale composer may veto dispatch, never select a different backend.
+    expectedRuntime: localModelRuntimeKeySchema.optional(),
+    modelId: agentModelIdSchema.nullable().optional(),
     recentTurns: z
       .array(
         z

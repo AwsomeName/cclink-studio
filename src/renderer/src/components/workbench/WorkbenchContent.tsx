@@ -1,3 +1,4 @@
+import { matchesProjectView } from '@shared/project-view'
 import { ProjectHistoryNotice } from '../../features/writing/WritingSidebar'
 import { WritingEntry, WritingSession } from '../../features/writing/WritingSession'
 import { CompanyProductPage } from '../../features/company-workspace/CompanyProduct'
@@ -42,7 +43,11 @@ import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'rea
 import { Terminal as XtermTerminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
-import type { TerminalPtyStartResult, TerminalSubmitCommandResult } from '@shared/ipc/terminal'
+import type {
+  TerminalHistory,
+  TerminalPtyStartResult,
+  TerminalSubmitCommandResult,
+} from '@shared/ipc/terminal'
 import { isTerminalFinalStatus, type TerminalExecutionEvent } from '@shared/terminal'
 import type { Tab } from '../../types'
 import {
@@ -60,11 +65,17 @@ import { resolveConversationTab } from '../../utils/conversation-tab'
 import { submitTerminalCommand } from '../../utils/terminal-command'
 import { resolveTerminalAltArrowSequence } from '../../utils/terminal-keyboard'
 import {
+  loadTerminalHistory,
+  replayTerminalHistory,
+  recordHistory,
+  readMountedTerminal,
   createTerminalSnapshotReplay,
   subscribeTerminalInputAfterReplay,
 } from '../../utils/terminal-replay'
 import { terminalAccess, terminalInputBlockReason } from '../../utils/terminal-access'
 import { CodexHostTerminalInfo, CodexHostTerminalPermission } from './CodexHostTerminalInfo'
+import { resumeTerminal } from '../../features/context-actions/domains/terminal-context-actions'
+import { useTerminalReason } from '../../features/workspace-open/project-tools'
 import { newTerminal } from '../../bootstrap/commands/terminal-navigation'
 import { isInteractiveTerminalRuntime } from '../../utils/terminal-tab'
 import { ErrorBoundary } from '../common/ErrorBoundary'
@@ -388,9 +399,7 @@ export function WorkbenchContent({
                 />
               )}
             {activeTab.type === 'app-development' &&
-              activeWorkspaceRef.kind === 'local' &&
-              activeTab.workspaceRef?.kind === 'local' &&
-              activeWorkspaceRef.path === activeTab.workspaceRef.path && <ProductDetail />}
+              matchesProjectView(activeWorkspaceRef, activeTab) && <ProductDetail />}
             {activeTab.type === 'promotion' &&
               activeTab.workspaceRef &&
               sameWorkspaceIdentity(activeTab.workspaceRef, activeWorkspaceRef) && (
@@ -514,17 +523,20 @@ export function WorkbenchContent({
                   workspaceKey={workspaceRefKey(activeTab.workspaceRef ?? activeWorkspaceRef)}
                 />
               )}
-            {activeTab.type === 'product-shape' && <ProductShapeView key={activeTab.id} />}
+            {activeTab.type === 'product-shape' && activeWorkspaceRef.kind === 'local' && (
+              <ProductShapeView key={activeTab.id} />
+            )}
             {activeTab.type === 'custom-capability' && activeWorkspaceRef.kind !== 'global' && (
               <CapabilityMain key={activeTab.id} tab={activeTab} />
             )}
             {activeTab.type === 'product-design' &&
-              activeTab.workspaceRef?.kind === 'local' &&
+              activeWorkspaceRef.kind !== 'global' &&
+              matchesProjectView(activeWorkspaceRef, activeTab) &&
               activeTab.filePath && (
                 <DesignView
-                  key={activeTab.id}
+                  key={activeTab.id + ':' + workspaceGeneration}
                   tab={activeTab}
-                  root={activeTab.workspaceRef.path}
+                  project={activeWorkspaceRef}
                   dir={activeTab.filePath}
                 />
               )}
@@ -647,8 +659,74 @@ export function WorkbenchContent({
   )
 }
 
+const terminalOptions = {
+  // PTY 已负责换行转换；保留 \r 语义才能正确渲染 scp 等原地刷新的进度行。
+  convertEol: false,
+  fontFamily: 'Menlo, Monaco, "SF Mono", "Cascadia Mono", "Roboto Mono", Consolas, monospace',
+  fontSize: 13,
+  lineHeight: 1.25,
+  scrollback: 5000,
+  theme: {
+    background: '#1e1e1e',
+    foreground: '#d4d4d4',
+    cursor: '#d4d4d4',
+    selectionBackground: '#264f78',
+    black: '#000000',
+    red: '#cd3131',
+    green: '#0dbc79',
+    yellow: '#e5e510',
+    blue: '#2472c8',
+    magenta: '#bc3fbc',
+    cyan: '#11a8cd',
+    white: '#e5e5e5',
+    brightBlack: '#666666',
+    brightRed: '#f14c4c',
+    brightGreen: '#23d18b',
+    brightYellow: '#f5f543',
+    brightBlue: '#3b8eea',
+    brightMagenta: '#d670d6',
+    brightCyan: '#29b8db',
+    brightWhite: '#e5e5e5',
+  },
+}
+
 function TerminalRecordView({ tab }: { tab: Tab }): React.ReactElement {
   const record = tab.terminalRecord
+  const [loaded, setLoaded] = useState<{ id: string; history: TerminalHistory }>()
+  const history = loaded?.id === record?.sessionId ? loaded?.history : undefined
+  const commands = history?.commandHistory ?? record?.commandHistory
+  const container = useRef<HTMLDivElement>(null)
+  const reason = useTerminalReason()
+  useEffect(() => {
+    if (!container.current || !record) return
+    let disposed = false
+    const screen = new XtermTerminal({ ...terminalOptions, disableStdin: true, cursorBlink: false })
+    const fit = new FitAddon()
+    screen.loadAddon(fit)
+    screen.open(container.current)
+    const resize = new ResizeObserver(() => fit.fit())
+    resize.observe(container.current)
+    fit.fit()
+    void (async () => {
+      const history = await loadTerminalHistory(record.sessionId).catch(() => null)
+      if (disposed) return
+      const source = recordHistory(record, history)
+      setLoaded({ id: record.sessionId, history: source })
+      if (!source.segments.some((s) => s.output))
+        screen.write(history ? '暂无输出记录' : '历史加载失败')
+      else
+        await replayTerminalHistory(screen, source, {
+          readOnly: true,
+          cwd: record.runtime.cwd,
+          cancelled: () => disposed,
+        })
+    })()
+    return () => {
+      disposed = true
+      resize.disconnect()
+      screen.dispose()
+    }
+  }, [record])
   if (!record) {
     return (
       <div className="conversation-shell local">
@@ -670,13 +748,28 @@ function TerminalRecordView({ tab }: { tab: Tab }): React.ReactElement {
       <div className="terminal-record-view">
         <div className="terminal-record-header">
           <div>
-            <div className="terminal-placeholder-title">Terminal 记录</div>
+            <div className="terminal-placeholder-title">终端历史 · 只读</div>
             <div className="terminal-placeholder-desc">
-              这是只读历史现场；原进程不可输入时，只能从同目录新开 Terminal。
+              {reason ??
+                (history?.lastCwd || record.lastCwd
+                  ? '继续时优先恢复上次目录，不会重跑历史命令。'
+                  : '新终端从原始目录启动，不会重跑历史命令。')}
             </div>
           </div>
-          <button type="button" onClick={openFreshTerminal}>
-            从此目录新建 Terminal
+          <button
+            type="button"
+            disabled={!!reason}
+            title={reason}
+            onClick={() =>
+              void resumeTerminal(record, { auto: false, recordTabId: tab.id }).catch((error) =>
+                useToastStore.getState().show(String(error), 'error'),
+              )
+            }
+          >
+            {record.runtime.transport === 'codexhost' ? '另开终端' : '继续此终端'}
+          </button>
+          <button type="button" disabled={!!reason} title={reason} onClick={openFreshTerminal}>
+            新建空白终端
           </button>
         </div>
         <div className="terminal-placeholder-grid">
@@ -684,7 +777,10 @@ function TerminalRecordView({ tab }: { tab: Tab }): React.ReactElement {
           <TerminalMeta label="来源" value={workspaceRefSourceLabel(record.runtime.workspaceRef)} />
           <TerminalMeta label="状态" value={record.detached ? '已关闭只读视图' : record.status} />
           {record.errorMessage && <TerminalMeta label="失败原因" value={record.errorMessage} />}
-          <TerminalMeta label="cwd" value={record.runtime.cwd ?? '未设置'} />
+          <TerminalMeta
+            label="cwd"
+            value={history?.lastCwd ?? record.lastCwd ?? record.runtime.cwd ?? '未设置'}
+          />
           <TerminalMeta label="进程" value={record.processId ? String(record.processId) : '无'} />
           <TerminalMeta
             label="退出"
@@ -697,35 +793,20 @@ function TerminalRecordView({ tab }: { tab: Tab }): React.ReactElement {
             }
           />
         </div>
+        <div className="terminal-record-output" ref={container} aria-label="终端历史输出" />
         <div className="terminal-record-section">
           <div className="terminal-output-header">
             <span>命令记录</span>
           </div>
-          {record.commandHistory?.length ? (
+          {commands?.length ? (
             <div className="terminal-record-command-list">
-              {record.commandHistory.map((item) => (
+              {commands.map((item) => (
                 <code key={item.id}>{item.command}</code>
               ))}
             </div>
           ) : (
             <div className="terminal-output-empty">暂无命令记录</div>
           )}
-        </div>
-        <div className="terminal-record-section">
-          <div className="terminal-output-header">
-            <span>输出 Buffer</span>
-          </div>
-          <pre className="terminal-output terminal-record-output">
-            {record.outputBuffer?.length ? (
-              record.outputBuffer.map((line) => (
-                <span key={line.id} className={`terminal-output-line ${line.kind}`}>
-                  {line.text}
-                </span>
-              ))
-            ) : (
-              <span className="terminal-output-empty">暂无输出记录</span>
-            )}
-          </pre>
         </div>
       </div>
     </div>
@@ -879,15 +960,6 @@ function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
   const executeCommand = useCommandStore((state) => state.executeCommand)
   const showToast = useToastStore((state) => state.show)
   const terminal = tab.terminal
-  const outputBySessionId = useTerminalStore((state) => state.outputBySessionId)
-  const outputLines = terminal?.sessionId
-    ? (outputBySessionId[terminal.sessionId] ?? EMPTY_TERMINAL_OUTPUT_LINES)
-    : EMPTY_TERMINAL_OUTPUT_LINES
-  const initialRecordOutput =
-    outputLines.length === 0
-      ? (tab.terminalRecord?.outputBuffer?.filter((line) => line.kind !== 'input') ??
-        EMPTY_TERMINAL_OUTPUT_LINES)
-      : EMPTY_TERMINAL_OUTPUT_LINES
   const codexHost = terminal?.runtime.transport === 'codexhost'
   const access = useTerminalStore((state) => terminalAccess(terminal, state))
   // CodexHost：startPty 核对完原终端之前不放行输入；失败不代表远端进程已结束。
@@ -899,6 +971,32 @@ function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
     : false
   const inputEnabled =
     !terminalFinal && (!codexHost || (access === 'writable' && attach === 'ready'))
+  const active = useTabStore((s) => s.activeTabId === tab.id)
+  const committing = useWorkspaceStore((s) => s.committing)
+  const reason = useTerminalReason()
+  useEffect(() => {
+    const record = tab.terminalRecord
+    if (
+      !active ||
+      committing ||
+      !record?.endedByApp ||
+      !terminalFinal ||
+      record.sessionId !== terminal?.sessionId
+    )
+      return
+    void resumeTerminal(record, { auto: true, tabId: tab.id }).catch((error) =>
+      showToast(String(error), 'error'),
+    )
+  }, [
+    active,
+    committing,
+    tab.id,
+    tab.terminalRecord,
+    terminal?.sessionId,
+    terminalFinal,
+    showToast,
+  ])
+
   const terminalEndedRef = useRef(terminalFinal)
   terminalEndedRef.current = terminalFinal
 
@@ -927,6 +1025,15 @@ function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
     let started = false
     let attachFailed = false
     let queuedInput = ''
+    let preparing = true
+    let cleared = false
+    const pendingEvents: TerminalExecutionEvent[] = []
+    let dataDisposable: { dispose(): void } | undefined
+    const updateTerminal = (patch: Partial<NonNullable<Tab['terminal']>>) => {
+      const current = useTabStore.getState().tabs.find((t) => t.id === tab.id)?.terminal
+      if (current && current.sessionId === terminal.sessionId)
+        useTabStore.getState().updateTabTerminal(tab.id, { ...current, ...patch })
+    }
     setAttach('pending')
     // 已有会话重新核对失败时不能当成启动失败，否则关闭 Tab 会漏掉仍在运行的远端进程。
     const established =
@@ -936,40 +1043,14 @@ function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
         terminalAccess(terminal) !== undefined)
     // 直接读 store，控制状态变化后不必等 React 重新渲染。
     const canSend = (): boolean =>
+      !preparing &&
       !terminalEndedRef.current &&
       (!codexHost || (started && terminalAccess(terminal) === 'writable'))
 
     const xterm = new XtermTerminal({
       cursorBlink: !codexHost && !terminalEndedRef.current,
       disableStdin: codexHost || terminalEndedRef.current,
-      // PTY 已负责换行转换；保留 \r 语义才能正确渲染 scp 等原地刷新的进度行。
-      convertEol: false,
-      fontFamily: 'Menlo, Monaco, "SF Mono", "Cascadia Mono", "Roboto Mono", Consolas, monospace',
-      fontSize: 13,
-      lineHeight: 1.25,
-      scrollback: 5000,
-      theme: {
-        background: '#1e1e1e',
-        foreground: '#d4d4d4',
-        cursor: '#d4d4d4',
-        selectionBackground: '#264f78',
-        black: '#000000',
-        red: '#cd3131',
-        green: '#0dbc79',
-        yellow: '#e5e510',
-        blue: '#2472c8',
-        magenta: '#bc3fbc',
-        cyan: '#11a8cd',
-        white: '#e5e5e5',
-        brightBlack: '#666666',
-        brightRed: '#f14c4c',
-        brightGreen: '#23d18b',
-        brightYellow: '#f5f543',
-        brightBlue: '#3b8eea',
-        brightMagenta: '#d670d6',
-        brightCyan: '#29b8db',
-        brightWhite: '#e5e5e5',
-      },
+      ...terminalOptions,
     })
     const fitAddon = new FitAddon()
     xterm.loadAddon(fitAddon)
@@ -977,7 +1058,10 @@ function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
     xtermRef.current = xterm
     fitAddonRef.current = fitAddon
 
-    const replayOutput = [...initialRecordOutput, ...outputLines]
+    const store = useTerminalStore.getState()
+    if (tab.terminalRecord) store.restoreOutput(terminal.sessionId, tab.terminalRecord)
+    const outputLines = useTerminalStore.getState().outputBySessionId[terminal.sessionId]
+    const replayOutput = (outputLines ?? EMPTY_TERMINAL_OUTPUT_LINES)
       .map((line) =>
         line.kind === 'system' || line.kind === 'error'
           ? line.text.replace(/\r?\n/g, '\r\n')
@@ -997,25 +1081,30 @@ function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
         })
     }
     const snapshots = createTerminalSnapshotReplay(xterm)
-    const dataDisposable = subscribeTerminalInputAfterReplay(xterm, replayOutput, (data) => {
+    const forwardInput = (data: string) => {
       if (!canSend() || snapshots.replaying()) return
       if (!started) {
         queuedInput = `${queuedInput}${data}`.slice(-8_192)
         return
       }
       writeInput(data)
-    })
+    }
 
     const unregisterContextSurface = registerTerminalContextSurface(terminal.sessionId, {
       getSelectionText: () => xterm.getSelection(),
       copy: () => copyTextToClipboard(xterm.getSelection()),
       paste: async () => {
-        if (codexHost && !canSend())
+        if (!canSend())
           throw new Error(terminalInputBlockReason(terminal) ?? '正在核对远端终端，暂时不能输入')
         return pasteClipboardToTerminal(terminal.sessionId!)
       },
       clear: () => {
+        cleared = true
+        if (terminal.resumedFromSessionId) updateTerminal({ resumedFromSessionId: undefined })
+        for (let i = pendingEvents.length - 1; i >= 0; i--)
+          if (pendingEvents[i].kind === 'output') pendingEvents.splice(i, 1)
         xterm.clear()
+        if (preparing) xterm.write('\x1bc')
         useTerminalStore.getState().clearOutput(terminal.sessionId!)
       },
       focus: () => xterm.focus(),
@@ -1072,93 +1161,155 @@ function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
       })
     })
 
-    const offExecutionEvent = window.cclinkStudio.terminal.onExecutionEvent(
-      (event: TerminalExecutionEvent) => {
-        if (event.sessionId !== terminal.sessionId) return
-        if (event.kind === 'output') {
-          if (event.reset) snapshots.replace(event.data)
-          else xterm.write(event.data)
-        } else if (event.kind === 'control') {
-          // Host 重新给出控制回执，说明原终端已接回。
-          if (attachFailed && event.control !== 'reconnecting') {
-            attachFailed = false
-            started = true
-            setAttach('ready')
-          }
-        } else if (event.kind === 'error') {
-          terminalEndedRef.current = true
-          started = false
-          queuedInput = ''
-          xterm.options.disableStdin = true
-          xterm.options.cursorBlink = false
-          xterm.write(`\r\n${event.message}\r\n`)
-        } else if (event.kind === 'exit') {
-          terminalEndedRef.current = true
-          started = false
-          queuedInput = ''
-          xterm.options.disableStdin = true
-          xterm.options.cursorBlink = false
-          xterm.write(
-            `\r\n[进程已退出${typeof event.exitCode === 'number' ? `，退出码 ${event.exitCode}` : ''}${event.signal ? `，信号 ${event.signal}` : ''}]\r\n`,
-          )
+    const renderEvent = (event: TerminalExecutionEvent) => {
+      if (event.kind === 'output') {
+        if (event.reset) snapshots.replace(event.data)
+        else xterm.write(event.data)
+      } else if (event.kind === 'control') {
+        // Host 重新给出控制回执，说明原终端已接回。
+        if (attachFailed && event.control !== 'reconnecting') {
+          attachFailed = false
+          started = true
+          setAttach('ready')
         }
-      },
-    )
+      } else if (event.kind === 'error') {
+        terminalEndedRef.current = true
+        started = false
+        queuedInput = ''
+        xterm.options.disableStdin = true
+        xterm.options.cursorBlink = false
+        xterm.write(`\r\n${event.message}\r\n`)
+      } else if (event.kind === 'exit') {
+        terminalEndedRef.current = true
+        started = false
+        queuedInput = ''
+        xterm.options.disableStdin = true
+        xterm.options.cursorBlink = false
+        xterm.write(
+          `\r\n[进程已退出${typeof event.exitCode === 'number' ? `，退出码 ${event.exitCode}` : ''}${event.signal ? `，信号 ${event.signal}` : ''}]\r\n`,
+        )
+      }
+    }
+    const offExecutionEvent = window.cclinkStudio.terminal.onExecutionEvent((event) => {
+      if (event.sessionId !== terminal.sessionId || event.kind === 'shell') return
+      if (preparing) pendingEvents.push(event)
+      else renderEvent(event)
+    })
 
     const resizeObserver = new ResizeObserver(resizeToContainer)
     resizeObserver.observe(containerRef.current)
-    requestAnimationFrame(() => {
+    requestAnimationFrame(async () => {
       if (disposed) return
       resizeToContainer()
-      if (terminalEndedRef.current) return
-      if (!established)
-        useTabStore.getState().updateTabTerminal(tab.id, { ...terminal, status: 'starting' })
-      void window.cclinkStudio.terminal
-        .startPty({
-          tabId: tab.id,
-          terminalSessionId: terminal.sessionId!,
-          runtime: terminal.runtime,
-          size: { columns: xterm.cols, rows: xterm.rows },
-        })
-        .catch(
-          (error): TerminalPtyStartResult => ({
-            success: false,
-            error: error instanceof Error ? error.message : String(error),
-          }),
-        )
-        .then((result) => {
+      if (!tab.terminalRecord && !outputLines && terminal.status !== 'idle') {
+        try {
+          const record = await readMountedTerminal(terminal)
           if (disposed) return
-          // 退出事件可能先于启动回执到达，不能再改回运行中。
-          if (codexHost && terminalEndedRef.current) return
-          if (!result.success) {
-            queuedInput = ''
-            if (established) {
-              attachFailed = true
-              setAttach({ error: result.error || '执行后端不可用' })
-              return
-            }
-            useTabStore.getState().updateTabTerminal(tab.id, { ...terminal, status: 'error' })
-            xterm.write(`\r\n[Terminal 启动失败：${result.error || '执行后端不可用'}]\r\n`)
+          const state = useTabStore.getState()
+          const current = state.tabs.find((t) => t.id === tab.id)
+          if (
+            !current?.terminal ||
+            current.terminal.sessionId !== terminal.sessionId ||
+            current.terminalRecord
+          )
+            return
+          // Never revive a terminal that exited while readSession was in flight.
+          if (
+            isTerminalFinalStatus(current.terminal.status) &&
+            !isTerminalFinalStatus(record.status)
+          ) {
+            for (const event of pendingEvents) renderEvent(event)
+          } else state.reconcileTerminalSession(record)
+          return
+        } catch (error) {
+          if (disposed) return
+          if (!terminalEndedRef.current) updateTerminal({ status: 'error' })
+          xterm.write('[终端恢复失败：' + String(error) + ']\r\n')
+          return
+        }
+      }
+      const start = () =>
+        window.cclinkStudio.terminal
+          .startPty({
+            tabId: tab.id,
+            resumedFromSessionId: terminal.resumedFromSessionId,
+            terminalSessionId: terminal.sessionId!,
+            runtime: terminal.runtime,
+            size: { columns: xterm.cols, rows: xterm.rows },
+          })
+          .catch(
+            (error): TerminalPtyStartResult => ({
+              success: false,
+              error: error instanceof Error ? error.message : String(error),
+            }),
+          )
+      let receipt: Promise<TerminalPtyStartResult> | undefined
+      if (terminal.resumedFromSessionId && !cleared) {
+        try {
+          const history = await loadTerminalHistory(terminal.resumedFromSessionId)
+          if (!disposed && !cleared) {
+            if (history.segments.length)
+              await replayTerminalHistory(xterm, history, {
+                cwd: terminal.runtime.cwd,
+                launch: terminalEndedRef.current
+                  ? undefined
+                  : async () => {
+                      if (terminalEndedRef.current) return { success: false }
+                      updateTerminal({ status: 'starting' })
+                      receipt = start()
+                      return receipt
+                    },
+                cancelled: () => disposed || cleared,
+              })
+            else xterm.write('[历史已淘汰]\r\n')
+          }
+        } catch {
+          if (!disposed && !cleared) xterm.write('[历史加载失败]\r\n')
+        }
+      }
+      if (disposed) return
+      dataDisposable = subscribeTerminalInputAfterReplay(
+        xterm,
+        cleared ? '' : replayOutput,
+        forwardInput,
+      )
+      preparing = false
+      for (const event of pendingEvents) renderEvent(event)
+      pendingEvents.length = 0
+      if (terminalEndedRef.current) return
+      if (!established && !receipt) updateTerminal({ status: 'starting' })
+      void (receipt ?? start()).then((result) => {
+        if (disposed) return
+        // 退出事件可能先于启动回执到达，不能再改回运行中。
+        if (terminalEndedRef.current) return
+        if (!result.success) {
+          queuedInput = ''
+          if (established) {
+            attachFailed = true
+            setAttach({ error: result.error || '执行后端不可用' })
             return
           }
-          useTabStore.getState().updateTabTerminal(tab.id, {
-            ...terminal,
-            status: 'running',
-            processId: result.processId ?? terminal.processId,
-          })
-          started = true
-          setAttach('ready')
-          if (queuedInput) {
-            const pendingInput = queuedInput
-            queuedInput = ''
-            writeInput(pendingInput)
-          }
-          const activeElement = document.activeElement
-          const focusInComposer =
-            activeElement instanceof Element &&
-            Boolean(activeElement.closest('[data-agent-landmark="composer"]'))
-          if (useTabStore.getState().activeTabId === tab.id && !focusInComposer) xterm.focus()
+          updateTerminal({ status: 'error' })
+          xterm.write(`\r\n[Terminal 启动失败：${result.error || '执行后端不可用'}]\r\n`)
+          return
+        }
+        updateTerminal({
+          status: 'running',
+          processId: result.processId ?? terminal.processId,
         })
+        started = true
+        setAttach('ready')
+        if (queuedInput) {
+          const pendingInput = queuedInput
+          queuedInput = ''
+          writeInput(pendingInput)
+        }
+        const activeElement = document.activeElement
+        const focusInComposer =
+          activeElement instanceof Element &&
+          Boolean(activeElement.closest('[data-agent-landmark="composer"]'))
+        if (useTabStore.getState().activeTabId === tab.id && !focusInComposer) xterm.focus()
+      })
     })
 
     return () => {
@@ -1166,13 +1317,13 @@ function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
       resizeObserver.disconnect()
       unregisterContextSurface()
       offExecutionEvent()
-      dataDisposable.dispose()
+      dataDisposable?.dispose()
       resizeDisposable.dispose()
       xterm.dispose()
       xtermRef.current = null
       fitAddonRef.current = null
     }
-  }, [terminal?.sessionId, terminal?.runtime, attachAttempt])
+  }, [terminal?.sessionId, terminal?.runtime, tab.terminalRecord?.sessionId, attachAttempt])
 
   const runTerminalFind = (rawQuery: string, mode: 'current' | 'next' | 'prev'): void => {
     const xterm = xtermRef.current
@@ -1248,11 +1399,7 @@ function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
       ? terminal.runtime.workspaceRef
       : undefined
   // CodexHost 结束后另开新 Tab，原 Tab 保留输出。
-  const restartLabel = codexHost
-    ? '另开终端'
-    : terminal?.status === 'error'
-      ? '重试启动终端'
-      : '重新启动终端'
+  const restartLabel = codexHost ? '另开终端' : '继续'
 
   return (
     <div
@@ -1314,18 +1461,12 @@ function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
                 <button
                   type="button"
                   className="page-bar-button bordered terminal-restart-button"
-                  disabled={restartPending}
+                  disabled={restartPending || !!reason}
                   onClick={() => void restartTerminal()}
-                  title={restartLabel}
+                  title={reason ?? restartLabel}
                   aria-label={restartLabel}
                 >
-                  {restartPending
-                    ? '启动中…'
-                    : codexHost
-                      ? '另开终端'
-                      : terminal?.status === 'error'
-                        ? '重试启动'
-                        : '重新启动'}
+                  {restartPending ? '启动中…' : restartLabel}
                 </button>
               </>
             )}

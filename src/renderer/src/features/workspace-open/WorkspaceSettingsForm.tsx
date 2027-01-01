@@ -5,7 +5,7 @@ import { useProjectSyncPath } from '../project-sync/ProjectSyncCard'
 import { ProjectSyncSettings } from '../project-sync/ProjectSyncSettings'
 import { defaultDiaryDirectory, defaultDiaryTimezone } from '@shared/personal-diary-source'
 import { refreshFixedSpaces, useFixedSpacesStore } from './fixed-spaces-store'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { LocalWorkspaceRef } from '@shared/workspace-ref'
 import {
   workspaceTypeLabels,
@@ -25,7 +25,9 @@ import { openTaskInstructionFile } from '../scheduled-tasks/open-task-instructio
 import './workspace-settings.css'
 import { ReminderPanel } from '../reminders/ReminderPanel'
 import { TechDailySettingsSection } from '../techdaily/TechDailySettingsSection'
-import { GithubRepositoryValue } from './GithubRepositoryValue'
+import { openBindingSettings } from '../company-workspace/CompanyGit'
+import { RemoteSyncHead } from '../project-sync/GitSyncSections'
+import { openDiarySync } from './open-diary-sync'
 import { RemoteProjectInfo } from './RemoteProjectInfo'
 
 const descriptions: Record<WorkspaceType, string> = {
@@ -123,6 +125,67 @@ export function WorkspaceSettingsForm(): React.ReactElement {
   )
 }
 
+function LocalDirectoryCard({
+  workspace: ref,
+  isPersonal,
+  isFixedCompany,
+  current,
+  reveal,
+  error,
+}: {
+  workspace: LocalWorkspaceRef
+  isPersonal: boolean
+  isFixedCompany: boolean
+  current: () => boolean
+  reveal: (targetPath: string) => Promise<void>
+  error: string
+}) {
+  return (
+    <section className="workspace-settings-group" aria-label="本地目录">
+      <h3>本地目录</h3>
+      <div className="workspace-settings-path">
+        <span className="workspace-settings-mono">{ref.path}</span>
+        <div className="workspace-form-actions">
+          <button type="button" onClick={() => void reveal(ref.path)}>
+            在访达中显示
+          </button>
+          {isFixedCompany && (
+            <button
+              type="button"
+              className="primary"
+              onClick={() => {
+                if (current()) openBindingSettings()
+              }}
+            >
+              更改本地目录…
+            </button>
+          )}
+          {isPersonal && (
+            <button
+              type="button"
+              onClick={() => {
+                if (!current()) return
+                useDiaryNavigation.getState().setPage('导入历史')
+                showWorkspaceHome(ref)
+              }}
+            >
+              从历史导入…
+            </button>
+          )}
+        </div>
+      </div>
+      <p className="muted">
+        {isFixedCompany
+          ? '更换目录只切换「我的公司」的入口，不移动、不合并、不覆盖原有文件。'
+          : isPersonal
+            ? '我的空间使用固定目录，不能更换。历史资料可以复制导入。'
+            : '项目就是这个文件夹。需要迁移时，在访达中移动后从顶部「+」重新打开。'}
+      </p>
+      {error && <p role="alert">{error}</p>}
+    </section>
+  )
+}
+
 function LocalSettings({
   workspace: ref,
   generation,
@@ -137,8 +200,7 @@ function LocalSettings({
   isFixedCompany: boolean
 }) {
   const syncPath = useProjectSyncPath()
-  const git = useGitStore((s) => (s.workspacePath === ref.path && !s.remoteRef ? s.snapshot : null))
-  const gitLoading = useGitStore((s) => s.loading)
+  const [directoryError, setDirectoryError] = useState('')
   const [edit, setEdit] = useState<WorkspaceSettingsSnapshot | null>(null)
   const [disabledDiary, setDisabledDiary] =
     useState<WorkspaceSettingsSnapshot['settings']['diary']>()
@@ -155,20 +217,21 @@ function LocalSettings({
       taskIds: [],
     }
   const current = () => isWorkspaceTargetCurrent({ ref, generation })
+  const revealRequest = useRef(0)
   const reveal = async (targetPath: string) => {
     if (!current()) return
+    const request = ++revealRequest.current
     setError('')
+    setDirectoryError('')
     try {
       await window.cclinkStudio.fs.revealPath({ workspacePath: ref.path, targetPath })
     } catch (e) {
-      setError('无法在访达中显示：' + String(e))
+      if (!current() || request !== revealRequest.current) return
+      const report = targetPath === ref.path ? setDirectoryError : setError
+      report('无法在访达中显示：' + String(e))
     }
   }
-  const syncSection = syncPath === ref.path && (
-    <section className="workspace-settings-group" aria-label="Git 同步设置">
-      <ProjectSyncSettings path={syncPath} />
-    </section>
-  )
+  const diarySync = isPersonal || snapshot.settings.type === 'diary'
   const clearDraft = () => {
     setEdit(null)
     setDisabledDiary(undefined)
@@ -254,16 +317,12 @@ function LocalSettings({
                   : '本地项目'}
             </span>
           </div>
-          <p className="workspace-settings-subtitle">{ref.path}</p>
         </div>
-        <button type="button" onClick={() => void reveal(ref.path)}>
-          在访达中显示
-        </button>
       </header>
       <section className="workspace-settings-group" aria-label="项目基本信息">
         <div className="workspace-settings-card-head">
           <h3>项目基本信息</h3>
-          <span className="muted">点“保存项目设置”后原地生效，不影响下方 Git 同步设置</span>
+          <span className="muted">仅控制名称与类型，不影响本地目录和远程同步</span>
         </div>
         {isPersonal ? (
           // My Space: fixed name, type and folder (mockup 23); history is only copied in.
@@ -295,15 +354,6 @@ function LocalSettings({
             />
           </div>
         )}
-        <dl className="project-sync-kv">
-          <dt>GitHub</dt>
-          <dd>
-            <GithubRepositoryValue
-              repository={git?.availability === 'not-repository' ? null : git?.githubRepository}
-              loading={gitLoading}
-            />
-          </dd>
-        </dl>
         {!isFixedCompany && draft.type !== snapshot.settings.type && (
           <p role="status">
             保存后首页与侧栏变为{workspaceTypeLabels[draft.type]}
@@ -366,17 +416,6 @@ function LocalSettings({
               </label>
             )}
             <div className="workspace-diary-extras workspace-form-actions">
-              {isPersonal && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    useDiaryNavigation.getState().setPage('导入历史')
-                    showWorkspaceHome(ref)
-                  }}
-                >
-                  从历史导入…
-                </button>
-              )}
               {draft.type === 'diary' && (
                 <button
                   type="button"
@@ -453,7 +492,36 @@ function LocalSettings({
           </div>
         </div>
       </section>
-      {syncSection}
+      <LocalDirectoryCard
+        workspace={ref}
+        isPersonal={isPersonal}
+        isFixedCompany={isFixedCompany}
+        current={current}
+        reveal={reveal}
+        error={directoryError}
+      />
+      {(diarySync || syncPath === ref.path) && (
+        <section className="workspace-settings-group" aria-label="远程与同步">
+          {diarySync ? (
+            <>
+              <RemoteSyncHead />
+              <p>这个空间使用自己的同步，仓库地址、状态和记录在同步页查看。</p>
+              <div className="workspace-form-actions">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (current()) openDiarySync(ref)
+                  }}
+                >
+                  打开同步页
+                </button>
+              </div>
+            </>
+          ) : (
+            <ProjectSyncSettings path={syncPath} />
+          )}
+        </section>
+      )}
       <ProjectAppControls />
       <ReminderPanel key={ref.path} project={ref.path} collapsible />
       {!isPersonal && !isFixedCompany && (

@@ -18,7 +18,7 @@ import { isMarkdownDocumentPath } from '@shared/markdown-document'
 import { manuscriptPath, type WritingTabRef } from '@shared/promotion-writing'
 import { validPromotion } from '../features/promotion/promotion-stages'
 import { fileExtension } from '@shared/file-types'
-import { tabMatchesWorkspace } from '@shared/tab-workspace'
+import { stripLiveTerminalRecord, tabMatchesWorkspace } from '@shared/tab-workspace'
 import { useWorkspaceStore, workspaceSettingsTitle } from './workspace-store'
 import { create } from 'zustand'
 import type { ConversationTabRef, Tab, TabType } from '../types'
@@ -155,6 +155,7 @@ function normalizeFileTab(tab: Tab): Tab {
       remoteFile: { ...tab.remoteFile, line: undefined },
     }
   }
+  if (tab.type === 'product-design') return tab
   tab = legacyTaskTab(tab)
   if (tab.localOpenError || tab.localPreviewReason) return tab
   if (tab.type === 'editor' && tab.filePath && isMarkdownDocumentPath(tab.filePath))
@@ -330,7 +331,7 @@ export function normalizePersistedTab(tab: Tab): Tab {
     folderView: _folderView,
     messageImage: rawMessageImage,
     ...persisted
-  } = tab
+  } = stripLiveTerminalRecord(tab)
   const messageImage = normalizeMessageImage(rawMessageImage)
   return {
     ...persisted,
@@ -430,6 +431,7 @@ function normalizeTabsSnapshot(
     .map((tab) =>
       tab.messageImage ? { ...tab, messageImage: normalizeMessageImage(tab.messageImage) } : tab,
     )
+    .map(stripLiveTerminalRecord)
     .map(normalizeFileTab)
     .map(normalizeDesktopIdentityTab)
     .map(normalizeDesktopCaptureTab)
@@ -514,15 +516,13 @@ export function workspaceSelection(
 function saveStoredTabs(state: TabState): void {
   try {
     if (isWorkspaceStateRestoring()) return
-    const allTabs = state.tabs
+    const activeWorkspaceKey = getWorkspaceStateKey()
+    const projectTabs = state.tabs
       .filter(restorablePublishingTab)
       .filter(isRestorableMessageImageTab)
       .filter(isRestorableBrowserTab)
+      .filter((tab) => Boolean(tab.workspaceRef) && belongsToWorkspace(tab, activeWorkspaceKey))
       .map(normalizePersistedTab)
-    const activeWorkspaceKey = getWorkspaceStateKey()
-    const projectTabs = allTabs.filter(
-      (tab) => Boolean(tab.workspaceRef) && belongsToWorkspace(tab, activeWorkspaceKey),
-    )
     const selected = workspaceSelection(state)
     const projectActiveTabId =
       selected && projectTabs.some((tab) => tab.id === selected)
@@ -733,6 +733,7 @@ interface TabState {
     id: string,
     fields: Pick<
       Tab,
+      | 'designView'
       | 'desktopMode'
       | 'desktopCapture'
       | 'desktopTarget'
@@ -802,7 +803,7 @@ export const useTabStore = create<TabState>((set, get) => ({
           {
             ...tab,
             tabScope: into,
-            ...(tab.type === 'remote-desktop'
+            ...(tab.type === 'remote-desktop' && tab.desktopTarget?.hostKey
               ? {
                   desktopTarget: {
                     ...tab.desktopTarget,
@@ -1097,6 +1098,7 @@ export const useTabStore = create<TabState>((set, get) => ({
               return (
                 resolvedWorkspaceRef.kind === 'remote' &&
                 remoteFileTabWithin(tab, resolvedWorkspaceRef, remoteFile.path) &&
+                tab.remoteFile.viewOnly === remoteFile.viewOnly &&
                 tab.remoteFile.path === remoteFile.path
               )
             }
@@ -1257,6 +1259,7 @@ export const useTabStore = create<TabState>((set, get) => ({
           : {}),
         ...(tabScope !== undefined &&
         (type === 'browser' ||
+          type === 'remote-desktop' ||
           type === 'conversation' ||
           hubPath ||
           hostIdFromScope(tabScope) !== undefined)
@@ -1763,6 +1766,12 @@ export const useTabStore = create<TabState>((set, get) => ({
       tabs: state.tabs.map((tab) => {
         if (tab.id !== id) return tab
         const next: Tab = { ...tab }
+        if (
+          tab.type === 'product-design' &&
+          tab.workspaceRef?.kind === 'remote' &&
+          fields.designView
+        )
+          next.designView = fields.designView
         if (fields.desktopMode) next.desktopMode = fields.desktopMode
         if (fields.desktopCapture) next.desktopCapture = fields.desktopCapture
         if (fields.desktopTarget) next.desktopTarget = fields.desktopTarget

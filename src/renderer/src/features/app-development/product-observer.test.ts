@@ -1,3 +1,4 @@
+import { localWorkspaceRef, type ProjectRef } from '@shared/workspace-ref'
 import { it, expect, vi, afterEach } from 'vitest'
 import type { FsWatchDirEvent } from '@shared/ipc/fs'
 import type { ProductScan as ProductSnapshot } from '@shared/app-development'
@@ -10,12 +11,15 @@ it('ignores build churn outside product, rejects a dirty scan and resubscribes o
   vi.useFakeTimers()
   let emit!: (e: FsWatchDirEvent) => void
   const stop = vi.fn()
-  const watchDir = vi.fn(async (_path: string, send: typeof emit) => {
+  const watchDir = vi.fn(async (_path: string | ProjectRef, send: typeof emit) => {
     emit = send
     return stop
   })
   const snapshot: ProductSnapshot = {
     workspacePath: '/x',
+    workspaceRef: localWorkspaceRef('/x'),
+    canReadBinary: true,
+    documents: {},
     productRoot: 'product',
     activationGeneration: 1,
     scanSequence: 1,
@@ -37,7 +41,8 @@ it('ignores build churn outside product, rejects a dirty scan and resubscribes o
   const publish = vi.fn()
   const session = observeProduct(
     { watchDir, scanProduct, cancelProductScan: vi.fn() },
-    '/x',
+    localWorkspaceRef('/x'),
+    1,
     publish,
     vi.fn(),
   )
@@ -69,10 +74,13 @@ it('cancels just the active request and never publishes a late result after clos
   vi.useFakeTimers()
   const stop = vi.fn()
   const cancelProductScan = vi.fn(async () => true)
-  const scanProduct = vi.fn(async (_root: string, _id: string): Promise<ProductSnapshot> => {
+  const scanProduct = vi.fn(async (_root: ProjectRef, _id: string): Promise<ProductSnapshot> => {
     await new Promise((resolve) => setTimeout(resolve, 200))
     return {
       workspacePath: '/a',
+      workspaceRef: localWorkspaceRef('/a'),
+      canReadBinary: true,
+      documents: {},
       productRoot: 'product',
       activationGeneration: 1,
       scanSequence: 1,
@@ -86,7 +94,8 @@ it('cancels just the active request and never publishes a late result after clos
   const publish = vi.fn()
   const session = observeProduct(
     { watchDir: async () => stop, scanProduct, cancelProductScan },
-    '/a',
+    localWorkspaceRef('/a'),
+    1,
     publish,
     vi.fn(),
   )
@@ -97,4 +106,65 @@ it('cancels just the active request and never publishes a late result after clos
   expect(cancelProductScan).toHaveBeenCalledWith(scanProduct.mock.calls[0]![1])
   await vi.advanceTimersByTimeAsync(250)
   expect(publish).not.toHaveBeenCalled()
+})
+
+it('drops a late remote reply after disconnect, coalesces notifications and stops fallback checks', async () => {
+  vi.useFakeTimers()
+  const ref: ProjectRef = {
+    kind: 'remote',
+    transport: 'cclink',
+    workspaceId: 'ws',
+    endpointId: 'device',
+    path: '/p',
+  }
+  let emit!: (e: FsWatchDirEvent) => void
+  const snapshot: ProductSnapshot = {
+    workspaceRef: ref,
+    workspacePath: ref.path,
+    activationGeneration: 8,
+    productRoot: 'product',
+    scanSequence: 1,
+    complete: true,
+    nodes: [],
+    productId: 'p',
+    status: 'empty',
+    issues: [],
+    canReadBinary: false,
+    documents: {},
+  }
+  const scanProduct = vi.fn(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    return snapshot
+  })
+  const cancelProductScan = vi.fn(async () => true)
+  const publish = vi.fn()
+  const session = observeProduct(
+    {
+      watchDir: async (_, send) => {
+        emit = send
+        return vi.fn()
+      },
+      scanProduct,
+      cancelProductScan,
+    },
+    ref,
+    8,
+    publish,
+    vi.fn(),
+  )
+  await vi.advanceTimersByTimeAsync(5)
+  const event = { watchId: 'test', event: 'change' as const, filePath: ref.path }
+  emit({ ...event, offline: true })
+  await vi.advanceTimersByTimeAsync(500)
+  expect(cancelProductScan).toHaveBeenCalledOnce()
+  expect(publish.mock.calls).toEqual([[null, expect.stringContaining('离线')]])
+  for (let i = 0; i < 10; i++) emit(event)
+  await vi.advanceTimersByTimeAsync(250)
+  expect(scanProduct).toHaveBeenCalledTimes(2)
+  expect(publish).toHaveBeenLastCalledWith(snapshot, '')
+  await vi.advanceTimersByTimeAsync(60200)
+  expect(scanProduct).toHaveBeenCalledTimes(3)
+  session.stop()
+  await vi.advanceTimersByTimeAsync(61000)
+  expect(scanProduct).toHaveBeenCalledTimes(3)
 })

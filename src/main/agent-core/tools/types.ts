@@ -200,6 +200,8 @@ export interface ToolExecutionPolicy {
   confirmEvenInFull?: boolean
   /** Require the user in non-full modes, without classifying this as a personal action. */
   userConfirmation?: boolean
+  /** A required approval card cannot represent this request in full. */
+  confirmationError?: string
   riskLevel?: 'read' | 'write' | 'destructive'
   reason?: string
   summary?: import('../../../shared/agent-protocol').ToolConfirmationSummaryRow[]

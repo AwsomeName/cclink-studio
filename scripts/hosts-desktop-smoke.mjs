@@ -115,18 +115,19 @@ await withDesktopSmoke(async ({ s, launch, port, stats }) => {
     await desk.getByRole('button', { name: '连接', exact: true }).click()
     await same()
     await row('Fresh Mac').click()
-    await page.getByText('其他 1 个桌面保活').waitFor()
+    await page.locator('.tab-more-button .tab-background-dot').waitFor()
     assert.equal(await desk.count(), 0)
-    await row('Studio Mac').click()
+    await page.locator('.tab-more-button:visible').click()
+    await page.getByRole('menuitem', { name: /Studio Mac/ }).click()
     await same()
     console.log('PASS SSH host, explicit public address confirmation and host switching')
     const project = page.locator('.project-strip-item').filter({ hasText: ref.label })
     await project.click()
     await page.locator('.project-strip-item.active').filter({ hasText: ref.label }).waitFor()
-    await createFromTabMenu(page, '远程桌面')
+    await createFromTabMenu(page, '连接其他 VNC…')
     await desk.getByText('连接 VNC 桌面').waitFor()
     await page.getByRole('button', { name: '向右拆分' }).click()
-    await page.locator('[data-group-side=right] .remote-desktop-launch.compact').waitFor()
+    await page.locator('[data-group-side=right] .remote-desktop-launch.icon-only').waitFor()
     assert.equal(
       await page.locator('[data-group-side=left] section.remote-desktop[hidden] canvas').count(),
       1,

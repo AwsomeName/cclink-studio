@@ -15,6 +15,39 @@ export interface DiagnosticLogSnapshot {
   droppedCount: number
 }
 
+const REPORT_RECENT_MS = 30 * 60_000
+const REPORT_RECENT_ENTRIES = 80
+const REPORT_OLDER_PROBLEMS = 10
+const REPORT_INFO_LENGTH = 400
+
+/** 诊断报告只取近况：最近 30 分钟的日志，更早的只留少量警告和错误；普通日志截短。 */
+export function formatRecentDiagnosticEntries(
+  entries: readonly DiagnosticLogEntry[],
+  capturedAt: string,
+): string[] {
+  const since = Date.parse(capturedAt) - REPORT_RECENT_MS
+  const isOlder = (entry: DiagnosticLogEntry): boolean => Date.parse(entry.timestamp) < since
+  const shown = [
+    ...entries
+      .filter((entry) => isOlder(entry) && entry.level !== 'info')
+      .slice(-REPORT_OLDER_PROBLEMS),
+    ...entries.filter((entry) => !isOlder(entry)).slice(-REPORT_RECENT_ENTRIES),
+  ]
+  return [
+    ...(shown.length < entries.length
+      ? [`- 仅列 ${shown.length} 条：最近 30 分钟的日志，以及更早的少量警告和错误`]
+      : []),
+    ...shown.map((entry) => {
+      const message = entry.message.replace(/\s+/g, ' ')
+      const text =
+        entry.level === 'info' && message.length > REPORT_INFO_LENGTH
+          ? `${message.slice(0, REPORT_INFO_LENGTH)}…`
+          : message
+      return `- ${entry.timestamp} · ${entry.level} · ${entry.source} · ${text}`
+    }),
+  ]
+}
+
 const SECRET_ASSIGNMENT =
   /(\b(?:password|passwd|pwd|token|access[-_ ]?token|refresh[-_ ]?token|secret|api[-_ ]?key|authorization|cookie|session(?:[-_ ]?id)?|credential|private[-_ ]?key)\b\s*[:=]\s*)(["']?)[^\s,;}"']+\2/gi
 const JSON_SECRET =

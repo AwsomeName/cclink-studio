@@ -54,6 +54,7 @@ export function createHostsRuntime(runtime: CclinkStudioRuntimeState): RuntimeSe
       const service = new HostService({
         directory: join(app.getPath('userData'), 'hosts'),
         modal: () => !!runtime.modalCompute,
+        kaggle: () => !!runtime.kaggleCompute,
         colab: () => !!runtime.colab,
         credentials: () => runtime.credentialService,
         codexHostMachines: () => runtime.codexHostRemoteProvider?.listMachines() ?? [],

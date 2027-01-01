@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
 import React, { act } from 'react'
+import { webcrypto } from 'node:crypto'
+import { activatePromotion } from './promotion-navigation'
+import { useBoundTabNavigation } from '../agent-conversations/use-bound-tab-agent'
 import { createRoot } from 'react-dom/client'
 import { beforeEach, afterEach, it, expect, vi } from 'vitest'
 import { localWorkspaceRef } from '@shared/workspace-ref'
@@ -94,6 +97,8 @@ const chat = () => useAgentStore.getState().activeConversationId
 const render = async (node: React.ReactNode) => act(async () => root.render(node))
 function Workbench() {
   const tab = useTabStore((s) => s.tabs.find((t) => t.id === s.activeTabId))
+  useBoundTabNavigation(tab)
+  if (tab?.promotionStage === 'publish') return <SubmissionRecords tabId={tab.id} />
   return tab?.articlePublishing ? <ArticlePublishingTab key={tab.id} tab={tab} /> : null
 }
 beforeEach(() => {
@@ -188,6 +193,35 @@ it('starts company prefill with the chosen account and original file, keeping a 
   expect(active().articlePublishing).toEqual({ affairId: saved.id })
   expect(find('.article-publishing-alert.error').textContent).toContain('未授权公开发布')
   expect(useUIStore.getState().activePanel).not.toBe('promotion')
+})
+
+it('restores the submission chat independently of the project publishing overview', async () => {
+  vi.stubGlobal('crypto', webcrypto)
+  useWorkspaceStore.setState({
+    settingsSnapshot: {
+      workspacePath: workspaceRef.path,
+      settings: { version: 1, name: '项目', type: 'general' },
+      revision: null,
+      status: 'saved',
+    },
+  })
+  await render(<Workbench />)
+  await act(async () => activatePromotion(workspaceRef, 'publish'))
+  await vi.waitFor(() => expect(chat()).toMatch(/^publish-/))
+  const overview = active()
+  const overviewId = chat()
+  await act(async () => openSubmission(workspaceRef, first))
+  const task = active()
+  const taskId = publishingTabConversation(task.articlePublishing!)
+  expect(chat()).toBe(taskId)
+  useAgentStore.getState().setInput('任务草稿', chat())
+  await act(async () => activatePromotion(workspaceRef, 'publish'))
+  await vi.waitFor(() => expect(chat()).toBe(overviewId))
+  expect(active().id).toBe(overview.id)
+  await act(async () => useTabStore.getState().activateTab(task.id))
+  expect(chat()).toBe(taskId)
+  expect(useAgentStore.getState().input).toBe('任务草稿')
+  expect(useTabStore.getState().tabs).toHaveLength(2)
 })
 
 it('keeps the dedicated conversation, input and history through tab selection, save and workspace hydration', async () => {
@@ -346,7 +380,7 @@ it('filters terminal records, copies only a verified URL and reads evidence by a
   ).toEqual([second.key])
   expect(filterRecords(rows, 'zhihu', 'published', '', new Map())).toEqual([])
   expect(filterRecords(rows, '', 'cancelled', 'demo/a', new Map())).toHaveLength(1)
-  await render(<SubmissionRecords />)
+  await render(<SubmissionRecords tabId="records" />)
   expect(container.querySelectorAll('tbody tr')).toHaveLength(2)
   expect(container.querySelectorAll('tbody button[title]')).toHaveLength(1)
   await click('tbody button[title]')
@@ -405,7 +439,7 @@ it('synchronizes the archive summary with the records table and resets all filte
   await render(
     <PublishingHistoryProvider workspaceRef={workspaceRef}>
       <SubmissionSidebar workspaceRef={workspaceRef} />
-      <SubmissionRecords />
+      <SubmissionRecords tabId={active().id} />
     </PublishingHistoryProvider>,
   )
   await click('.submission-summary button:nth-child(2)')
@@ -582,7 +616,7 @@ it('shares one live snapshot across the platform dot, queue and records includin
   await render(
     <PublishingHistoryProvider workspaceRef={workspaceRef}>
       <SubmissionSidebar workspaceRef={workspaceRef} />
-      <SubmissionRecords />
+      <SubmissionRecords tabId="records" />
     </PublishingHistoryProvider>,
   )
   expect(getSnapshot).toHaveBeenCalledOnce()

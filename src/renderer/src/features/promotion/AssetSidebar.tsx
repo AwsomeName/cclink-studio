@@ -13,7 +13,8 @@ import {
   IconRefresh,
 } from '../../components/common/Icons'
 import { useTabStore } from '../../stores/tab-store'
-import { activateAssets, filters, useAssetLibraryStore } from './asset-library'
+import { activatePromotion } from './promotion-navigation'
+import { filters, useAssetLibraryStore } from './asset-library'
 import './asset-library.css'
 
 export function NewAssetFolder({
@@ -35,7 +36,7 @@ export function NewAssetFolder({
         event.preventDefault()
         if (!valid || busy || workspaceRef.kind === 'remote') return
         if (useTabStore.getState().getActiveTab()?.promotionStage !== 'assets')
-          activateAssets(workspaceRef)
+          activatePromotion(workspaceRef, 'assets')
         if (await run({ action: 'create', folder: name.trim() })) onClose()
       }}
     >

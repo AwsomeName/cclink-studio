@@ -242,7 +242,7 @@ describe('PtyTerminal PageBar rendering', () => {
       />,
     )
     expect(errorHtml).toContain('启动失败')
-    expect(errorHtml).toContain('重试启动')
+    expect(errorHtml).toContain('继续')
     for (const tag of errorHtml.match(/<button\b[^>]*>/g) ?? []) {
       expect(tag).toMatch(/\btitle="[^"]+"/)
       expect(tag).toMatch(/\baria-label="[^"]+"/)

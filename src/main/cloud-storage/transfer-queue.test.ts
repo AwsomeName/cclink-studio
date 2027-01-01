@@ -102,6 +102,10 @@ it('deduplicates requests and clears sessions on disconnect or cancellation, ref
     await f.service.manage({ ...f.target(), action: 'disconnect' })
     expect(f.credentials.resolveCredential(prefix + second)).toBeNull()
     expect(f.service.queue.lookup(second).credentialRef).toBeUndefined()
+    expect(await f.service.query({ action: 'transfers' })).toMatchObject({
+      ok: false,
+      code: 'not_connected',
+    })
   } finally {
     await f.close()
   }
@@ -129,7 +133,13 @@ it.each([
       expect(f.server.put).toHaveBeenCalledOnce()
       await f.service.queue.control(j, 'resume')
       expect(await f.wait(j.taskId, 'done')).toMatchObject({ verified: true })
-      expect(f.service.queue.lookup(another.taskId).state).toBe('quota_paused')
+      expect(f.service.queue.lookup(another.taskId)).toMatchObject({
+        state: 'paused',
+        reason: 'quota_recovered',
+      })
+      expect(f.service.queue.summary().quotaPaused).toBe(false)
+      await f.wait(await f.start('copy'), 'done')
+      expect(f.service.queue.lookup(another.taskId).state).toBe('paused')
     }
   } finally {
     await f.close()

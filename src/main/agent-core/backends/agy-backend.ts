@@ -37,6 +37,11 @@ import {
 } from './local-acp-backend'
 import { resolveWorkspaceToolInput } from './local-claude-code-backend'
 import { canInheritNativeMcp } from './native-mcp'
+import {
+  PromptSuggestionLine,
+  SUGGESTION_INSTRUCTION,
+  publishSuggestion,
+} from './prompt-suggestion'
 import { needsQuotaReview } from './quota-handoff'
 import type { AgentSendOptions, BackendConfig } from './types'
 import { backendWorkspacePath } from './workspace-path'
@@ -87,8 +92,37 @@ export class AgyBackend extends AcpChatBackend {
       ...(canInheritNativeMcp(o, this.scope, 'message') ? { nativeMcp: true as const } : {}),
     }
     if (o.workspaceAccess) this.bindWorkspaceCommand(context, o, cwd, signal)
+    const startedAt = Date.now()
+    const target =
+      o.promptSuggestion && !o.promptSuggestion.signal.aborted ? o.promptSuggestion : undefined
+    const resumedChat = Boolean(this.sessionId && o.interactiveLocalMessage)
+    let suggestionLine = target || resumedChat ? new PromptSuggestionLine() : undefined
+    let lastMessageId: string | null = null
     let model = ''
-    const map = this.createUpdateMapper(() => model || null)
+    let text = ''
+    const flushSuggestionLine = (reset: boolean) => {
+      if (!suggestionLine) return
+      const tail = suggestionLine.finish()
+      if (tail) {
+        this.stream({ type: 'text-delta', messageId: lastMessageId, text: tail })
+        text += tail
+      }
+      if (reset) {
+        lastMessageId = null
+        suggestionLine = new PromptSuggestionLine({ allowStandalone: Boolean(text.trim()) })
+      }
+    }
+    const map = this.createUpdateMapper(
+      () => model || null,
+      (chunk, messageId) => {
+        if (!suggestionLine) return chunk
+        if (lastMessageId !== null && messageId !== null && messageId !== lastMessageId) {
+          flushSuggestionLine(true)
+        }
+        if (messageId !== null) lastMessageId = messageId
+        return suggestionLine.push(chunk)
+      },
+    )
     const denials: ToolAuthorizationResult[] = []
     const hidden = new Set<string>()
     const names = new Map<string, string>()
@@ -96,7 +130,6 @@ export class AgyBackend extends AcpChatBackend {
     let token: string | undefined
     let acp: AcpConnection | undefined
     let sessionId: string | undefined
-    let text = ''
     let usedTool = needsQuotaReview(o)
     let settled = false
     let commands: Promise<number[] | null> | undefined
@@ -115,13 +148,16 @@ export class AgyBackend extends AcpChatBackend {
         // agy reads its own description files before calling an MCP tool; not a user-visible step.
         if (u.locations?.some((l) => l.path.startsWith(cache + sep))) hidden.add(u.toolCallId)
         if (hidden.has(u.toolCallId)) return
+        if (u.sessionUpdate === 'tool_call') flushSuggestionLine(true)
         usedTool = true
         const mcp = agyMcpCall(u)
         if (mcp) names.set(u.toolCallId, agyMcpName(mcp.server, mcp.tool, server))
         map(u, names.get(u.toolCallId))
         return
       }
-      text += map(u)
+      // Mapping a new message can flush the previous message's buffered suffix into text.
+      const delta = map(u)
+      text += delta
     }
     const permission = async (p: RequestPermissionRequest): Promise<RequestPermissionResponse> => {
       const option = (kind: 'allow_once' | 'reject_once') =>
@@ -223,6 +259,11 @@ export class AgyBackend extends AcpChatBackend {
         !previous && o.continuity
           ? '历史交接，仅供参考，不重复执行：' + JSON.stringify(o.continuity)
           : '',
+        target && !target.signal.aborted
+          ? SUGGESTION_INSTRUCTION
+          : resumedChat
+            ? '本轮关闭了输入建议。仅输出正文，不要附加此前的建议元数据行。'
+            : '',
         '用户消息：',
         message,
       ]
@@ -247,6 +288,7 @@ export class AgyBackend extends AcpChatBackend {
         if (!last.length) break
         const stopped = last.some((d) => d.byUser || d.nonRetryable)
         if (stopped || round >= MAX_CORRECTIONS) {
+          flushSuggestionLine(false)
           this.stream({
             type: 'notice',
             text: last.some((d) => d.byUser)
@@ -258,6 +300,7 @@ export class AgyBackend extends AcpChatBackend {
           })
           return { sessionId, text, stopReason: result.stopReason, usage: result.usage }
         }
+        flushSuggestionLine(true)
         result = await ask(
           `[Studio 权限提示，不是用户消息] 刚才的操作未执行，也不是用户拒绝的。${last
             .map((d) => d.reason)
@@ -265,9 +308,24 @@ export class AgyBackend extends AcpChatBackend {
           false,
         )
       }
+      flushSuggestionLine(false)
       if (!text && !usedTool)
         throw await this.classify(Error('agy 没有返回内容，请重试'), model, false)
-      return { sessionId, text, stopReason: result.stopReason, usage: result.usage }
+      const suggestion = suggestionLine?.suggestion
+      const afterComplete =
+        target && result.stopReason === 'end_turn'
+          ? () => {
+              if (signal.aborted || target.signal.aborted) return
+              const reason = publishSuggestion(target, suggestion)
+              console.info('[AgentSuggestion]', {
+                stage: 'backend',
+                provider: 'agy',
+                reason,
+                elapsedMs: Date.now() - startedAt,
+              })
+            }
+          : undefined
+      return { sessionId, text, stopReason: result.stopReason, usage: result.usage, afterComplete }
     } finally {
       signal.removeEventListener('abort', cancel)
       if ((!settled || signal.aborted) && acp?.child.pid) commands ??= commandGroups(acp.child.pid)

@@ -1,0 +1,96 @@
+[
+  { "lines": ["INFO API ", "key: offline-example"], "hide": ["offline-example"] },
+  { "lines": ["Basic ", "dTpw"], "hide": ["dTpw"] },
+  { "lines": ["Authorization: Basic dTpw"], "hide": ["dTpw"] },
+  { "lines": ["KGAT_DEMO", "SUFFIX", "REST"], "hide": ["DEMOSUFFIXREST", "REST"] },
+  { "lines": ["INFO secret: 'offline-example'"], "hide": ["offline-example"] },
+  { "lines": ["INFO hf_superlongcredential"], "hide": ["superlongcredential"] },
+  {
+    "lines": ["INFO 0123456789abcdef0123456789abcdef"],
+    "hide": ["0123456789abcdef0123456789abcdef"]
+  },
+  { "lines": ["epoch 1 loss=0.42", "val_loss=0.01", "accuracy=98%", "token=37"] },
+  { "lines": ["Cookie: xyz"], "hide": ["xyz"] },
+  { "lines": ["Authorization: abc"], "hide": ["abc"] },
+  { "lines": ["API key: offline-example"], "hide": ["offline-example"] },
+  { "lines": ["KGAT_foo"], "hide": ["KGAT_foo"] },
+  { "lines": ["ffffffffffffffffffffffffffffffff"], "hide": ["ffffffff"] },
+  {
+    "lines": ["-----BEGIN PRIVATE KEY-----", "line-one", "line-two"],
+    "hide": ["line-one", "line-two"],
+    "cut": true
+  },
+  { "lines": ["tokens=1024, epoch=2", "token: '5'", "token=32 loss 0.1", "tokens/s: 30"] },
+  { "lines": ["Basic dXNlcg==", "Basic accuracy", "epoch 2"] },
+  { "lines": ["token=123abc"], "hide": ["123abc"] },
+  { "lines": ["hf_zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"], "hide": ["zzzzzz"] },
+  { "lines": ["ghp_example"], "hide": ["example"] },
+  { "lines": ["github_pat_example"], "hide": ["example"] },
+  { "lines": ["sk-proj-example"], "hide": ["example"] },
+  { "lines": ["ak-example"], "hide": ["example"] },
+  { "lines": ["as-example"], "hide": ["example"] },
+  { "lines": ["Signature=offline-example"], "hide": ["offline-example"] },
+  { "lines": ["https://example.invalid/abc"], "hide": ["example.invalid"] },
+  { "lines": ["Authorization: ", "DEMO_VALUE"], "hide": ["DEMO_VALUE"] },
+  { "lines": ["KGAT_", "DEMO_SUFFIX"], "hide": ["DEMO_SUFFIX"] },
+  { "lines": ["KG", "AT_", "DEMO_SUFFIX", "REST"], "hide": ["DEMO_SUFFIX", "REST"] },
+  { "lines": ["Autho", "rization: Bearer", "hidden-auth"], "hide": ["hidden-auth"] },
+  { "lines": ["h", "f_", "hidden-fragment"], "hide": ["hidden-fragment"] },
+  { "lines": ["f", "API ", "key: hidden-fragment"], "hide": ["hidden-fragment"] },
+  { "lines": ["KGRT_key"], "hide": ["KGRT_key"] },
+  { "lines": ["aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"], "hide": ["aaaaaaaa", "bbbbbbbb"] },
+  {
+    "lines": ["-----BE", "GIN PRIVATE ", "KEY-----", "private-data"],
+    "hide": ["private-data"],
+    "cut": true
+  },
+  { "lines": ["API ", "ke", "y: ", "offline-example"], "hide": ["offline-example"] },
+  { "lines": ["api  ", "  key=offline-example"], "hide": ["offline-example"] },
+  { "lines": ["api_key=offline-example"], "hide": ["offline-example"] },
+  { "lines": ["api-key:offline-example"], "hide": ["offline-example"] },
+  { "lines": ["apikey offline-example"], "hide": ["offline-example"] },
+  { "lines": ["API key: '", "offline-example", "'"], "hide": ["offline-example"] },
+  { "lines": ["Authorization: Basic ", "dXNlcjpwYXNz"], "hide": ["dXNlcjpwYXNz"] },
+  { "lines": ["Authorization: Bearer ", "", "short-key"], "hide": ["short-key"] },
+  { "lines": ["Bearer abc123"], "hide": ["abc123"] },
+  { "lines": ["Basic dTpw"], "hide": ["dTpw"] },
+  { "lines": ["Basic dTpw\n"], "hide": ["dTpw"] },
+  { "lines": ["Basic dTo="], "hide": ["dTo="] },
+  { "lines": ["Basic dXNlcjpwYXNz"], "hide": ["dXNlcjpwYXNz"] },
+  {
+    "lines": ["{\"access_token\":\"shadow", "part-two", "tail\"}"],
+    "hide": ["shadow", "part-two", "tail"]
+  },
+  { "lines": ["refresh token", "  ", "value42"], "hide": ["value42"] },
+  { "lines": ["cookie 'abc123'"], "hide": ["abc123"] },
+  { "lines": ["password=", " 'abc123", "end42'"], "hide": ["abc123", "end42"] },
+  {
+    "lines": ["secret: \"hidden\\\"still", "second", "last\""],
+    "hide": ["hidden", "second", "last"]
+  },
+  { "lines": ["secret: ''", "hidden-empty"], "hide": ["hidden-empty"] },
+  { "lines": ["api_key:", "", "hidden-empty"], "hide": ["hidden-empty"] },
+  { "lines": ["token: xyz"], "hide": ["xyz"] },
+  {
+    "lines": ["tokens=1024", "token_count: 5", "tokens/s: 30", "token: 456", "tokens=98 loss=0.2"]
+  },
+  { "lines": ["Basic CNN", "epoch 2", "accuracy 98%"] },
+  {
+    "lines": [
+      "Basic accuracy",
+      "Basic training epoch 1",
+      "Basic CNN epoch 1 loss=0.4",
+      "basic",
+      "loss 1.0"
+    ]
+  },
+  {
+    "lines": [
+      "training tokens per second",
+      "tokenizer ready",
+      "secretary",
+      "passwordless training",
+      "total_tokens=502"
+    ]
+  }
+]

@@ -323,8 +323,8 @@ try {
   await launch()
   await active(a).waitFor()
   console.log('PASS startup')
-  const plus = p.locator('.tab-create-plus-button:visible').first()
-  await plus.click()
+  const more = p.locator('.tab-more-button:visible').first()
+  await more.click()
   await p.getByRole('menuitem', { name: '打开文件…', exact: true }).waitFor()
   await s.pickDirectory(downloads)
   await p.getByRole('menuitem', { name: '打开文件夹…', exact: true }).click()
@@ -455,7 +455,7 @@ try {
     },
     [join(a, 'inside.md'), file],
   )
-  await plus.click()
+  await more.click()
   await p.getByRole('menuitem', { name: '打开文件…', exact: true }).click()
   await tab('inside.md').waitFor()
   assert.equal(await p.locator('[data-workbench-tab-id]').filter({ hasText: 'note.md' }).count(), 1)

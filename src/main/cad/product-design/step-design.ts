@@ -1,7 +1,12 @@
+import { ProjectFiles } from '../../fs/project-files'
+import type { ProjectFileSource } from '../../fs/project-file-source'
+import { designAccess, designRelative, designGuard, listDesigns } from './design-source'
+import { modelUnsupported, remoteViewOnly } from '../../../shared/project-view'
+import { inspectSteps } from './step-assembly'
 import { benchTag, benchScope, validateBench } from '../../../shared/cad/cable-bench'
 import { motionBlocked } from '../../../shared/cad/hinge'
 import { createHash, randomUUID } from 'node:crypto'
-import { lstat, mkdtemp, readFile, rm, rmdir, realpath } from 'node:fs/promises'
+import { lstat, mkdtemp, readFile, rm, rmdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import {
@@ -24,6 +29,33 @@ import { checkAssembly, saveStepVersion } from './step-assembly'
 const hash = (data: string | Buffer) => createHash('sha256').update(data).digest('hex')
 const busy = new Set<string>()
 
+// Picks are independent, even on identical STEP bytes. Admit one at a time
+// before downloading a snapshot and hold the slot through worker termination.
+const measurements = new Set<() => void>()
+async function measureStep<T>(signal: AbortSignal, run: () => Promise<T>) {
+  let start!: () => void
+  const ready = new Promise<void>((resolve, reject) => {
+    const cancel = () => {
+      measurements.delete(start)
+      reject(Error('测量已取消'))
+    }
+    start = () => {
+      signal.removeEventListener('abort', cancel)
+      resolve()
+    }
+    measurements.add(start)
+    if (measurements.size === 1) start()
+    else signal.addEventListener('abort', cancel, { once: true })
+  })
+  await ready
+  try {
+    return await run()
+  } finally {
+    measurements.delete(start)
+    measurements.values().next().value?.()
+  }
+}
+
 /** Always operate on an authorized snapshot. A trial export never replaces the shell or agent revision. */
 export async function designStep(
   files: FileService,
@@ -32,53 +64,68 @@ export async function designStep(
   action: DesignAction,
   signal: AbortSignal,
   execute: CadScriptExecutor = workerExecutor(join(__dirname, 'cad-script-worker.js')),
+  project?: ProjectFileSource,
 ): Promise<DesignResult> {
-  // Readers see an atomic design.json snapshot even during an in-flight calculation.
-  if (action.kind === 'readDesign') {
-    const { document, hash } = await tasks.read(action.path, root)
-    return { kind: 'readDesign', document, hash }
+  if (
+    action.kind === 'listDesigns' ||
+    action.kind === 'readDesign' ||
+    action.kind === 'inspectAssembly' ||
+    (action.kind === 'measure' && /\.ste?p$/i.test(action.path))
+  ) {
+    const source = project ?? new ProjectFiles(files).open({ kind: 'local', path: root })
+    signal = source.scope(signal)
+    const guard = () => designGuard(source, signal)
+    if (action.kind === 'listDesigns') return listDesigns(source, signal, action.folder)
+    const { canReadBinary } = await designAccess(source, signal)
+    guard()
+    if (action.kind === 'readDesign') {
+      const { document, hash, data } = await tasks.read(action.path, root, source, signal)
+      guard()
+      const result: Extract<DesignResult, { kind: 'readDesign' }> = {
+        kind: 'readDesign',
+        document,
+        hash,
+        canReadBinary,
+      }
+      if (!canReadBinary) return { ...result, modelError: modelUnsupported }
+      if (!action.view) return result
+      const version = action.view.version
+      const path = designRelative(source, action.path).replace(
+        /design\.json$/,
+        version ?? 'model.step',
+      )
+      try {
+        const model = await inspectSteps(source, path, signal, execute, { data, version })
+        guard()
+        if (model.kind !== 'geometry') throw Error('模型返回结果无效')
+        result.geometry = model.geometry
+      } catch (e) {
+        guard()
+        result.modelError = e instanceof Error ? e.message : '模型读取失败'
+      }
+      const latest = await tasks.read(action.path, root, source, signal)
+      guard()
+      if (latest.hash !== hash) throw Error('设计清单已变化，请刷新')
+      return result
+    }
+    if (!canReadBinary) throw Error(modelUnsupported)
+    const path = designRelative(source, action.path)
+    const result =
+      action.kind === 'measure'
+        ? await measureStep(signal, () =>
+            inspectSteps(source, path, signal, execute, undefined, action),
+          )
+        : await inspectSteps(source, path, signal, execute)
+    guard()
+    if (result.kind === 'geometry') throw Error('模型返回结果无效')
+    return result
   }
+  if (project?.project.ref.kind === 'remote') throw Error(remoteViewOnly)
   const key = join(root, relative(root, action.path))
   if (busy.has(key)) throw Error('该设计正在计算，请稍候')
   busy.add(key)
   try {
     signal.throwIfAborted()
-    if (action.kind === 'inspectAssembly') {
-      const rel = projectResourcePath.parse(relative(root, action.path).split(sep).join('/'))
-      if ((await realpath(action.path)) !== join(await realpath(root), rel))
-        throw Error('请选择项目内的 STEP 原件')
-      const snapshot = await files.createAuthorizedFileSnapshot(action.path)
-      let scratch: string | undefined
-      try {
-        if (snapshot.size > 64 * 1024 * 1024) throw Error('单个文件不能超过 64 MB')
-        scratch = await mkdtemp(join(tmpdir(), 'studio-assembly-'))
-        const result = await execute(
-          {
-            design: { kind: 'inspectAssembly' },
-            basePath: snapshot.snapshotPath,
-            code: '',
-            timeoutMs: CAD_SCRIPT_TIMEOUT_MS,
-            jobDir: scratch,
-          },
-          signal,
-        )
-        if (!result.ok) throw Error(result.message)
-        if (!result.assemblySizes?.length) throw Error('没有可用实体')
-        const parts = await Promise.all(
-          result.assemblySizes.map(async (size, i) => ({
-            size,
-            stl: (await readFile(join(scratch!, i + '.stl'))).toString('base64'),
-          })),
-        )
-        await snapshot.verifyUnchanged()
-        signal.throwIfAborted()
-        if (files.getCurrentAccessRoot() !== root) throw Error('已切换工作空间')
-        return { kind: 'inspectAssembly', hash: snapshot.hash, parts }
-      } finally {
-        await snapshot.cleanup()
-        if (scratch) await rm(scratch, { recursive: true, force: true })
-      }
-    }
     if (action.kind === 'migrate')
       return await tasks.migrate(root, action, signal, async (basePath, placement) => {
         const jobDir = await mkdtemp(join(tmpdir(), 'studio-migration-'))

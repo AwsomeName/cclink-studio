@@ -51,7 +51,7 @@ export function command(
   name: string,
   current: DefinitionBytes | null,
   files: ReadonlyMap<string, Buffer> | null,
-  byteLimited: boolean,
+  messageByteLimit: number,
   restore = false,
 ) {
   const marker = randomUUID()
@@ -94,10 +94,7 @@ export function command(
     instructionsHash: current?.digests['instructions.md'] ?? null,
   }
   try {
-    if (
-      capabilityPrompt(text, context, byteLimited ? 8192 : Infinity).length >
-      MAX_CODEXHOST_MESSAGE_LENGTH
-    )
+    if (capabilityPrompt(text, context, messageByteLimit).length > MAX_CODEXHOST_MESSAGE_LENGTH)
       throw Error()
   } catch {
     throw Error('操作超过单条消息上限，未发送。涉及文件：' + changed.join('、'))
@@ -110,5 +107,10 @@ export function command(
     context,
     original: current?.hash ?? null,
     expected: expected?.hash ?? null,
+    files: paths.map((path) => ({
+      path: request.directory + '/' + path,
+      original: current?.digests[path] ?? null,
+      hash: expected?.digests[path] ?? null,
+    })),
   }
 }

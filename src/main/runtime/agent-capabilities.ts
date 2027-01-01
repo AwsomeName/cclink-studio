@@ -9,6 +9,10 @@ import { sanitizeCapabilityReason } from './capability-registry'
 const MODULE_CATALOG: Record<string, { label: string; description: string }> = {
   browser: { label: '浏览器自动化', description: '读取和操作内嵌浏览器、页面、下载与网络请求。' },
   editor: { label: '编辑器与文件', description: '读取目录和文档，并写入、追加、插入或保存内容。' },
+  'kaggle-compute': {
+    label: 'Kaggle GPU',
+    description: '查询周配额与日志，提交私有离线任务、取回结果和清理云端资源。',
+  },
   'modal-compute': { label: 'Modal GPU', description: '按项目和工作区估算、运行并回收短任务。' },
   'cloud-storage': {
     label: 'Google Drive 云盘',
@@ -198,6 +202,10 @@ function getModuleAvailability(
     if (snapshot.state === 'failed') return { available: false, reason: snapshot.reason }
   }
   switch (moduleName) {
+    case 'kaggle-compute':
+      return runtime.kaggleCompute
+        ? { available: true }
+        : { available: false, reason: 'Kaggle 服务未就绪' }
     case 'browser':
       if (runtime.playwrightBridge?.onDemand) {
         return runtime.browserManager && runtime.playwrightBridge.availableOnDemand

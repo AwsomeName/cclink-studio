@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -66,6 +66,25 @@ describe('TerminalAuditStore', () => {
       risk: 'read',
     })
   })
+
+  it.skipIf(process.platform === 'win32')(
+    'restricts legacy and replaced audit files to 0600',
+    async () => {
+      const path = join(tempDir, 'terminal-audit-log.json')
+      await writeFile(path, '{"events":[]}')
+      await chmod(path, 0o644)
+      const store = new TerminalAuditStore()
+      await store.load()
+      expect((await stat(path)).mode & 0o777).toBe(0o600)
+      await Promise.all(
+        Array.from({ length: 20 }, (_, index) =>
+          store.recordEvent({ terminalSessionId: 'pty', kind: 'output', message: String(index) }),
+        ),
+      )
+      expect((await stat(path)).mode & 0o777).toBe(0o600)
+      expect(JSON.parse(await readFile(path, 'utf8')).events).toHaveLength(20)
+    },
+  )
 
   it('filters events by terminal session and workspace', async () => {
     const store = new TerminalAuditStore()

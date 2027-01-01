@@ -1,4 +1,6 @@
 import { COLAB_HOST, COLAB_TITLE, isGpu } from '@shared/colab-compute'
+import { KAGGLE_HOST, KAGGLE_TITLE } from '@shared/kaggle-compute'
+import { useKaggleView, kaggleSummary } from './kaggle-view'
 import { MODAL_HOST, MODAL_TITLE } from '@shared/modal-compute'
 import { modalSummary, useModalSnapshot } from './modal-view'
 import { useColabView } from './colab-view'
@@ -305,6 +307,8 @@ export function filterHostEntries(
 
 export function useHostEntries(): HostEntry[] {
   const hasColab = useHostsStore((s) => s.snapshot?.colab)
+  const hasKaggle = useHostsStore((s) => s.snapshot?.kaggle)
+  const kaggle = useKaggleView((s) => s.snapshot)
   const hasModal = useHostsStore((s) => s.snapshot?.modal)
   const modal = useModalSnapshot()
   const colab = useColabView((s) => s.snapshot)
@@ -338,9 +342,32 @@ export function useHostEntries(): HostEntry[] {
         name: MODAL_TITLE,
         local: false,
         cloud: true,
-        status: modal?.ready ? 'online' : 'unknown',
-        statusText: modal?.ready ? '已验证' : '待核实',
+        status: modal?.ready
+          ? 'online'
+          : modal?.cliInstalled === false
+            ? 'offline'
+            : modal?.cliInstalled
+              ? 'unauthorized'
+              : 'unknown',
+        statusText: modal?.ready ? '已就绪' : modalSummary(modal),
         subtitle: modalSummary(modal),
+      })
+    if (hasKaggle)
+      cloud.push({
+        id: KAGGLE_HOST,
+        name: KAGGLE_TITLE,
+        local: false,
+        cloud: true,
+        status:
+          kaggle?.health === 'ready'
+            ? 'online'
+            : kaggle?.health === 'auth'
+              ? 'unauthorized'
+              : kaggle?.health === 'missing'
+                ? 'offline'
+                : 'unknown',
+        statusText: kaggle?.health === 'ready' ? '已就绪' : kaggleSummary(kaggle),
+        subtitle: kaggleSummary(kaggle),
       })
     return buildHostEntries({
       cloud,
@@ -359,6 +386,8 @@ export function useHostEntries(): HostEntry[] {
     })
   }, [
     hasModal,
+    hasKaggle,
+    kaggle,
     modal,
     hasColab,
     colab,

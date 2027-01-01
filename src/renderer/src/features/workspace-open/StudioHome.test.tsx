@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
+import { changeFixture } from '../remote-session/project-change-fixture'
 import * as React from 'react'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import * as remoteCommand from '../remote-session/remote-session-command'
-import { useRemotePlanSaves } from './remote-plan'
 import { usePlanDrafts } from '../project-home/plan-draft'
 import type { HubOverview } from '@shared/project-hub'
 import { buildResearch } from '../project-hub/research-model'
@@ -36,7 +36,6 @@ afterEach(async () => {
   document.body.replaceChildren()
   useCodexHostSessionStore.setState({ links: {}, fileRevisions: {} })
   useRemoteHomes.setState({ drafts: {} })
-  useRemotePlanSaves.setState({ saves: {} })
   vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
@@ -73,7 +72,12 @@ async function mount(ref = host) {
     createSession: vi.fn(),
     readSession: vi.fn(async () => ({ success: false })),
   }
-  vi.stubGlobal('cclinkStudio', { remote, workspaceState, codexHostWorkspace: api })
+  vi.stubGlobal('cclinkStudio', {
+    projectChange: changeFixture(() => file),
+    remote,
+    workspaceState,
+    codexHostWorkspace: api,
+  })
   const el = document.createElement('div')
   root = createRoot(el)
   async function show(workspace = ref) {

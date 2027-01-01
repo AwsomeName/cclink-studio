@@ -57,7 +57,7 @@ export function createModalRuntime(runtime: CclinkStudioRuntimeState): RuntimeSe
             isTrusted: guard.isTrusted.bind(guard),
             ipcRegistrations: registrations,
           },
-          (_event, input) => service.request(input, input.workspaceId),
+          (_event, input) => service.request(input),
         )
       } catch {
         await stop()

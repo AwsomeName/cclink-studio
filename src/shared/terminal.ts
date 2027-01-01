@@ -87,7 +87,7 @@ export interface TerminalRuntimeRef {
   hostId?: string
 }
 
-/** All Studio PTYs start at the bound root. Shell navigation never changes this origin. */
+/** All Studio PTYs retain their bound root. Shell navigation never changes this origin. */
 export function terminalRuntimeMatchesWorkspace(runtime: TerminalRuntimeRef): boolean {
   const ref = runtime.workspaceRef
   if (ref.kind === 'remote')
@@ -154,6 +154,13 @@ export interface TerminalCommandConfirmationRequest {
 }
 
 export type TerminalExecutionEvent =
+  | {
+      kind: 'shell'
+      sessionId: string
+      timestamp: number
+      cwd?: string
+      command?: string
+    }
   | {
       kind: 'started'
       sessionId: string
@@ -255,6 +262,7 @@ export function terminalExecutionLine(event: TerminalExecutionEvent) {
 }
 
 export interface TerminalTabRef {
+  resumedFromSessionId?: string
   codeBlockSource?: TerminalCodeBlockSource
   runtime: TerminalRuntimeRef
   permissionPolicy: TerminalPermissionPolicy

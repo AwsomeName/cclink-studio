@@ -6,8 +6,9 @@
 //   pnpm exec electron-vite build --outDir .cache/diary-build && node scripts/project-sync-smoke.mjs
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdir, readFile, truncate, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, truncate, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { promisify } from 'node:util'
 import { makeHome, makeRoot } from './diary-acceptance-lib.mjs'
 
@@ -59,13 +60,14 @@ async function openAt(session, path) {
 /** GitHub stub + Git redirect inside one app's main process, then a saved account. */
 async function connectGitHub(session) {
   await session.app.evaluate(
-    ({ app }, { bare, url }) => {
+    (_electron, { bare, url }) => {
       const json = (status, body) =>
         new Response(JSON.stringify(body), {
           status,
           headers: { 'content-type': 'application/json' },
         })
       const repo = {
+        id: 201,
         name: 'woniu-company',
         full_name: 'tester/woniu-company',
         clone_url: url,
@@ -80,7 +82,7 @@ async function connectGitHub(session) {
         if (!u.startsWith('https://api.github.com')) return realFetch(input, init)
         const path = u.slice('https://api.github.com'.length)
         const method = init?.method ?? 'GET'
-        if (path === '/user') return json(200, { login: 'tester' })
+        if (path === '/user') return json(200, { id: 101, login: 'tester' })
         if (path === '/repos/tester/woniu-company')
           return json(200, { ...repo, private: globalThis.__repoPrivate })
         if (path.startsWith('/repos/')) return json(404, { message: 'Not Found' })
@@ -90,13 +92,18 @@ async function connectGitHub(session) {
       }
       const childProcess = process.mainModule.require('node:child_process')
       const realExecFile = childProcess.execFile
-      childProcess.execFile = (file, args, ...rest) =>
-        realExecFile(
-          file,
-          Array.isArray(args) ? args.map((a) => (a === url ? bare : a)) : args,
-          ...rest,
-        )
-      void app
+      const remotes = { [url]: bare }
+      childProcess.execFile = (file, args, ...rest) => {
+        // Redirect transport only. Keep the real HTTPS origin in the isolated Git config.
+        const remote = Array.isArray(args) && args.find((arg) => Object.hasOwn(remotes, arg))
+        if (remote && args.some((arg) => ['clone', 'fetch', 'push', 'ls-remote'].includes(arg)))
+          return realExecFile(
+            file,
+            ['-c', `url.${remotes[remote]}.insteadOf=${remote}`, ...args],
+            ...rest,
+          )
+        return realExecFile(file, args, ...rest)
+      }
     },
     { bare, url: REPO_URL },
   )
@@ -106,8 +113,8 @@ async function connectGitHub(session) {
   assert(saved.success, JSON.stringify(saved))
 }
 
-const A = await makeHome(root, 'mac-a')
-const B = await makeHome(root, 'mac-b')
+const A = await makeHome(root, 'mac-a', { browserAutomationMode: 'legacy-cdp' })
+const B = await makeHome(root, 'mac-b', { browserAutomationMode: 'legacy-cdp' })
 try {
   // Mac A: a company project with ordinary files, a likely secret and a too-large video.
   const projectA = await companyProject(A.home, '蜗牛眼镜')
@@ -141,8 +148,26 @@ try {
     projectA,
   )
   assert(created.success !== false, JSON.stringify(created).slice(0, 300))
-  const card = page.locator('section[aria-label="同步"]').first()
-  await card.getByRole('button', { name: '设置同步' }).click()
+  const dbPath = join(projectA, '.cclink-studio/company-workspace/company.sqlite')
+  const db = new DatabaseSync(dbPath)
+  try {
+    db.exec('DROP TABLE decisions; DROP TABLE pinned_dashboards; PRAGMA user_version=2;')
+  } finally {
+    db.close()
+  }
+  const version = () => {
+    const check = new DatabaseSync(dbPath, { readOnly: true })
+    try {
+      return check.prepare('PRAGMA user_version').get().user_version
+    } finally {
+      check.close()
+    }
+  }
+  await page.getByRole('button', { name: '设置同步', exact: true }).click()
+  const choice = page.getByRole('region', { name: '这个项目要同步吗' })
+  await choice.getByRole('radio', { name: /在 GitHub 新建私有仓库/ }).check()
+  await choice.getByLabel('GitHub 仓库名').fill('woniu-company')
+  await choice.getByRole('button', { name: '下一步：看会上传什么' }).click()
   const panel = page.getByRole('region', { name: '项目同步' })
   await panel.getByText('第一次会上传什么').waitFor()
   await panel.getByText('演示视频.mov').waitFor()
@@ -153,8 +178,18 @@ try {
   )
   await panel.getByLabel('GitHub 仓库名').fill('woniu-company')
   await page.screenshot({ path: join(shots, 'a-setup.png') })
+  await panel
+    .locator('.project-sync-company li')
+    .filter({ hasText: '客户与售后' })
+    .getByText('1', { exact: true })
+    .waitFor()
+  assert.equal(version(), 2, 'preview must not upgrade the company database')
   await panel.getByRole('button', { name: '保存并同步' }).click()
-  await panel.getByText('同步位置').waitFor({ timeout: 60000 })
+  await panel
+    .locator('.workspace-settings-badge')
+    .filter({ hasText: /^已同步 ·/ })
+    .waitFor({ timeout: 60000 })
+  assert.equal(version(), 4, 'sync must upgrade the company database')
   await page.waitForFunction(() =>
     document.querySelector('.project-sync-status')?.textContent?.includes('已同步'),
   )
@@ -168,16 +203,18 @@ try {
   ])
   const caseFiles = uploaded.filter((p) => p.includes('/records/company/customer_cases/'))
   assert.equal(caseFiles.length, 1, uploaded.join('\n'))
+  assert.equal(JSON.parse(await git(['show', 'main:' + caseFiles[0]])).row.customer, '周先生')
   assert(!uploaded.some((p) => p.endsWith('.sqlite')), 'no database file uploaded')
   console.log(
-    'PASS Mac A: set up in 项目设置 › 同步 (from the home card); uploaded 3 files + the customer case only',
+    'PASS Mac A: V2 read-only preview, upgraded to V4 in 项目设置 › 远程与同步 (from the home card); uploaded 3 files + the customer case only',
   )
   await page.locator('[data-home-tab]').click()
 
   // Mac B: download from 「从 GitHub 下载项目」 and open it.
   const pageB = await B.launch()
   await connectGitHub(B)
-  await pageB.getByRole('button', { name: '关闭首次使用' }).click()
+  const welcome = pageB.getByRole('button', { name: '关闭首次使用' })
+  if (await welcome.isVisible()) await welcome.click()
   await pageB.getByRole('button', { name: '新建或打开项目' }).click()
   await pageB.getByRole('button', { name: /从 GitHub 下载项目/ }).click()
   const download = pageB.getByRole('region', { name: '从 GitHub 下载项目' })
@@ -215,6 +252,8 @@ try {
     document.querySelector('.project-sync-panel')?.textContent?.includes('上传 1 个'),
   )
   await pageB.locator('[data-home-tab]').click()
+  const companySync = page.locator('.company-sync-label')
+  if ((await companySync.getAttribute('aria-expanded')) === 'false') await companySync.click()
   await page.locator('section[aria-label="同步"]').getByRole('button', { name: '立即同步' }).click()
   await page.waitForFunction(() =>
     document.querySelector('section[aria-label="同步"]')?.textContent?.includes('收到 1 个文件'),
@@ -247,6 +286,7 @@ try {
 
   await B.close()
   await A.close()
+  await rm(root, { recursive: true, force: true })
   console.log('PASS project sync smoke')
 } catch (e) {
   await B.fail(e).catch(() => {})

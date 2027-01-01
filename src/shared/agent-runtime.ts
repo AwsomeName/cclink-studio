@@ -74,6 +74,20 @@ export function supportsContextUsageReporting(binding?: AgentRuntimeBinding | nu
   )
 }
 
+export function supportsLocalPromptSuggestion(binding?: AgentRuntimeBinding | null): boolean {
+  return (
+    binding?.kind === 'claude-local' ||
+    binding?.kind === 'claude-code' ||
+    binding?.kind === 'codex' ||
+    isAgy(binding)
+  )
+}
+
+export function promptSuggestionRuntimeKey(binding?: AgentRuntimeBinding | null): string {
+  if (!binding) return DEFAULT_AGENT_RUNTIME_BINDING.kind
+  return binding.kind === 'acp' ? binding.implementationId : binding.kind
+}
+
 export function normalizeAgentRuntimeBinding(value: unknown): AgentRuntimeBinding {
   if (!value || typeof value !== 'object') return DEFAULT_AGENT_RUNTIME_BINDING
   const candidate = value as { kind?: unknown; implementationId?: unknown; selection?: unknown }

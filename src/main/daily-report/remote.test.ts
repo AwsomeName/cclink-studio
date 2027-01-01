@@ -1,3 +1,4 @@
+import { ProjectFiles } from '../fs/project-files'
 import * as transport from './transport'
 import { afterEach, expect, it, vi } from 'vitest'
 import { decodeReportFile, github, remoteReport } from './remote'
@@ -15,7 +16,7 @@ const config = { version: 1 as const, enabled: true, repo: 'org/hub', projectId:
 const signal = new AbortController().signal
 function host(overrides: Record<string, unknown> = {}) {
   const cc = {
-    getStatus: async () => ({ state: 'online' }),
+    getStatus: async () => ({ ref, state: 'online' }),
     createSession: vi.fn(async () => ({ id: 's' })),
     sendAgentMessage: vi.fn(async () => ({ success: true })),
     listSessions: async () => [{ id: 's', status: 'idle' }],
@@ -27,6 +28,10 @@ function host(overrides: Record<string, unknown> = {}) {
     credentialService: { resolveCredential: () => ({ token: 'fixture' }) },
     cclinkRemoteService: cc,
   } as unknown as CclinkStudioRuntimeState
+  runtime.projectFiles = new ProjectFiles(runtime.fileService!, {
+    provider: () => runtime.cclinkRemoteService,
+    accountId: () => runtime.cclinkAuthService?.currentSession().user?.id ?? 'fixture',
+  })
   return { cc, runtime }
 }
 function api(data: unknown) {
@@ -61,12 +66,47 @@ it('distinguishes an unbound project from unsupported files and offline hosts', 
   await expect(read('unsupported', 'file')).rejects.toThrow('文件接口不可用')
   await expect(read('offline', 'transport')).rejects.toThrow('等待主机上线')
 })
+it.each([
+  { success: false, error: 'network: ENOENT' },
+  {
+    success: true,
+    file: { path: '/project/.cclink-studio/daily-report.json', complete: false, content: '{}' },
+  },
+  {
+    success: true,
+    file: { path: '/other/.cclink-studio/daily-report.json', complete: true, content: '{}' },
+  },
+])('never treats ambiguous or partial config reads as an unbound project', async (result) => {
+  const { runtime } = host({ readFile: async () => result })
+  await expect(remoteReport(runtime, ref, { action: 'read' }, signal)).rejects.toThrow()
+})
+it('drops a report configuration when the account changes during read', async () => {
+  let id = 'first'
+  const { runtime } = host({
+    readFile: async () => {
+      id = 'second'
+      return {
+        success: true,
+        file: {
+          path: '/project/.cclink-studio/daily-report.json',
+          complete: true,
+          content: JSON.stringify(config),
+        },
+      }
+    },
+  })
+  Object.assign(runtime, { cclinkAuthService: { currentSession: () => ({ user: { id } }) } })
+  await expect(remoteReport(runtime, ref, { action: 'read' }, signal)).rejects.toMatchObject({
+    code: 'stale',
+  })
+})
 it('matches via read-only origin and Studio credentials without starting an agent', async () => {
   api({ projects: [{ id: 'app', repo: 'org/app' }] })
   const { cc, runtime } = host({
     readFile: async () => ({
       success: true,
       file: {
+        path: '/project/.git/config',
         complete: true,
         content:
           '[remote "origin"]\n url = git@github.com:org/app.git\n[remote "upstream"]\n url = git@github.com:other/app.git',
@@ -606,5 +646,118 @@ it.each([true, false])(
       await expect(githubTransport('fixture', signal)('repos/org/old')).rejects.toThrow('301')
     }
     expect(api.mock.calls.some(([url]) => url.includes('other.invalid'))).toBe(false)
+  },
+)
+
+it.each(['status', 'read'])(
+  'keeps a scheduled read alive when switching during %s',
+  async (phase) => {
+    let generation = 1
+    const switchProject = () => {
+      generation++
+      runtime.projectFiles!.reset()
+    }
+    const { runtime } = host({
+      getStatus: async () => {
+        if (phase === 'status') switchProject()
+        return { ref, state: 'online' }
+      },
+      readFile: async ({ path }: { path: string }) => {
+        if (phase === 'read') switchProject()
+        return { success: true, file: { path, complete: true, content: JSON.stringify(config) } }
+      },
+    })
+    runtime.projectFiles!.options!.activation = () => ({
+      generation,
+      ref: { kind: 'local', path: '/foreground-' + generation },
+    })
+    await expect(remoteReport(runtime, ref, { action: 'read' }, signal)).resolves.toEqual({
+      config,
+    })
+  },
+)
+
+it.each(['disconnect', 'cancel', 'shutdown', 'account', 'project', 'success'])(
+  'scopes background status, read and cleanup together on %s',
+  async (reason) => {
+    const controller = new AbortController()
+    let finish!: () => void
+    const target = { ...ref }
+    const readFile = vi.fn(async ({ path }: { path: string }) => ({
+      success: true,
+      file: { path, complete: true, content: JSON.stringify(config) },
+    }))
+    const { runtime } = host({
+      getStatus: () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ ref: target, state: 'online' })
+        }),
+      readFile,
+    })
+    const files = runtime.projectFiles!
+    const task = remoteReport(runtime, target, { action: 'read' }, controller.signal)
+    const cancel = Error('caller stopped')
+    if (reason === 'account') files.options!.accountId = () => 'other'
+    if (reason === 'project') target.workspaceId = 'other'
+    if (reason === 'cancel') controller.abort(cancel)
+    if (reason === 'shutdown') files.dispose()
+    if (reason !== 'success') files.notify(() => true, true)
+    else files.notify((candidate) => candidate.endpointId !== ref.endpointId, true)
+    finish()
+    if (reason === 'success') await expect(task).resolves.toEqual({ config })
+    else if (reason === 'cancel') await expect(task).rejects.toBe(cancel)
+    else if (reason === 'shutdown') await expect(task).rejects.toMatchObject({ name: 'AbortError' })
+    else if (reason === 'disconnect') await expect(task).rejects.toMatchObject({ kind: 'offline' })
+    else await expect(task).rejects.toMatchObject({ code: 'stale' })
+    expect(readFile).toHaveBeenCalledTimes(reason === 'success' ? 1 : 0)
+    const matches = vi.fn(() => true)
+    files.notify(matches, true)
+    expect(matches).not.toHaveBeenCalled()
+  },
+)
+
+it('releases a match blocked on status even when the provider ignores disconnect', async () => {
+  let finish!: () => void
+  const readFile = vi.fn()
+  const { runtime } = host({
+    getStatus: () =>
+      new Promise((resolve) => {
+        finish = () => resolve({ ref, state: 'online' })
+      }),
+    readFile,
+  })
+  const task = remoteReport(runtime, ref, { action: 'match' }, signal).catch((e) => e)
+  runtime.projectFiles!.notify(() => true, true)
+  try {
+    expect(
+      await Promise.race([task, new Promise((resolve) => setImmediate(resolve))]),
+    ).toMatchObject({ kind: 'offline' })
+  } finally {
+    finish()
+    await task
+  }
+  expect(readFile).not.toHaveBeenCalled()
+})
+
+it.each(['online', 'offline', 'error'] as const)(
+  'allows the wake connection to reach %s before deciding whether to read',
+  async (state) => {
+    const readFile = vi.fn(async ({ path }: { path: string }) => ({
+      success: true,
+      file: { path, complete: true, content: JSON.stringify(config) },
+    }))
+    const { runtime } = host({
+      readFile,
+      connect: async () => {
+        status('connecting')
+        status(state)
+      },
+    })
+    const status = (value: 'connecting' | typeof state) =>
+      runtime.projectFiles!.notifyConnection((r) => r.transport === 'cclink', value)
+    const task = remoteReport(runtime, ref, { action: 'read', wake: true }, signal)
+    if (state === 'online') await expect(task).resolves.toEqual({ config })
+    else await expect(task).rejects.toMatchObject({ kind: 'offline' })
+    expect(readFile).toHaveBeenCalledTimes(state === 'online' ? 1 : 0)
   },
 )

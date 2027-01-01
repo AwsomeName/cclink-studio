@@ -1,3 +1,8 @@
+import { remoteStorageKey } from '../remote-session/project-session-bindings'
+import type { ProjectRef } from '@shared/workspace-ref'
+export function productCacheKey(ref: ProjectRef, account?: string) {
+  return ref.kind === 'local' ? ref.path : remoteStorageKey(ref, 'app-development', account)
+}
 import type { ProductSnapshot } from '@shared/app-development'
 
 export interface CachedProduct {

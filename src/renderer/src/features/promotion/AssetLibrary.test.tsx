@@ -26,16 +26,11 @@ import {
 import { localWorkspaceRef } from '@shared/workspace-ref'
 import { useTabStore, useUIStore, useWorkspaceStore } from '../../stores'
 import { useProjectNavigationScope } from '../workspace-open/use-project-navigation-scope'
+import { activatePromotion, revealPromotionChat } from './promotion-navigation'
 import { promotionPanel } from './promotion-stages'
 import { PromotionSidebar } from './PromotionSidebar'
 import { PromotionInfoTab } from './PromotionInfoTab'
-import {
-  assetProjection,
-  activateAssets,
-  revealAssetsChat,
-  takeTopicSource,
-  topicSourceEvent,
-} from './asset-library'
+import { assetProjection, takeTopicSource, topicSourceEvent } from './asset-library'
 
 vi.mock('../../components/workbench/PdfPreview', () => ({ PdfPreview: () => <div data-pdf /> }))
 const readTextDocument = vi.fn()
@@ -225,7 +220,7 @@ it('has no mount side effects on tabs, creates from empty, validates names and r
   await mount()
   expect(find('.pa-main')).toBeNull()
   expect(useTabStore.getState().tabs).toHaveLength(0)
-  await act(async () => activateAssets(workspace))
+  await act(async () => activatePromotion(workspace, 'assets'))
   expect(find('.pa-empty').textContent).toContain('拖入')
   await click('.pa-side [aria-label="新建目录"]')
   await fill('.pa-side form input', '../escape')
@@ -243,7 +238,7 @@ it('has no mount side effects on tabs, creates from empty, validates names and r
 
 it('treats a drop only as a picker hint and imports confirmed paths at the root', async () => {
   await mount()
-  await act(async () => activateAssets(workspace))
+  await act(async () => activatePromotion(workspace, 'assets'))
   const drop = async () =>
     act(async () => {
       const event = new Event('drop', { bubbles: true, cancelable: true })
@@ -299,7 +294,7 @@ it('keeps Markdown drafts by path, preserves original hashes on conflict and iso
         generation: s.generation + 1,
         settingsSnapshot: { ...s.settingsSnapshot!, workspacePath: path },
       }))
-      activateAssets(ref)
+      activatePromotion(ref, 'assets')
     })
   await activate('/other')
   await choose('功能说明.md')
@@ -314,7 +309,7 @@ it('keeps Markdown drafts by path, preserves original hashes on conflict and iso
 
 it('reveals chat only on explicit entry and resumes a left binding without rebinding on file clicks', async () => {
   const ordinary = createProjectConversation(workspace)
-  activateAssets(workspace)
+  activatePromotion(workspace, 'assets')
   const tabId = useTabStore.getState().activeTabId!
   const hide = () => {
     useTabStore.getState().setTabLayout(tabId, 'focus')
@@ -329,7 +324,7 @@ it('reveals chat only on explicit entry and resumes a left binding without rebin
   expect(useBoundTab.getState()?.phase).toBe('left')
   await choose('流程.gif')
   expect(useBoundTab.getState()?.phase).toBe('left')
-  await act(async () => activateAssets(workspace))
+  await act(async () => activatePromotion(workspace, 'assets'))
   await vi.waitFor(() => expect(useBoundTab.getState()?.phase).toBe('ready'))
   expect(useAgentStore.getState().activeConversationId).toBe(useBoundTab.getState()?.conversationId)
   const check = () => {
@@ -352,7 +347,7 @@ it('reveals chat only on explicit entry and resumes a left binding without rebin
   })
   await act(async () => {
     useTabStore.getState().activateTab(tabId)
-    revealAssetsChat(tabId)
+    revealPromotionChat(tabId)
   })
   check()
 })

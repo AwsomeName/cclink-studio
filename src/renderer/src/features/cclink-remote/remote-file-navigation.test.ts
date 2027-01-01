@@ -120,3 +120,15 @@ it('does not report a successful file open for the workspace directory itself', 
   expect(openRemoteFile(workspaceRef, '.')).toBe(false)
   expect(useTabStore.getState().tabs).toHaveLength(0)
 })
+
+it('keeps ordinary writable files separate from view-only node documents', () => {
+  const path = 'product/f/node.yaml'
+  openRemoteFile(workspaceRef, path)
+  const original = useTabStore.getState().activeTabId
+  openRemoteFile(workspaceRef, path, { viewOnly: true })
+  const viewer = useTabStore.getState().activeTabId
+  expect(viewer).not.toBe(original)
+  openRemoteFile(workspaceRef, path)
+  expect(useTabStore.getState().activeTabId).toBe(original)
+  expect(useTabStore.getState().tabs.find((t) => t.id === viewer)?.remoteFile?.viewOnly).toBe(true)
+})

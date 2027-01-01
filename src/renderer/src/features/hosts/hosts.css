@@ -448,22 +448,6 @@
   color: light-dark(#8a5a00, #e0b35a);
 }
 
-.hosts-tab-new {
-  flex: none;
-  margin: auto 4px;
-}
-.hosts-tab-background {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 205px;
-  align-self: center;
-  padding: 0 10px;
-  color: var(--text-secondary);
-  font-size: 11px;
-  white-space: nowrap;
-}
-
 .fixed-space-dialog.hosts-dialog {
   width: min(560px, 100%);
 }

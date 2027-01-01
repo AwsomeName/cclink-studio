@@ -1,12 +1,9 @@
+import { projectView } from '@shared/project-view'
 import { WritingSidebar } from '../../features/writing/WritingSidebar'
 import { DashboardPanel } from '../../features/company-workspace/DashboardPanel'
 import { FrontendSidebar, BackendSidebar } from '../../features/hosting/HostingSidebar'
 import { promotionPanel } from '../../features/promotion/promotion-stages'
-import {
-  runProjectCommand,
-  useActiveLocalRoot,
-  useTerminalReason,
-} from '../../features/workspace-open/project-tools'
+import { useActiveLocalRoot } from '../../features/workspace-open/project-tools'
 import { DesignLibrary } from '../../features/cad/product-design/DesignView'
 
 import {
@@ -23,8 +20,6 @@ import {
   isContextMenuKeyboardEvent,
   isNativeEditableInputTarget,
 } from '../../features/context-actions/context-menu-trigger'
-import type { TerminalStatus } from '@shared/terminal'
-import type { TerminalSessionSnapshot } from '@shared/ipc/terminal'
 import type { BrowserHistoryEntry } from '@shared/ipc/browser'
 import type { WorkspaceRef } from '../../../../shared/workspace-ref'
 import {
@@ -32,7 +27,7 @@ import {
   workspaceRefKey,
   workspaceRefLabel,
 } from '../../../../shared/workspace-ref'
-import { IconBookmark, IconProjects, IconPlus, IconTerminal } from '../common/Icons'
+import { IconBookmark, IconProjects, IconPlus } from '../common/Icons'
 import { BrowserFavicon } from '../common/BrowserFavicon'
 import type { ActivityPanel } from '../../types'
 import { FileTree } from './FileTree'
@@ -41,11 +36,8 @@ import { WebAffairsSidebar } from '../../features/web-affairs/WebAffairsSidebar'
 import { PromotionSidebar } from '../../features/promotion/PromotionSidebar'
 import { BoardSidebar } from '../../features/hardware/BoardSidebar'
 import { DataSourcesPanel } from '../data-sources/DataSourcesPanel'
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import {
-  buildTerminalRecordTabDraft,
-  buildTerminalTabDraftFromSession,
-} from '../../utils/terminal-tab'
+import { useCallback, useEffect, useMemo } from 'react'
+import { TerminalSidebarView } from '../../features/terminal/TerminalSidebarView'
 import { activateOrFocusTab } from '../../utils/activate-or-focus-tab'
 import {
   findOrdinaryBrowserTabByUrl,
@@ -107,7 +99,7 @@ function getSidebarTitle(
     case 'production':
       return '硬件生产'
     case 'terminal':
-      return '终端记录'
+      return '终端'
     case 'operations':
       return '网站与账号'
     case 'affairs':
@@ -139,7 +131,6 @@ export function Sidebar(): React.ReactElement {
   const workspacePath = useActiveLocalRoot()
   const activeWorkspaceRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const openTab = useTabStore((s) => s.openTab)
-  const terminalReason = useTerminalReason()
   const promotion = promotionPanel(activePanel)
   const sidebarTitle =
     promotion?.name ?? getSidebarTitle(activePanel, activeWorkspaceRef, workspacePath)
@@ -199,10 +190,15 @@ export function Sidebar(): React.ReactElement {
         />
       </div>
     )
-  if (workMode?.panel === 'product-shape' && workspacePath)
+  if (
+    activePanel === 'product-shape' &&
+    activeWorkspaceRef.kind !== 'global' &&
+    projectView(activeWorkspaceRef, 'product-design').supported &&
+    (workspacePath || activeWorkspaceRef.kind === 'remote')
+  )
     return (
       <div className="sidebar" style={{ width: sidebarWidth, minWidth: sidebarWidth }}>
-        <DesignLibrary key={workspacePath} root={workspacePath} />
+        <DesignLibrary key={workspaceRefKey(activeWorkspaceRef)} project={activeWorkspaceRef} />
       </div>
     )
   if (activePanel === 'custom-capability' && activeWorkspaceRef.kind !== 'global')
@@ -264,18 +260,6 @@ export function Sidebar(): React.ReactElement {
               aria-label="新建网页"
               title="新建网页"
               onClick={() => void openDefaultBrowserTab(activeWorkspaceRef)}
-            >
-              <IconPlus size={14} />
-            </button>
-          )}
-          {activePanel === 'terminal' && (
-            <button
-              className="sidebar-header-action"
-              type="button"
-              onClick={() => void runProjectCommand('terminal.newTab')}
-              disabled={!!terminalReason}
-              title={terminalReason ?? '新建 Terminal'}
-              aria-label="新建 Terminal"
             >
               <IconPlus size={14} />
             </button>
@@ -377,7 +361,12 @@ function ProjectSidebarContent({
         <ProductionSidebarView workspaceRef={activeWorkspaceRef} workspacePath={workspacePath} />
       )}
 
-      {activePanel === 'terminal' && <TerminalSidebarView workspaceRef={activeWorkspaceRef} />}
+      {activePanel === 'terminal' && (
+        <TerminalSidebarView
+          key={workspaceRefKey(activeWorkspaceRef)}
+          workspaceRef={activeWorkspaceRef}
+        />
+      )}
 
       {activePanel === 'operations' && (
         <OperationsSidebarView workspaceRef={activeWorkspaceRef} workspacePath={workspacePath} />
@@ -662,172 +651,6 @@ function VideoCreationSidebarView({
     <div className="project-panel-empty project-files-empty">
       视频工程需要保存在本地工作空间。请先打开本地工作空间。
     </div>
-  )
-}
-
-const TERMINAL_STATUS_LABEL: Record<TerminalStatus, string> = {
-  idle: '未启动',
-  starting: '启动中',
-  running: '运行中',
-  blocked: '等待确认',
-  exited: '已退出',
-  error: '异常',
-}
-
-function formatTerminalTime(timestamp: number): string {
-  if (!Number.isFinite(timestamp)) return '未知时间'
-  return new Date(timestamp).toLocaleString('zh-CN', {
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  })
-}
-
-function getTerminalTabWorkspaceKey(
-  tab: ReturnType<typeof useTabStore.getState>['tabs'][number],
-): string | null {
-  return workspaceRefKey(tab.terminal?.runtime.workspaceRef ?? { kind: 'global' })
-}
-
-function TerminalSidebarView({ workspaceRef }: { workspaceRef: WorkspaceRef }): React.ReactElement {
-  const tabs = useTabStore((s) => s.tabs)
-  const openTab = useTabStore((s) => s.openTab)
-  const activateTab = useTabStore((s) => s.activateTab)
-  const [sessions, setSessions] = useState<TerminalSessionSnapshot[]>([])
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const workspaceKey = workspaceRefKey(workspaceRef)
-
-  const terminalTabs = useMemo(
-    () =>
-      tabs.filter(
-        (tab) =>
-          tab.type === 'terminal' &&
-          tab.terminal &&
-          getTerminalTabWorkspaceKey(tab) === workspaceKey,
-      ),
-    [tabs, workspaceKey],
-  )
-
-  const terminalSessionIds = useMemo(
-    () => new Set(terminalTabs.map((tab) => tab.terminal?.sessionId).filter(Boolean)),
-    [terminalTabs],
-  )
-
-  const recoverableSessions = useMemo(
-    () =>
-      sessions.filter(
-        (session) =>
-          workspaceRefKey(session.runtime.workspaceRef) === workspaceKey &&
-          session.attachable &&
-          !terminalSessionIds.has(session.sessionId),
-      ),
-    [sessions, terminalSessionIds, workspaceKey],
-  )
-
-  const recordSessions = useMemo(
-    () =>
-      sessions
-        .filter(
-          (session) =>
-            workspaceRefKey(session.runtime.workspaceRef) === workspaceKey &&
-            !session.attachable &&
-            !terminalSessionIds.has(session.sessionId),
-        )
-        .slice(0, 12),
-    [sessions, terminalSessionIds, workspaceKey],
-  )
-
-  const refreshTerminalInfo = useCallback(async (): Promise<void> => {
-    setLoading(true)
-    setError(null)
-    try {
-      const nextSessions = await window.cclinkStudio.terminal.listSessions()
-      setSessions(nextSessions)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '加载 Terminal 信息失败')
-    } finally {
-      setLoading(false)
-    }
-  }, [workspaceKey])
-
-  useEffect(() => {
-    void refreshTerminalInfo()
-  }, [refreshTerminalInfo, terminalTabs.length])
-
-  const openRecoverableSession = (session: TerminalSessionSnapshot): void => {
-    const existing = tabs.find((tab) => tab.terminal?.sessionId === session.sessionId)
-    if (existing) {
-      activateTab(existing.id)
-      return
-    }
-    openTab(buildTerminalTabDraftFromSession(session))
-  }
-
-  const openRecordSession = (session: TerminalSessionSnapshot): void => {
-    openTab(buildTerminalRecordTabDraft(session))
-  }
-
-  return (
-    <>
-      {recoverableSessions.length > 0 && (
-        <div className="sidebar-section">
-          {recoverableSessions.map((session) => (
-            <button
-              key={session.sessionId}
-              className={`project-panel-row terminal-sidebar-session status-${session.status}`}
-              onClick={() => openRecoverableSession(session)}
-              title="恢复这个 Terminal session"
-            >
-              <IconTerminal size={14} />
-              <span className="project-panel-row-main">
-                <span className="project-panel-row-title">
-                  恢复 · {TERMINAL_STATUS_LABEL[session.status]}
-                </span>
-                <span className="project-panel-row-meta">
-                  {session.runtime.cwd ?? '默认目录'} · {formatTerminalTime(session.updatedAt)}
-                </span>
-              </span>
-            </button>
-          ))}
-        </div>
-      )}
-
-      <div className="sidebar-section">
-        {error ? (
-          <div className="project-panel-empty terminal-sidebar-error">{error}</div>
-        ) : loading && sessions.length === 0 ? (
-          <div className="project-panel-empty">正在加载终端记录…</div>
-        ) : recordSessions.length === 0 ? (
-          <div className="project-panel-empty">暂无终端记录</div>
-        ) : (
-          recordSessions.map((session) => (
-            <button
-              key={session.sessionId}
-              className="project-panel-row muted terminal-sidebar-history"
-              onClick={() => openRecordSession(session)}
-              title="查看 Terminal 只读记录"
-            >
-              <IconTerminal size={14} />
-              <span className="project-panel-row-main">
-                <span className="project-panel-row-title">
-                  {session.detached ? '已关闭只读视图' : TERMINAL_STATUS_LABEL[session.status]} ·
-                  查看记录
-                </span>
-                <span className="project-panel-row-meta">
-                  {session.lastCommand ??
-                    session.errorMessage ??
-                    session.runtime.cwd ??
-                    session.sessionId}{' '}
-                  · {formatTerminalTime(session.updatedAt)}
-                </span>
-              </span>
-            </button>
-          ))
-        )}
-      </div>
-    </>
   )
 }
 

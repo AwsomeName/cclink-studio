@@ -67,7 +67,13 @@ export function RemoteDesktopTab({
     tab.workspaceRef?.kind === 'remote'
       ? tab.workspaceRef.endpointName || tab.workspaceRef.endpointId
       : (tab.desktopTarget?.hostName ?? '')
-  const scoped = hostIdFromScope(tab.tabScope) !== undefined
+  const manualSpace =
+    !hostKey && tab.tabScope
+      ? hostIdFromScope(tab.tabScope) !== undefined
+        ? ('hosts' as const)
+        : ('hub' as const)
+      : undefined
+  const scoped = !!manualSpace || hostIdFromScope(tab.tabScope) !== undefined
   const edited = useRef(false)
   const listId = useId()
   const [candidates, setCandidates] = useState<string[]>([])
@@ -327,7 +333,12 @@ export function RemoteDesktopTab({
       device =
         bound ??
         (await api().saveDevice({
-          id: deviceId || null,
+          // Changing a standalone form's address must not retarget a bound device or its credentials.
+          id:
+            !hostKey &&
+            (selected?.host.toLowerCase() !== host.trim().toLowerCase() || selected.port !== port)
+              ? null
+              : deviceId || null,
           name: name.trim() || host.trim(),
           host: host.trim(),
           port,
@@ -347,7 +358,7 @@ export function RemoteDesktopTab({
     const input = {
       sessionId,
       tabId: tab.id,
-      ...(scoped ? { hostKey } : {}),
+      ...(manualSpace ? { manualSpace } : scoped ? { hostKey } : {}),
       workspaceKey: getWorkspaceStateKey(),
       ownerKey: getWorkspaceStateOwnerKey(),
       deviceId: device.id,
@@ -615,6 +626,7 @@ export function RemoteDesktopTab({
         setFullscreen: (on) => controllerImpl.current?.setFullscreen(on),
         setPointerSize: (size) => controllerImpl.current?.setPointerSize?.(size),
         setDisplay: (display) => controllerImpl.current?.setDisplay?.(display),
+        currentSessionId: () => sessionRef.current ?? undefined,
         hostLookupFailed: () => setHostHint(lookupFailure),
         reconnect: () => controllerImpl.current?.reconnect(),
         disconnect: () => controllerImpl.current?.disconnect(),

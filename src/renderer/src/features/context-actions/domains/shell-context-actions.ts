@@ -1,4 +1,4 @@
-import { promotionStages } from '../../promotion/promotion-stages'
+import { promotionPanel, promotionStages } from '../../promotion/promotion-stages'
 import { refreshProjectTree } from '../../workspace-open/project-tools'
 import { toggleBrowserPanel } from '../../browser/toggle-browser-panel'
 import { workspaceRefLabel } from '@shared/workspace-ref'
@@ -15,7 +15,7 @@ import { useTabStore } from '../../../stores/tab-store'
 import { UI_DEFAULTS, useUIStore } from '../../../stores/ui-store'
 import { useAppPageStore } from '../../../stores/app-page-store'
 import { useUpdateStore } from '../../../stores/update-store'
-import { activateAssets } from '../../promotion/asset-library'
+import { activatePromotion } from '../../promotion/promotion-navigation'
 import { isStandardProject, useWorkspaceStore } from '../../../stores/workspace-store'
 import type { ActivityPanel } from '../../../types'
 import { newTerminal } from '../../../bootstrap/commands/terminal-navigation'
@@ -47,7 +47,7 @@ const ACTIVITY_LABELS: Record<string, string> = {
   files: '文件',
   browser: '浏览器',
   'data-sources': '数据源',
-  terminal: '终端记录',
+  terminal: '终端',
   operations: '网站与账号',
   'video-creation': '视频创作',
   production: '硬件生产',
@@ -233,9 +233,10 @@ export function createShellContextCommands(): Command[] {
         }
         const ui = useUIStore.getState()
         if (panel === 'browser') return toggleBrowserPanel()
-        if (panel === 'promotion-assets') {
+        const promotion = promotionPanel(panel)
+        if (promotion) {
           const ref = useWorkspaceStore.getState().activeWorkspaceRef
-          if (ref.kind !== 'global') return activateAssets(ref)
+          if (ref.kind !== 'global') return activatePromotion(ref, promotion.id)
         }
         if (ui.activePanel !== panel || !ui.sidebarVisible) ui.setActivePanel(panel)
       },

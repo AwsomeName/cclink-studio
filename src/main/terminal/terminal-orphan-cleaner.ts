@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import type { TerminalStatus } from '../../shared/terminal'
+import { isTerminalFinalStatus, type TerminalStatus } from '../../shared/terminal'
 import type { TerminalSessionRecord, TerminalSessionStore } from './terminal-session-store'
 
 const execFileAsync = promisify(execFile)
@@ -105,7 +105,10 @@ export async function cleanupTerminalOrphans(
 }
 
 function isPossiblyLiveSession(session: TerminalSessionRecord): boolean {
-  return Boolean(session.attachable || LIVE_TERMINAL_STATUSES.has(session.status))
+  return (
+    !isTerminalFinalStatus(session.status) &&
+    Boolean(session.attachable || LIVE_TERMINAL_STATUSES.has(session.status))
+  )
 }
 
 function normalizePid(processId: string | number | undefined): number | null {
@@ -125,6 +128,7 @@ async function markUnrecoverable(
   await store.patchSession({
     sessionId,
     status: 'exited',
+    endedByApp: true,
     attachable: false,
     exitedAt: timestamp,
     errorMessage: message,

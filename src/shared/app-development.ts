@@ -1,4 +1,20 @@
+import { projectRefSchema } from './ipc/remote-workspace-ref-schema'
 import { z } from 'zod'
+
+// Only the feature's own material. Do not descend into nested features or build artifacts.
+export const productDocumentFolders = new Map<string, RegExp | null>([
+  ['screens', /\.ya?ml$/i],
+  ['scenes', /\.ya?ml$/i],
+  ['mockups', /\.html$/i],
+  ['mockups/b', /\.html$/i],
+  ['rounds', /\.ya?ml$/i],
+  ['cases', /^index\.yaml$/],
+  ['runs', null],
+  ['runs/1-define', /^(review|redraw)\.json$/],
+  ['runs/2-develop', /^screens\.json$/],
+  ['runs/3-cases', /^authoring\.json$/],
+  ['runs/4-iterate', /^(screens|station)\.json$/],
+])
 
 const productPathSchema = z
   .string()
@@ -270,6 +286,9 @@ export const productScanSchema = productSnapshotSchema.extend({
   productRoot: z.literal('product'),
   scanSequence: z.number().int().positive(),
   mockupOrigin: z.string().optional(),
+  workspaceRef: projectRefSchema,
+  canReadBinary: z.boolean(),
+  documents: z.record(z.string(), z.array(productPathSchema)),
 })
 
 const treePath = productPathSchema.refine(
@@ -469,10 +488,13 @@ export const PRODUCT_CASE_UNASSIGNED = 'unassigned'
 export const productCaseSituationSchema = z.enum(PRODUCT_CASE_SITUATIONS)
 export const productCaseVerifySchema = z.enum(PRODUCT_CASE_VERIFY_TYPES)
 
-export const productCasesReadInputSchema = z.object({
-  workspacePath: z.string().min(1),
-  featurePath: productPathSchema,
-})
+export const productCasesReadInputSchema = z
+  .object({
+    workspaceRef: projectRefSchema,
+    featurePath: productPathSchema,
+    scanSequence: z.number().int().positive(),
+  })
+  .strict()
 
 export const productCaseItemSchema = z.object({
   testRound: testRoundSchema.optional(),
@@ -727,12 +749,14 @@ export const PRODUCT_ISSUE_STATES = [
   'WONTFIX',
 ] as const
 
-export const productIterateReadInputSchema = z.object({
-  workspacePath: z.string().min(1),
-  featurePath: productPathSchema,
-})
+export const productIterateReadInputSchema = productCasesReadInputSchema
 
-export const productRoundPreviewInputSchema = productIterateReadInputSchema
+export const productRoundPreviewInputSchema = z
+  .object({
+    workspacePath: z.string().min(1),
+    featurePath: productPathSchema,
+  })
+
   .extend({
     screenId: z.string().trim().min(1).max(200).optional(),
     issueId: z

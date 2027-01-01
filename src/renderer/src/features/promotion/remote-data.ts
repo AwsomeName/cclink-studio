@@ -1,3 +1,6 @@
+import { textDigest as digest } from '@shared/project-remote-read'
+import { remoteStorageKey } from '../remote-session/project-session-bindings'
+import { useCclinkStore } from '../../stores/cclink-store'
 import {
   assetKind,
   assetMetadataSchema,
@@ -13,6 +16,7 @@ import {
   mergeWritingTopics,
   writingFiles,
   writingIndexSchema,
+  type Manuscript,
   type WritingTarget,
   type WritingPacket,
   type WritingIndex,
@@ -23,10 +27,9 @@ import {
   isWorkspaceTargetCurrent,
 } from '../../stores/workspace-store'
 
-export async function digest(value: string) {
-  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))
-  return Array.from(new Uint8Array(bytes), (x) => x.toString(16).padStart(2, '0')).join('')
-}
+// Only the renderer's copy carries verification state. Never serialize it into the index.
+export type DisplayDraft = Manuscript & { finalPending?: true }
+
 function metadataRevision(entry: { size?: number; lastModified?: number }) {
   return 'meta:' + JSON.stringify([entry.size, entry.lastModified])
 }
@@ -36,8 +39,10 @@ const markedHashes = new WeakMap<
 >()
 export function remoteSource(ref: RemoteWorkspaceRef) {
   const target = { ...captureActiveWorkspaceTarget(), ref }
+  const identity = () => remoteStorageKey(ref, '', useCclinkStore.getState().session.user?.id)
+  const initial = identity()
   const check = () => {
-    if (!isWorkspaceTargetCurrent(target)) throw Error('远程项目已切换')
+    if (initial !== identity() || !isWorkspaceTargetCurrent(target)) throw Error('远程项目已切换')
   }
   const files = remoteFiles(ref, window.cclinkStudio.remote, check)
   const document = async (content: string) => ({ content, hash: await digest(content) })
@@ -160,7 +165,7 @@ export function remoteSource(ref: RemoteWorkspaceRef) {
         'writing-' + (await digest(JSON.stringify([workspaceRefKey(ref), ref.path, dir]))),
     }
   }
-  async function writing(open?: WritingTarget) {
+  async function writing(open?: WritingTarget, allowPendingOpen = false) {
     const raw = await files.optional(indexPath)
     const stored: WritingIndex =
       raw === null
@@ -170,14 +175,16 @@ export function remoteSource(ref: RemoteWorkspaceRef) {
       stored,
       (await files.optional(planPath)) ?? undefined,
     )
+    const drafts: DisplayDraft[] = structuredClone(stored.drafts)
     const index: WritingIndex = {
       topics: [...topics.values()],
       version: 1,
-      drafts: structuredClone(stored.drafts),
+      drafts,
     }
     const warnings = warning ? [warning] : []
     let opened: WritingPacket | undefined
-    for (const draft of index.drafts) {
+    let pendingOpen = false
+    for (const draft of drafts) {
       const match = open && manuscriptPath(draft) === manuscriptPath(open)
       if (!match && !draft.final) continue
       let content: WritingPacket
@@ -185,9 +192,10 @@ export function remoteSource(ref: RemoteWorkspaceRef) {
         content = await packet(draft)
       } catch (error) {
         check()
-        if (match) throw error
-        delete draft.final
-        warnings.push(manuscriptPath(draft) + ' 无法核对定稿：' + String(error))
+        if (match && (!allowPendingOpen || !draft.final)) throw error
+        if (match) pendingOpen = true
+        draft.finalPending = true
+        warnings.push(manuscriptPath(draft) + ' 定稿待核对：' + String(error))
         continue
       }
       if (match) opened = content
@@ -197,7 +205,7 @@ export function remoteSource(ref: RemoteWorkspaceRef) {
       )
         delete draft.final
     }
-    if (open && !opened) throw Error('稿件未登记，请刷新写稿索引')
+    if (open && !opened && !pendingOpen) throw Error('稿件未登记，请刷新写稿索引')
     check()
     return {
       stored,

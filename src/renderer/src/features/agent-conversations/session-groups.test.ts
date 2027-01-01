@@ -4,7 +4,6 @@ import {
   filterSessionGroups,
   handoffLineage,
   independentText,
-  opensByDefault,
   projectSessions,
   type SessionNode,
   type SessionRelation,
@@ -146,19 +145,6 @@ it('keeps actual depths and sorts L2 subtrees by their highest pin and latest ac
   expect(branch.children.map((child) => child.key)).toEqual(['l4', 'l3'])
   expect(group.pinOrder).toBe(3)
   expect(group.children.map((child) => child.depth)).toEqual([3, 2, 2, 1, 1, 1, 1])
-  expect(opensByDefault(branch)).toBe(true)
-  expect(opensByDefault(group)).toBe(true)
-})
-
-it('opens both ancestors for an active capped task even without a status badge', () => {
-  const [group] = projectSessions([
-    node('root'),
-    node('l2', by('root')),
-    node('l3', by('l2')),
-    node('l4', by('l3'), { active: true }),
-  ]).groups
-  expect(opensByDefault(group!)).toBe(true)
-  expect(opensByDefault(group!.branches[0]!)).toBe(true)
 })
 
 it('forces only the matching path open and retains original subtrees on parent-only matches', () => {
@@ -179,7 +165,6 @@ it('forces only the matching path open and retains original subtrees on parent-o
     expect(group.children.map((child) => child.key)).toEqual([id, 'l2'])
   }
   const branch = groups[0]!.branches[0]!
-  expect(opensByDefault(branch)).toBe(true)
   expect(match('l2')).toMatchObject({ open: true, branches: [{ open: false }] })
   expect(match('l2').branches[0]!.children).toBe(branch.children)
   expect(match('root').open).toBe(false)
@@ -291,8 +276,7 @@ it('sums up folded tasks by urgency, and a pinned task lifts its group', () => {
   expect(delegationSummary(children([null, '运行中', '待确认'])).text).toBe('1 待确认')
   expect(delegationSummary(children([null, '新完成'])).text).toBe('1 未读')
   expect(delegationSummary(children([null, null])).text).toBe('2 派生')
-  expect(opensByDefault({ children: children([null, '新完成']) })).toBe(false)
-  expect(opensByDefault({ children: children(['运行中']) })).toBe(true)
+  expect(delegationSummary(children(['运行中', '运行中', '新完成'])).text).toBe('2 运行中')
   const [first] = projectSessions([
     node('new', {}, { sortedAt: T + 9 }),
     node('root'),

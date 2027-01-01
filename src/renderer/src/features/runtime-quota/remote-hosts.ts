@@ -121,7 +121,9 @@ export function quotaHost(
     !reachable ||
     !!error ||
     !node.online ||
-    (node.observedAt ?? 0) < interruptedAt ||
+    // Route verification proves reachability only; the quota itself may never have been read.
+    node.observedAt === null ||
+    node.observedAt < interruptedAt ||
     (windows.length > 0 && windows.every((w) => isWindowStale(w, now)))
   const high = !stale && windows.some((w) => (w.usedPercent ?? 0) >= 90 && !isWindowStale(w, now))
   const manage = status === 'auth' && !busy

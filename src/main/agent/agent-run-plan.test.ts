@@ -168,7 +168,7 @@ describe('agent run plan truth table', () => {
       'chat terminal review attachment images interactive',
     ],
     ['远程工作区', CHAT, { workspaceRef: remote }, {}, 'chat terminal review images interactive'],
-    ['agy', CHAT, {}, { runtime: AGY_BINDING }, ALL.replace('suggestion ', '')],
+    ['agy', CHAT, {}, { runtime: AGY_BINDING }, ALL],
     ['OpenCode', CHAT, {}, { runtime: OPEN_CODE_BINDING }, ALL.replace('suggestion ', '')],
     ['关闭追问建议', CHAT, {}, { enabled: false }, ALL.replace('suggestion ', '')],
     ['带外部输入', CHAT, { externalInput: true }, {}, ALL.replace('images ', '')],

@@ -30,10 +30,11 @@ import {
   type WritingCommand,
   type WritingTarget,
 } from '@shared/promotion-writing'
-import { indexPath, planPath } from '@shared/promotion-remote'
-import { remoteSource, digest } from './remote-data'
+import { indexPath, planPath, generationBase } from '@shared/promotion-remote'
+import { textDigest as digest } from '@shared/project-remote-read'
+import { remoteSource } from './remote-data'
 import { captureRemoteIntent } from '../remote-session/remote-session-command'
-import { generationBase, runRemote } from './remote-operation'
+import { runRemote } from './remote-operation'
 const hash = async (text: string | null) => (text === null ? null : digest(text))
 const file = async (path: string, old: string | null, content: unknown) => ({
   path,
@@ -83,7 +84,8 @@ function scheduleChange(
       }
   }
 }
-const proof = async (path: string, value: unknown) => ({
+const proof = async (path: string, value: unknown, old: string | null) => ({
+  original: await hash(old),
   path,
   hash: await digest(typeof value === 'string' ? value : JSON.stringify(value)),
 })
@@ -130,7 +132,7 @@ export async function remoteTopics(
       request,
       [
         {
-          ...(await proof(planPath, base)),
+          ...(await proof(planPath, base, raw)),
           generation: { feature },
         },
       ],
@@ -151,7 +153,7 @@ export async function remoteTopics(
               cmd.type === 'remove' && { remove: { candidates: {}, scheduled: { id: cmd.id } } }),
           }),
         ),
-      [await proof(planPath, next)],
+      [await proof(planPath, next, raw)],
       source.check,
     )
   }
@@ -183,7 +185,7 @@ export async function remoteAssets(
       '素材库',
       '仅将 content 写入文件（字符串原样写入，对象写为 JSON）：' +
         JSON.stringify(await file(path, raw, value)),
-      [await proof(path, value)],
+      [await proof(path, value, raw)],
       source.check,
     )
   if (cmd.action === 'save' || cmd.action === 'create') {
@@ -202,7 +204,7 @@ export async function remoteAssets(
         '素材库',
         '仅将下列文件移入回收站，不可用则停止：' +
           JSON.stringify({ path: media, oldSHA256: revision }),
-        [{ path: media, hash: null }],
+        [{ path: media, original: revision, hash: null }],
         source.check,
       )
     } else {
@@ -227,8 +229,8 @@ export async function remoteAssets(
           '。更新标记：' +
           JSON.stringify(delta),
         [
-          await proof(path, { version: 1, outdated }),
-          { path: media, hash: revision, binary: true },
+          await proof(path, { version: 1, outdated }, raw),
+          { path: media, original: revision, hash: revision, binary: true },
         ],
         source.check,
       )
@@ -246,19 +248,22 @@ export async function remoteWriting(
   const source = remoteSource(ref)
   const canReveal = captureRemoteIntent(ref)
   const target = 'target' in cmd ? cmd.target : undefined
-  const { stored, raw, index, topicId, warning, packet } = await source.writing(target)
+  const { stored, raw, index, topicId, warning, packet } = await source.writing(
+    target,
+    cmd.action === 'open',
+  )
   if (cmd.action === 'scan' || cmd.action === 'open')
     return { success: true, index, topicId, warning, packet, target }
   const persist = async (delta: object, draft?: WritingTarget, outline?: string) => {
     const next = writingIndexSchema.parse(stored)
     const changes: object[] = [await patch(indexPath, raw, delta)]
-    const proofs = [await proof(indexPath, next)]
+    const proofs = [await proof(indexPath, next, raw)]
     const checks = []
     if (draft && !outline && packet) {
       for (const mode of ['body', 'outline'] as const) {
         const path = manuscriptPath(draft) + '/' + writingFiles[mode]
         checks.push({ path, oldSHA256: packet[mode].hash })
-        proofs.push({ path, hash: packet[mode].hash })
+        proofs.push({ path, original: packet[mode].hash, hash: packet[mode].hash })
       }
     }
     if (draft && outline) {
@@ -268,7 +273,7 @@ export async function remoteWriting(
       ]) {
         const path = manuscriptPath(draft) + '/' + name
         changes.push(await file(path, null, value))
-        proofs.push(await proof(path, value))
+        proofs.push(await proof(path, value, null))
       }
     }
     await runRemote(
@@ -331,8 +336,8 @@ export async function remoteWriting(
     if (!edit || edit.expectedHash !== packet[edit.mode].hash) throw Error('稿件已变化，请刷新')
     const path = dir + '/' + writingFiles[edit.mode]
     const changes: object[] = [await file(path, packet[edit.mode].content, edit.content)]
-    const proofs: Array<{ path: string; hash: string; binary?: boolean }> = [
-      await proof(path, edit.content),
+    const proofs: Array<import('@shared/ipc/project-change').ChangeFile> = [
+      await proof(path, edit.content, packet[edit.mode].content),
     ]
     let copy = ''
     if (cmd.action === 'insert') {
@@ -345,14 +350,14 @@ export async function remoteWriting(
       copy =
         '先核验源文件 SHA256 并复制到不存在的目标：' +
         JSON.stringify({ from, to, sha256: revision })
-      proofs.push({ path: to, hash: revision, binary: true })
+      proofs.push({ path: to, original: null, hash: revision, binary: true })
     }
     if (draft.final) {
       delete draft.final
       changes.push(
         await patch(indexPath, raw, { update: { drafts: { where: target, unset: ['final'] } } }),
       )
-      proofs.push(await proof(indexPath, stored))
+      proofs.push(await proof(indexPath, stored, raw))
     }
     await runRemote(
       ref,

@@ -780,6 +780,7 @@ export class AgentToolAuthorizationBroker {
     }
     if (request.approvedByUser) return { behavior: 'allow', confirmationGranted: true }
     if (plan.allowed) return { behavior: 'allow' }
+    if (executionPolicy?.confirmationError) return stop(executionPolicy.confirmationError)
     const outcome = await this.confirm(
       {
         permissionMode: request.context.permissionMode,

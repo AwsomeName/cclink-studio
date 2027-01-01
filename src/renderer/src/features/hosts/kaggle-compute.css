@@ -1,0 +1,99 @@
+.kg,
+.kg-task {
+  overflow-wrap: anywhere;
+}
+.kg .hosts-notice {
+  margin-bottom: 12px;
+}
+.kg small,
+.kg dt {
+  display: block;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.kg .colab-metrics strong {
+  margin: 5px 0;
+}
+.kg-tag {
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid color-mix(in srgb, var(--accent) 50%, transparent);
+  color: var(--accent);
+}
+.kg .colab-row label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.kg .colab-row select {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: min(310px, 100%);
+  text-overflow: ellipsis;
+}
+.kg-jobs {
+  overflow-x: auto;
+}
+.kg-jobs table {
+  min-width: 720px;
+  overflow-wrap: normal;
+}
+.kg-jobs th {
+  white-space: nowrap;
+}
+.kg tr[aria-selected] {
+  cursor: pointer;
+}
+.kg tr[aria-selected]:hover {
+  background: var(--bg-hover);
+}
+.kg tr[aria-selected='true'] {
+  background: var(--bg-active);
+}
+.kg-detail {
+  padding-top: 8px;
+  border-top: 1px solid var(--border-color);
+  margin-top: 12px;
+  font-size: 12px;
+}
+.kg-detail dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 195px), 1fr));
+  gap: 14px;
+}
+.kg dd {
+  margin: 4px 0;
+}
+.kg pre {
+  background: var(--bg-workbench);
+  border-radius: var(--radius-md);
+  padding: 10px;
+  white-space: pre-wrap;
+  max-height: 225px;
+  overflow: auto;
+  font: 12px/1.6 monospace;
+}
+.kg-task textarea {
+  resize: vertical;
+  font: inherit;
+  background: var(--bg-input);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 6px 8px;
+}
+.hosts-form.kg-task .kg-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.kg-task .kg-check input {
+  width: auto;
+}
+.kg-task .hosts-notice {
+  margin-top: 0;
+}

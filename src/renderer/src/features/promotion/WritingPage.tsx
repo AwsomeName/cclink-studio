@@ -1,3 +1,4 @@
+import { usePromotionAgent } from './use-promotion-agent'
 import { sameWorkspaceIdentity } from '@shared/workspace-ref'
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { ProjectRef } from '@shared/workspace-ref'
@@ -17,7 +18,6 @@ import {
 } from '@shared/promotion-writing'
 import type { Tab } from '../../types'
 import { useTabStore } from '../../stores/tab-store'
-import { useUIStore } from '../../stores/ui-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useProjectNavigationScope } from '../workspace-open/use-project-navigation-scope'
 import { PlatformBadge, origin } from './WritingSidebar'
@@ -26,9 +26,15 @@ import { useWritingPlan } from './topic-store'
 import { editWriting, topicProgress, useWriting } from './writing-store'
 import './writing.css'
 
-export function WritingPage() {
+function WritingOverviewAgent({ workspace, tabId }: { workspace: ProjectRef; tabId: string }) {
+  usePromotionAgent(workspace, tabId, 'drafts')
+  return null
+}
+export function WritingPage({ tabId }: { tabId: string }) {
   const { projectRef } = useProjectNavigationScope()
-  const tab = useTabStore((s) => s.tabs.find((t) => t.id === s.activeTabId))
+  const tab = useTabStore((s) =>
+    s.activeTabId === tabId ? s.tabs.find((t) => t.id === tabId) : undefined,
+  )
   if (
     !projectRef ||
     !tab?.workspaceRef ||
@@ -61,14 +67,13 @@ function Page({ tab, workspaceRef: ref }: { tab: Tab; workspaceRef: ProjectRef }
   const initial = useRef(w)
   useLayoutEffect(() => {
     if (committing) return
-    const ui = useUIStore.getState()
-    if (initial.current) ui.showAgentChat()
     void refresh(initial.current)
   }, [refresh, committing])
   if (committing) return null
   if (!w)
     return (
       <main className="pw pw-overview">
+        <WritingOverviewAgent workspace={ref} tabId={tab.id} />
         <div className="pw-row">
           <h1>全部主题</h1>
           <button onClick={() => void refresh()}>刷新</button>

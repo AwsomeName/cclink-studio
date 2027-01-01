@@ -27,7 +27,7 @@ import {
   useRecordFilters,
 } from './submission-navigation'
 import { manuscriptPath, platforms as writingPlatforms } from '@shared/promotion-writing'
-import { useWritingIndex } from './writing-store'
+import { isVerifiedFinal, useWritingIndex } from './writing-store'
 import { copyReference } from './AssetPreview'
 import { ManuscriptFiles } from './ManuscriptFiles'
 import './submissions.css'
@@ -88,7 +88,7 @@ export function SubmissionSidebar({ workspaceRef }: { workspaceRef: ProjectRef }
   const count = queue.length
   const archived = history ?? (!count && !localTabs.length && !!records.length)
   const target = selection && matchingRow(rows, selection.ref)
-  const ready = index?.drafts.filter((d) => d.platformId === platform && d.final) ?? []
+  const ready = index?.drafts.filter((d) => d.platformId === platform && isVerifiedFinal(d)) ?? []
   const frozen = remote && selection ? frozenSource(selection.ref.markdownPath) : undefined
   const updated =
     frozen &&

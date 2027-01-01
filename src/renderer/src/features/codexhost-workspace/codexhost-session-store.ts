@@ -10,7 +10,7 @@ import {
   captureBindingDeletion,
   ordinaryRemoteFilter,
   remoteScopes,
-} from '../promotion/remote-binding'
+} from '../remote-session/project-session-bindings'
 import { trackConversationEntry } from '../agent-conversations/conversation-entry'
 import {
   submissionPreview,
@@ -674,8 +674,7 @@ export function codexHostActivityBadge(
   link: CodexHostLinkState,
 ): '待确认' | '运行中' | '新完成' | null {
   if (!activity || activity.removed) return null
-  // A read-only recheck keeps the event stream, so what is running is still known. Dropping the
-  // badges for that moment would fold and reopen every group in the list.
+  // A read-only recheck keeps the event stream, so the running and waiting badges stay valid.
   if (hasCodexHostStream(link)) {
     if (
       activity.waiting ||

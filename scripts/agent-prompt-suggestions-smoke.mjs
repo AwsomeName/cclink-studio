@@ -8,7 +8,7 @@ import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
 // Default uses a synthetic terminal event and prediction with real Electron, settings and input.
 // Live runs make up to three short requests, including the edited follow-up.
 const live = process.argv.find((a) => a.startsWith('--live='))?.slice(7)
-if (live && !['codex', 'claude-local', 'claude-code'].includes(live))
+if (live && !['codex', 'claude-local', 'claude-code', 'agy'].includes(live))
   throw Error('Unsupported runtime')
 process.env.CCLINK_STUDIO_SMOKE_RUN_DIR = await mkdtemp(join(tmpdir(), '.studio-suggestions-'))
 process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT ??= String(43500 + Math.floor(Math.random() * 1000))
@@ -118,7 +118,10 @@ try {
       store.createConversation({
         id,
         activate: true,
-        runtimeBinding: { kind: live || 'codex', ...(selection && { selection }) },
+        runtimeBinding:
+          live === 'agy'
+            ? { kind: 'acp', implementationId: 'agy' }
+            : { kind: live || 'codex', ...(selection && { selection }) },
         runtime: {
           location: 'local',
           transport: 'local',
@@ -332,6 +335,13 @@ try {
       throw new Error('Missing suggestion fixture event: ' + field)
     }
     const modifier = process.platform === 'darwin' ? 'Meta' : 'Control'
+    // Keep ProseMirror's selection in sync before deleting a one-line draft.
+    const clearDraft = async (editor) => {
+      await editor.press('End')
+      await editor.press('Shift+Home')
+      await editor.press('Backspace')
+      assert((await composerValue(editor)) === '', 'draft did not clear')
+    }
     const undo = () => input.press(modifier + '+z')
     const redo = () => input.press(modifier + '+Shift+z')
     for (const mode of ['right', 'center', 'workbench']) {
@@ -402,14 +412,16 @@ try {
       await redo()
       assert((await composerValue(input)) === '补充窄屏测试', 'redo damaged adoption')
       await input.press('Escape')
-      await input.fill('')
+      await clearDraft(input)
       await ghost.filter({ hasText: '补充窄屏测试' }).waitFor()
       assert((await launch.fixture('scenario:counts')).started === before.started, 'regenerated')
       await input.press('Escape')
       await ghost.waitFor({ state: 'hidden' })
-      await input.press('Enter')
+      await input.press('Tab')
       await waitForFixtureCount('started', before.started + 1)
       await ghost.filter({ hasText: '正在生成建议… · Esc 取消' }).waitFor()
+      await input.press('Tab')
+      assert(await focused(), 'Tab moved focus while generating')
       await input.press('Enter')
       await input.press('Escape')
       await ghost.waitFor({ state: 'hidden' })
@@ -421,8 +433,8 @@ try {
           after.sent === before.sent,
         'single flight / cancellation',
       )
-      const generateAndAdopt = async (counts) => {
-        await input.press('Enter')
+      const generateAndAdopt = async (counts, trigger = 'Enter') => {
+        await input.press(trigger)
         await ghost.filter({ hasText: '正在生成建议' }).waitFor()
         await waitForFixtureCount('started', counts.started + 1)
         await launch.fixture('scenario:finish')
@@ -438,7 +450,7 @@ try {
           'manual adoption failed or sent a message',
         )
       }
-      await generateAndAdopt(after)
+      await generateAndAdopt(after, 'Tab')
       for (const key of ['Tab', 'Shift+Tab']) {
         await input.focus()
         await input.press(key)
@@ -446,13 +458,13 @@ try {
         assert((await composerValue(input)) === '补充键盘测试', key + ' changed the draft')
       }
       console.log({ mode, manual: true, cancel: true, focus: true })
-      await input.fill('')
+      await clearDraft(input)
       await predict(await start())
       await ghost.waitFor()
       await input.press('Shift+Enter')
       assert((await composerValue(input)) === '\n', 'Shift+Enter adopted a suggestion')
       await ghost.waitFor({ state: 'hidden' })
-      await input.fill('')
+      await input.press('Backspace')
       await predict(await start())
       await ghost.waitFor()
       await input.focus()
@@ -462,7 +474,7 @@ try {
       assert((await composerValue(input)) === '补充窄屏测试', 'held Enter sent the draft')
       await setting(false)
       assert((await composerValue(input)) === '补充窄屏测试', 'setting dropped draft')
-      await input.fill('')
+      await clearDraft(input)
       await predict(await start())
       const disabled = await launch.fixture('scenario:counts')
       await input.press('Enter')
@@ -479,7 +491,7 @@ try {
       await setting(true)
       const late = await start()
       await input.fill('自己的输入')
-      await input.fill('')
+      await clearDraft(input)
       await predict(late)
       await ghost.filter({ hasText: '补充窄屏测试' }).waitFor()
       await predict(await start())
@@ -563,10 +575,15 @@ try {
       const { useAgentStore } = await import('/src/stores/agent-store.ts')
       const store = useAgentStore.getState()
       const other = store.createConversation({
+        runtimeBinding: { kind: 'acp', implementationId: 'agy' },
         runtime: store.conversations[id].runtime,
         activate: true,
       })
       store.addUserMessage('对照会话', other)
+      const run = store.beginRun(other)
+      store.startStreamingMessage('reply-' + run, other, run)
+      store.appendContentBlock({ type: 'text', text: '已检查' }, other)
+      store.finishStreamingMessage(other, run)
       return other
     }, id)
     const panel = (target) =>
@@ -587,7 +604,8 @@ try {
     )
     await switchTo(id)
     await panel(id).locator('.agent-prompt-suggestion').waitFor()
-    page = (await studio.launch()).page
+    const restarted = await studio.launch()
+    page = restarted.page
     await page.evaluate(async (path) => {
       const { openWorkspaceRef } =
         await import('/src/features/workspace-open/workspace-open-controller.ts')
@@ -604,15 +622,31 @@ try {
     assert((await composerValue(editor)) === '', 'restored as draft')
     await editor.press('Tab')
     assert((await composerValue(editor)) === '补充窄屏测试', 'restored hint not editable')
-    await editor.fill('')
+    await clearDraft(editor)
     await switchTo(other)
     await switchTo(id)
     await restored.filter({ hasText: '补充窄屏测试' }).waitFor()
-    console.log({ switched: true, restarted: true, adopted: true })
+    await switchTo(other)
+    const otherInput = panel(other).locator('.agent-input')
+    await otherInput.press('Tab')
+    await panel(other)
+      .locator('.agent-prompt-suggestion')
+      .filter({ hasText: '正在生成建议' })
+      .waitFor()
+    await restarted.fixture('scenario:finish')
+    await panel(other)
+      .locator('.agent-prompt-suggestion')
+      .filter({ hasText: '补充键盘测试' })
+      .waitFor()
+    assert(
+      (await restarted.fixture('scenario:counts')).started === 1,
+      'duplicate restored prediction',
+    )
+    console.log({ switched: true, restarted: true, adopted: true, agyManual: true })
   }
   console.log({ ok: true, live })
 } catch (error) {
-  console.error(error.message)
+  console.error(error.stack)
   // A native model confirmation or unresponsive renderer can block evaluate().
   // Even then, always reach the isolated process group cleanup below.
   if (page) {
@@ -624,7 +658,7 @@ try {
           runStatus: c?.runStatus,
           hasRun: Boolean(c?.lastRunId),
           hasSavedHint: Boolean(localStorage.getItem('cclink.composer.suggestions.v1')),
-          binding: c?.runtimeBinding?.kind,
+          binding: c?.runtimeBinding?.implementationId ?? c?.runtimeBinding?.kind,
           inputLength: c?.input?.length,
           mounts: c?.mountedResources?.length,
           code: window.suggestionSmoke?.failure,

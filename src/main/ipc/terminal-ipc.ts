@@ -30,6 +30,14 @@ import {
   type TerminalRuntimeRef,
 } from '../../shared/terminal'
 import type { HostTerminalLaunch } from '../hosts/host-service'
+import {
+  readTerminalHistory,
+  resolveResumeSource,
+  resumeDirectory,
+  sessionSummaries,
+} from '../terminal/terminal-history'
+import { integrationShell } from '../terminal/terminal-shell-integration'
+import { sanitizeCommand } from '../terminal/terminal-session-store'
 import { inspectTerminalActivities } from '../terminal/terminal-activity'
 import type { TerminalAuditStore } from '../terminal/terminal-audit-store'
 import type { TerminalCommandOrchestrator } from '../terminal/terminal-command-orchestrator'
@@ -142,7 +150,51 @@ export function registerTerminalIpc(
   })
 
   handle(terminalIpc.listSessions, async () => {
-    return listTerminalSessions(terminalSessionRegistry, terminalSessionStore)
+    return (await mergedSessions(terminalSessionRegistry, terminalSessionStore)).map(
+      toTerminalSessionSnapshot,
+    )
+  })
+
+  handle(terminalIpc.listSessionSummaries, async (event) => {
+    const current = captureForegroundWorkspace(trustedRendererGuard, event)
+    const sessions = await mergedSessions(terminalSessionRegistry, terminalSessionStore)
+    return sessionSummaries(sessions.filter((s) => current(s.runtime.workspaceRef)))
+  })
+
+  const readSession = async (event: IpcMainInvokeEvent, id: string) => {
+    const current = captureForegroundWorkspace(trustedRendererGuard, event)
+    const record = await terminalSessionStore?.getSession(id)
+    const live = terminalSessionRegistry?.get(id)
+    const session = live
+      ? mergeLiveSession(
+          record && sameTerminalRuntime(record.runtime, live.runtime) ? record : undefined,
+          live,
+        )
+      : record
+    if (!session) return null
+    if (
+      !current(session.runtime.workspaceRef) ||
+      !terminalRuntimeMatchesWorkspace(session.runtime) ||
+      (session.workspaceKey != null &&
+        session.workspaceKey !== workspaceRefKey(session.runtime.workspaceRef))
+    )
+      throw Error('终端与工作空间不匹配')
+    return session
+  }
+  handle(terminalIpc.readSession, async (event, { sessionId }) => {
+    const session = await readSession(event, sessionId)
+    return session && toTerminalSessionSnapshot(session)
+  })
+  handle(terminalIpc.readHistory, async (event, { sessionId }) => {
+    const current = captureForegroundWorkspace(trustedRendererGuard, event)
+    const root = await readSession(event, sessionId)
+    if (!root) return { segments: [], truncated: false }
+    const history = await readTerminalHistory(
+      root,
+      (id) => terminalSessionStore?.currentSession(id) ?? null,
+    )
+    if (!current(root.runtime.workspaceRef)) throw Error('终端与工作空间不匹配')
+    return history
   })
 
   handle(terminalIpc.submitCommand, async (_event, input) => {
@@ -165,6 +217,8 @@ export function registerTerminalIpc(
     const result = await terminalCommandOrchestrator.submitCommand(normalized, current)
     if (result.success && result.status === 'accepted') {
       hostActivity?.(terminalSessionRegistry?.get(normalized.terminalSessionId)?.runtime.hostId)
+      if (result.execution === 'started')
+        await terminalSessionStore?.markInput(normalized.terminalSessionId)
       await terminalSessionStore?.appendCommand(
         normalized.terminalSessionId,
         normalized.command,
@@ -202,6 +256,40 @@ export function registerTerminalIpc(
         error: 'Terminal session 已结束；请创建新的 Terminal session',
       }
     }
+    let resumedFromSessionId: string | undefined
+    if (input.resumedFromSessionId) {
+      if (
+        input.runtime.transport === 'codexhost' ||
+        registered?.codeBlockSource ||
+        persisted?.codeBlockSource
+      )
+        return { success: false, error: '该终端不支持关联历史' }
+      try {
+        resumedFromSessionId = resolveResumeSource(
+          (id) => {
+            const live = terminalSessionRegistry.get(id)
+            if (
+              live &&
+              (!isTerminalFinalStatus(live.status) ||
+                !sameTerminalRuntime(live.runtime, input.runtime))
+            )
+              throw Error('来源终端尚未结束或运行环境不匹配')
+            return terminalSessionStore?.currentSession(id) ?? null
+          },
+          input.terminalSessionId,
+          input.resumedFromSessionId,
+          input.runtime,
+        )
+        if (
+          (persisted?.resumedFromSessionId || registered?.processId) &&
+          resumedFromSessionId &&
+          persisted?.resumedFromSessionId !== resumedFromSessionId
+        )
+          throw Error('终端已绑定其他来源')
+      } catch (error) {
+        return { success: false, error: (error as Error).message }
+      }
+    }
     if (!registered) {
       terminalSessionRegistry.register({
         sessionId: input.terminalSessionId,
@@ -214,6 +302,7 @@ export function registerTerminalIpc(
       sessionId: input.terminalSessionId,
       runtime: input.runtime,
       status: startingSession?.status ?? 'idle',
+      resumedFromSessionId,
       attachable: persisted?.attachable ?? false,
     })
     // A second view may have attached, or the PTY may have exited, while storage was pending.
@@ -232,8 +321,24 @@ export function registerTerminalIpc(
       const { hostId } = input.runtime
       if (hostId && !hostLaunch) throw new Error('主机服务未就绪，无法打开远程终端')
       const host = hostId ? await hostLaunch?.(hostId) : undefined
-      if (hostId) {
-        // A host probe may outlive the Tab that requested it.
+      const shellIntegration =
+        !host &&
+        !live.codeBlockSource &&
+        !persisted?.codeBlockSource &&
+        !!integrationShell(input.runtime)
+      // Consult the original tip before L1 compresses unused links. It can have a newer prompt.
+      const sourceId = resumedFromSessionId
+        ? input.resumedFromSessionId
+        : persisted?.resumedFromSessionId
+      const source =
+        shellIntegration && sourceId ? terminalSessionStore?.currentSession(sourceId) : undefined
+      const directory =
+        source && sameTerminalRuntime(source.runtime, input.runtime)
+          ? await resumeDirectory(source, (id) => terminalSessionStore?.currentSession(id) ?? null)
+          : undefined
+      const startCwd = directory?.lastCwdExists ? directory.lastCwd : undefined
+      if (hostId || source) {
+        // A directory check or host probe may outlive the Tab that requested it.
         const session = terminalSessionRegistry.get(input.terminalSessionId)
         if (
           !session ||
@@ -247,6 +352,8 @@ export function registerTerminalIpc(
         sessionId: input.terminalSessionId,
         runtime: input.runtime,
         size: input.size,
+        ...(shellIntegration ? { shellIntegration: true } : {}),
+        ...(startCwd ? { startCwd } : {}),
         ...(host
           ? {
               env: host.env,
@@ -267,13 +374,18 @@ export function registerTerminalIpc(
         terminalSessionRegistry.get(input.terminalSessionId)?.runtime === startingSession?.runtime
       )
         terminalSessionRegistry.mounts.attach(input.terminalSessionId, input.tabId)
-      return { success: true, processId: result.processId }
+      return {
+        success: true,
+        processId: result.processId,
+        ...(input.resumedFromSessionId && result.launchCwd ? { launchCwd: result.launchCwd } : {}),
+        ...(directory?.lastCwdExists === false || result.cwdMissing ? { cwdMissing: true } : {}),
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       const failedSession = terminalSessionRegistry.get(input.terminalSessionId)
       // 首次启动期间视图可能已卸载，收不到返回值；用事件送达终态，避免 Tab 停在启动中。
       if (
-        input.runtime.transport === 'codexhost' &&
+        (input.runtime.transport === 'codexhost' || input.resumedFromSessionId) &&
         failedSession?.status === 'starting' &&
         failedSession.runtime === startingSession?.runtime &&
         !persisted?.attachable
@@ -314,6 +426,7 @@ export function registerTerminalIpc(
         data: input.data,
         actor: 'user',
       })
+      if (input.data) await terminalSessionStore?.markInput(input.terminalSessionId)
       if (input.data)
         hostActivity?.(terminalSessionRegistry?.get(input.terminalSessionId)?.runtime.hostId)
       return { success: true }
@@ -430,6 +543,8 @@ export function registerTerminalIpc(
       terminalAuditStore,
       terminalSessionStore,
     )
+    if (event.kind === 'shell' && event.command)
+      event = { ...event, command: sanitizeCommand(event.command) }
     if (!webContents?.isDestroyed?.()) webContents?.send(terminalIpcEvents.executionEvent, event)
     return synced
   }
@@ -571,6 +686,8 @@ async function syncTerminalSessionRegistry(
       if (!terminalRuntimeMatchesWorkspace(input.runtime))
         return { success: false, error: 'Terminal 工作目录与工作空间不匹配' }
       const saved = await terminalSessionStore?.getSession?.(input.terminalSessionId)
+      if (saved && isTerminalFinalStatus(saved.status))
+        return { success: false, error: 'Terminal session 已结束，请新建终端' }
       if (
         (saved?.runtime && !sameTerminalRuntime(saved.runtime, input.runtime)) ||
         (typeof input.workspaceKey === 'string' &&
@@ -747,7 +864,7 @@ async function recordTerminalExecutionAudit(
   event: TerminalExecutionEvent,
   terminalAuditStore?: TerminalAuditStore,
 ): Promise<void> {
-  if (!terminalAuditStore) return
+  if (!terminalAuditStore || event.kind === 'shell') return
   if (event.kind === 'started') {
     await terminalAuditStore.recordEvent({
       terminalSessionId: event.sessionId,
@@ -799,6 +916,10 @@ function isTerminalRuntimeRef(runtime: unknown): runtime is TerminalRuntimeRef {
 
 function toTerminalSessionSnapshot(session: TerminalSessionSnapshot): TerminalSessionSnapshot {
   return {
+    resumedFromSessionId: session.resumedFromSessionId,
+    endedByApp: session.endedByApp,
+    hasInput: session.hasInput,
+    lastCwd: session.lastCwd,
     codeBlockSource: session.codeBlockSource,
     sessionId: session.sessionId,
     runtime: session.runtime,
@@ -821,10 +942,10 @@ function toTerminalSessionSnapshot(session: TerminalSessionSnapshot): TerminalSe
   }
 }
 
-async function listTerminalSessions(
+async function mergedSessions(
   terminalSessionRegistry?: TerminalSessionRegistry,
   terminalSessionStore?: TerminalSessionStore,
-): Promise<TerminalSessionSnapshot[]> {
+): Promise<TerminalSessionRecord[]> {
   const persisted = terminalSessionStore ? await terminalSessionStore.listSessions() : []
   const byId = new Map<string, TerminalSessionRecord>()
   persisted.forEach((session) => byId.set(session.sessionId, session))
@@ -837,7 +958,7 @@ async function listTerminalSessions(
     byId.set(liveSession.sessionId, mergeLiveSession(history, liveSession))
   }
 
-  return [...byId.values()].sort((a, b) => b.updatedAt - a.updatedAt).map(toTerminalSessionSnapshot)
+  return [...byId.values()].sort((a, b) => b.updatedAt - a.updatedAt)
 }
 
 function mergeLiveSession(
@@ -862,7 +983,8 @@ function mergeLiveSession(
     processId: live.processId ?? persisted?.processId,
     exitCode: live.exitCode ?? persisted?.exitCode,
     errorMessage: live.errorMessage ?? persisted?.errorMessage,
-    lastCommand: live.lastCommand ?? persisted?.lastCommand,
+    lastCommand:
+      persisted?.lastCommand ?? (live.lastCommand ? sanitizeCommand(live.lastCommand) : undefined),
     workspaceKey: workspaceRefKey(live.runtime.workspaceRef),
     permissionPolicy: persisted?.permissionPolicy,
     closePolicy: persisted?.closePolicy,

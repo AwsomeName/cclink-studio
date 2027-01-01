@@ -1,6 +1,5 @@
 import { sessionIndependenceCommands } from './session-independence-command'
 import { sessionPinCommand } from './session-pin-command'
-import { revealSession } from '../../agent-conversations/session-group-view'
 import { prepareMarkArchive } from '../../agent-conversations/session-pins'
 import { offerArchiveUndo } from './session-archive'
 import type { Command } from '../../../stores/command-store'
@@ -75,11 +74,8 @@ export async function openCodexHostSession(context?: CommandContext) {
   const store = useCodexHostSessionStore.getState()
   if (session.archivedAt) await setCodexHostSessionArchived(ref, session.id, false)
   if (!isWorkspaceTargetCurrent(workspace) || selected() !== previous) return
-  const latest = current(context)
-  if (!latest) return
+  if (!current(context)) return
   store.select(ref, session.id)
-  // Reopening an already selected search hit produces no selection transition.
-  if (latest.logical && selected() === session.id) revealSession(latest.logical)
   revealAgentChatAndFocus({
     shouldFocus: () => isWorkspaceTargetCurrent(workspace) && selected() === session.id,
   })

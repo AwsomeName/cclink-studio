@@ -1,3 +1,4 @@
+import type { ProjectRef } from '../workspace-ref'
 import type { WritingInput, WritingResult } from '../promotion-writing'
 import type { PromotionAssetsInput, PromotionAssetsResult } from '../promotion-assets'
 import type { LocalFileInfo, LocalFileCheckMode } from '../local-open'
@@ -85,6 +86,7 @@ export interface FsFileStat {
 }
 
 export interface FsWatchDirEvent {
+  offline?: true
   invalidated?: true
   watchId: string
   event: 'add' | 'change' | 'unlink'
@@ -101,6 +103,7 @@ export function parseFsWatchDirEvent(value: unknown): FsWatchDirEvent | null {
     return null
   }
   const event = value as { watchId?: unknown; event?: unknown; filePath?: unknown }
+  if ('offline' in event && event.offline !== true) return null
   if ('invalidated' in event && event.invalidated !== true) return null
   if (!isBoundedIpcEventString(event.watchId, 512)) return null
   if (event.event !== 'add' && event.event !== 'change' && event.event !== 'unlink') return null
@@ -378,7 +381,12 @@ export interface FsApiContract {
   fileCopyRevision: () => Promise<number>
   pasteFiles: (input: ClipboardTarget) => Promise<ClipboardCopies | null>
   getHomePath: () => Promise<string>
-  scanProduct: (root: string, scanId: string) => Promise<import('../app-development').ProductScan>
+  scanProduct: (
+    root: ProjectRef,
+    scanId: string,
+    displayedSequence?: number,
+  ) => Promise<import('../app-development').ProductScan>
+  acceptProductScan: (scanSequence: number) => Promise<boolean>
   cancelProductScan: (scanId: string) => Promise<boolean>
   productTreeAction: (
     input: import('../app-development').ProductTreeAction,
@@ -446,7 +454,10 @@ export interface FsApiContract {
   delete: (filePath: string) => Promise<void>
   extractZip: (filePath: string) => Promise<FsExtractZipResult>
   openPath: (path: string) => Promise<void>
-  watchDir: (dirPath: string, onChange: (event: FsWatchDirEvent) => void) => Promise<() => void>
+  watchDir: (
+    dirPath: string | ProjectRef,
+    onChange: (event: FsWatchDirEvent) => void,
+  ) => Promise<() => void>
 }
 
 export const fsIpc = {
@@ -459,9 +470,11 @@ export const fsIpc = {
     'local-root',
   ),
   getHomePath: defineIpcCall<[], string>('fs:getHomePath'),
-  scanProduct: defineIpcCall<[string, string], import('../app-development').ProductScan>(
-    'fs:scanProduct',
-  ),
+  scanProduct: defineIpcCall<
+    [ProjectRef, string, number?],
+    import('../app-development').ProductScan
+  >('fs:scanProduct', 'workspace'),
+  acceptProductScan: defineIpcCall<[number], boolean>('fs:acceptProductScan', 'workspace'),
   cancelProductScan: defineIpcCall<[string], boolean>('fs:cancelProductScan'),
   productTreeAction: defineIpcCall<
     [import('../app-development').ProductTreeAction],
@@ -478,7 +491,7 @@ export const fsIpc = {
   readProductCases: defineIpcCall<
     [import('../app-development').ProductCasesReadInput],
     import('../app-development').ProductCasesSnapshot
-  >('fs:readProductCases'),
+  >('fs:readProductCases', 'workspace-ref'),
   productCasesAction: defineIpcCall<
     [import('../app-development').ProductCasesAction],
     import('../app-development').ProductCasesResult
@@ -490,7 +503,7 @@ export const fsIpc = {
   readProductIterate: defineIpcCall<
     [import('../app-development').ProductIterateReadInput],
     import('../app-development').ProductIterateSnapshot
-  >('fs:readProductIterate'),
+  >('fs:readProductIterate', 'workspace-ref'),
   productIterateAction: defineIpcCall<
     [import('../app-development').ProductIterateAction],
     import('../app-development').ProductIterateResult
@@ -588,7 +601,7 @@ export const fsIpc = {
   delete: defineIpcCall<[string], void>('fs:delete', 'workspace'),
   extractZip: defineIpcCall<[string], FsExtractZipResult>('fs:extractZip', 'workspace'),
   openPath: defineIpcCall<[string], void>('fs:openPath'),
-  watchDirStart: defineIpcCall<[string], string>('fs:watchDirStart'),
+  watchDirStart: defineIpcCall<[string | ProjectRef], string>('fs:watchDirStart'),
   watchDirStop: defineIpcCall<[string], boolean>('fs:watchDirStop'),
 } as const
 

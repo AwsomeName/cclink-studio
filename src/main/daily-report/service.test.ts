@@ -6,6 +6,8 @@ import { dailyUpdate } from '../../shared/daily-report-update'
 import type { DailyUpdate } from '../../shared/daily-report'
 import type { ProjectRef } from '../../shared/workspace-ref'
 import { ProjectDailyReportService, type Execute } from './service'
+import { ProjectFiles } from '../fs/project-files'
+import { ReportFailure } from './diagnostic'
 import { instructions, remoteReport } from './remote'
 import type { CclinkStudioRuntimeState } from '../runtime/app-runtime'
 const config = { version: 1 as const, repo: 'test/hub', projectId: 'app', enabled: true }
@@ -1497,3 +1499,103 @@ it('persists an unknown CCLink delivery and only checks its receipt after restar
   expect({ sends, checks }).toEqual({ sends: 1, checks: 1 })
   await next.close()
 })
+
+it.each(['status', 'configuration'])(
+  'keeps the scheduled run and reconciles its receipt after disconnect during %s',
+  async (phase) => {
+    const root = folder()
+    const row = () =>
+      JSON.parse(readFileSync(join(root, 'daily-reporting/projects.json'), 'utf8'))[0]
+    const sent: string[] = []
+    let disconnect = false
+    let initial = ''
+    const drop = () => {
+      initial = row().pending.runId
+      runtime.projectFiles!.notify((target) => target.endpointId === ref.endpointId, true)
+    }
+    const provider = {
+      getStatus: async () => {
+        if (disconnect && phase === 'status') drop()
+        return { ref, state: 'online' }
+      },
+      readFile: vi.fn(async ({ path }: { path: string }) => {
+        if (disconnect && phase === 'configuration') drop()
+        return { success: true, file: { path, complete: true, content: JSON.stringify(config) } }
+      }),
+    }
+    const runtime = {
+      credentialService: { resolveCredential: () => ({ token: 'fixture' }) },
+      codexHostRemoteProvider: provider,
+    } as unknown as CclinkStudioRuntimeState
+    runtime.projectFiles = new ProjectFiles(runtime.fileService!, {
+      provider: () => runtime.codexHostRemoteProvider,
+      accountId: () => undefined,
+    })
+    const service = new ProjectDailyReportService(
+      root,
+      () => [ref],
+      async (_, job, signal, session, remember) => {
+        if (job.action === 'bind') return { config }
+        if (job.action === 'read' || session)
+          return remoteReport(runtime, ref, job, signal, session)
+        sent.push(job.runId!)
+        remember!('thread')
+        throw new ReportFailure('unknown')
+      },
+      () => {},
+    )
+    try {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date(2027, 0, 1, 12))
+      await service.command({ action: 'bind', ref, config })
+      nextDay()
+      disconnect = true
+      provider.readFile.mockClear()
+      await service.catchUp()
+      const retry = Date.now() + 60000
+      expect(row()).toMatchObject({
+        failure: 'waiting-host',
+        status: '等待主机上线',
+        nextRetryAt: retry,
+        attempts: 0,
+        pending: { runId: initial },
+      })
+      expect(initial).toBeTruthy()
+      expect(service.flow.nextWakeAt?.()).toBe(retry)
+      expect(provider.readFile).toHaveBeenCalledTimes(phase === 'status' ? 0 : 1)
+      disconnect = false
+      vi.setSystemTime(retry - 1)
+      await service.catchUp()
+      expect(sent).toEqual([])
+      vi.setSystemTime(retry)
+      service.flow.onWake?.(retry)
+      await service.catchUp()
+      expect(sent).toEqual([initial])
+      expect(row().pending).toMatchObject({ runId: initial, session: 'thread', verifyOnly: true })
+      const receipt = {
+        ...config,
+        runId: initial,
+        reportDate: row().pending.date,
+        reportedAt: 'today',
+      }
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () =>
+          Response.json({
+            encoding: 'base64',
+            content: Buffer.from(JSON.stringify(receipt)).toString('base64'),
+          }),
+        ),
+      )
+      vi.setSystemTime(row().nextRetryAt)
+      await service.catchUp()
+      expect(row().status).toBe('已汇报')
+      expect(row().pending).toBeUndefined()
+      expect(service.flow.nextWakeAt?.()).toBeUndefined()
+      expect(sent).toEqual([initial])
+    } finally {
+      vi.unstubAllGlobals()
+      await service.close()
+    }
+  },
+)

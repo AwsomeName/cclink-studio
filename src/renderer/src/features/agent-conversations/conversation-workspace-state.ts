@@ -524,7 +524,12 @@ export function mergeWorkspaceConversationSnapshot(
 
   for (const conversation of currentWorkspaceConversations) {
     const restored = mergedTargetConversations[conversation.id]
-    if (!restored || conversation.loading || conversation.updatedAt >= restored.updatedAt) {
+    if (
+      !restored ||
+      conversation.loading ||
+      conversation.activeRunId ||
+      conversation.updatedAt >= restored.updatedAt
+    ) {
       mergedTargetConversations[conversation.id] =
         restored?.affairDraftLoaded && !conversation.affairDraftLoaded
           ? {

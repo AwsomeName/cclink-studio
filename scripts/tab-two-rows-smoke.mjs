@@ -7,7 +7,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
-import { createFromTabMenu, openTabCreateMenu } from './tab-create-menu.mjs'
+import { assertProjectMenu, createFromTabMenu, openTabCreateMenu } from './tab-create-menu.mjs'
 
 const studio = createDevelopmentSmoke(import.meta.url)
 const { runDir } = studio
@@ -262,30 +262,31 @@ async function main() {
     assert((await page.locator('.toast', { hasText: '单独一行' }).count()) === 0, '重复提示')
   })
 
+  // Pin the shortcut preference for the Markdown and browser scenarios below.
+  await page.evaluate(async () => {
+    const { useSettingsStore } = await import('/src/stores/settings-store.ts')
+    await useSettingsStore.getState().updateSettings({ macNewTabTarget: 'markdown' })
+  })
   await check('首页没有本页栏', async () => {
     assert((await bar(page).count()) === 0, '首页出现了本页栏')
     await shot(page, '01-home')
   })
 
-  await check('＋菜单：项目齐全，快捷键标在会触发的那一项', async () => {
+  await check('···菜单：项目齐全，快捷键标在会触发的那一项', async () => {
     const menu = await openTabCreateMenu(page)
     assert((await page.locator('.open-pages').count()) === 0, '左栏仍显示打开的页面')
-    const labels = await menu
-      .getByRole('menuitem')
-      .evaluateAll((items) => items.map((item) => item.getAttribute('aria-label')))
-    assert(
-      labels.join() === '网页,Markdown,终端,远程桌面,重新打开关闭的标签,最近关闭…',
-      labels.join(),
-    )
-    const markdown = await menu.getByRole('menuitem', { name: 'Markdown' }).innerText()
+    await assertProjectMenu(menu)
+    const markdown = await menu
+      .getByRole('menuitem', { name: '新建 Markdown', exact: true })
+      .innerText()
     assert(markdown.includes('⌘T'), `Markdown 项没有 ⌘T：${markdown}`)
-    await shot(page, '02-plus-menu')
+    await shot(page, '02-more-menu')
     await page.keyboard.press('ArrowDown')
     await page.keyboard.press('Escape')
     await menu.waitFor({ state: 'hidden' })
     assert(
-      await page.evaluate(() => document.activeElement?.matches('.tab-create-plus-button')),
-      'Esc 后焦点没有回到＋按钮',
+      await page.evaluate(() => document.activeElement?.matches('.tab-more-button')),
+      'Esc 后焦点没有回到···按钮',
     )
   })
 
@@ -404,7 +405,7 @@ async function main() {
     await page.locator('.xterm').first().click()
     await page.keyboard.type('exit')
     await page.keyboard.press('Enter')
-    await page.locator('.page-bar').getByRole('button', { name: '重新启动终端' }).waitFor({
+    await page.locator('.page-bar').getByRole('button', { name: '继续' }).waitFor({
       timeout: 15_000,
     })
     await shot(page, '09-terminal-ended')
@@ -423,6 +424,9 @@ async function main() {
           visible: list.filter((r) => r.left >= box.left - 1 && r.right <= box.right + 1).length,
           min: Math.min(...list.map((r) => Math.round(r.width))),
           active: Math.round(active.width),
+          stripWidth: box.width,
+          offset: active.left - box.left,
+          groupWidth: el.closest('.tab-bar').clientWidth,
           activeVisible: active.left >= box.left - 1 && active.right <= box.right + 1,
           more: document.querySelector('.tab-overflow-trigger')?.textContent ?? null,
         }
@@ -511,7 +515,7 @@ async function main() {
     assert(next.indexOf((await activeTab(page)).id) === next.indexOf(order[2]) + 1, '位置不对')
   })
 
-  await check('左右分栏：每组各有两行，＋在各自组里新建', async () => {
+  await check('左右分栏：每组各有两行，···在各自组里新建', async () => {
     await page.evaluate(() => document.activeElement?.blur?.())
     await page.locator('.tab-strip .tab', { hasText: 'p3' }).click()
     await nativeBounds(page)
@@ -543,7 +547,33 @@ async function main() {
     await page.setViewportSize({ width: 900, height: 900 })
     await sleep(600)
     await rowGeometry(page, '窄分栏')
-    await shot(page, '13-split-narrow')
+    for (const width of [900, 700, 1100, 1800]) {
+      await page.setViewportSize({ width, height: 900 })
+      await page.waitForFunction(
+        () =>
+          [...document.querySelectorAll('.editor-group')].every((group) => {
+            const buttons = [
+              ...group.querySelectorAll(
+                '.tab-quick-tools button,.editor-group-action,.tab-overflow-trigger',
+              ),
+            ]
+            const box = group.getBoundingClientRect()
+            const direct = group.querySelector('.tab-new-browser')
+            if ((box.width >= 500 && !direct) || (box.width < 300 && direct)) return false
+            return buttons.every((button) => {
+              const r = button.getBoundingClientRect()
+              return (
+                r.left >= box.left - 1 &&
+                r.right <= box.right + 1 &&
+                button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+              )
+            })
+          }),
+        null,
+        { timeout: 5000 },
+      )
+      if (width === 900) await shot(page, '13-split-narrow')
+    }
     await page.getByRole('button', { name: '合并分栏', exact: true }).first().click()
     await page.setViewportSize({ width: 1440, height: 900 })
   })

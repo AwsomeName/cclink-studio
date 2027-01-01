@@ -1,4 +1,6 @@
 import { StaleContextTargetError } from '../context-target'
+import { isFixedSpacePath } from '@shared/fixed-spaces'
+import { useFixedSpacesStore } from '../../workspace-open/fixed-spaces-state'
 import { selectUpload } from '../../cloud-storage/upload-command'
 import { readVideoProjectId } from '../../media-production/video-project-file'
 import { useUIStore } from '../../../stores/ui-store'
@@ -490,7 +492,10 @@ export function createFileContextCommands(): Command[] {
         label: trash ? '上传并校验后移入废纸篓' : '上传到 Google Drive…',
         category: '文件',
         contextOnly: true,
-        visible: (c) => !!fileTarget(c)?.workspaceKey,
+        visible: (c) => {
+          const root = fileTarget(c)?.workspaceKey
+          return !!root && !isFixedSpacePath(useFixedSpacesStore.getState().spaces, root)
+        },
         action: async (c) => {
           const current = () => {
             try {

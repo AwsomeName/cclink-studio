@@ -76,17 +76,17 @@ it('leads from a task to where its parent goes on now, and names the worktree', 
   expect(open).toHaveBeenCalledWith('b')
 })
 
-it('switches to a task and unfolds the parent in the lists', () => {
+it('switches to a task without opening the parent in the lists', () => {
   show('b')
   expect(host.textContent).toContain('已派生子任务 (1)')
   const task = host.querySelector<HTMLButtonElement>('.session-relation-task button')!
   expect(task.textContent).toContain('待确认')
   act(() => task.click())
   expect(open).toHaveBeenCalledWith('t')
-  expect(useSessionGroupExpansion.getState().expanded).toEqual({ a: true })
+  expect(useSessionGroupExpansion.getState().expanded).toEqual({})
 })
 
-it('shows the full path and reveals both folded ancestors when navigating deep tasks', () => {
+it('shows the full path and preserves manual folds when navigating deep tasks', () => {
   const projection = projectSessions([
     ...nodes,
     node('g', '孙任务', { delegation: { parentId: 't' } }),
@@ -98,37 +98,31 @@ it('shows the full path and reveals both folded ancestors when navigating deep t
         <SessionRelationStrip projection={projection} sessionId={sessionId} onOpen={open} />,
       ),
     )
-  const fold = () => {
-    const { setExpanded } = useSessionGroupExpansion.getState()
-    setExpanded('a', false)
-    setExpanded('t', false)
-  }
-  fold()
+  const expanded = { a: false, t: false }
+  useSessionGroupExpansion.setState({ expanded })
   visit('t')
   act(() => button('孙任务').click())
   expect(open).toHaveBeenLastCalledWith('g')
-  expect(useSessionGroupExpansion.getState().expanded).toMatchObject({ a: true, t: true })
+  expect(useSessionGroupExpansion.getState().expanded).toEqual(expanded)
 
   visit('g')
   expect(host.textContent).toContain('↳ 派生路径：主会话agy→子任务Claude')
-  fold()
   act(() => button('曾孙任务').click())
   expect(open).toHaveBeenLastCalledWith('gg')
-  expect(useSessionGroupExpansion.getState().expanded).toMatchObject({ a: true, t: true, g: true })
+  expect(useSessionGroupExpansion.getState().expanded).toEqual(expanded)
 
   visit('gg')
   expect(host.textContent).toContain('↳ 派生路径：主会话agy→子任务Claude→孙任务Codex')
-  fold()
   act(() => button('孙任务').click())
   expect(open).toHaveBeenLastCalledWith('g')
-  expect(useSessionGroupExpansion.getState().expanded).toMatchObject({ a: true, t: true })
+  expect(useSessionGroupExpansion.getState().expanded).toEqual(expanded)
   act(() => button('子任务').click())
   expect(open).toHaveBeenLastCalledWith('t')
   act(() => button('主会话').click())
   expect(open).toHaveBeenLastCalledWith('b')
 })
 
-it('links to the continuing rows but expands original keys across forks and archived segments', () => {
+it('links to the continuing rows without expanding original keys across forks and archived segments', () => {
   const next = (id: string, sourceId: string, delta = 0) =>
     node(id, id, { handoff: { ...handoff, sourceId, createdAt: handoff.createdAt + delta } })
   const projection = projectSessions([
@@ -158,7 +152,7 @@ it('links to the continuing rows but expands original keys across forks and arch
     act(() => button(id).click())
     expect(open).toHaveBeenLastCalledWith(id)
   }
-  expect(useSessionGroupExpansion.getState().expanded).toEqual({ a: true, child: true })
+  expect(useSessionGroupExpansion.getState().expanded).toEqual({})
 })
 
 it('returns from an earlier segment, and stays away from an ordinary session', () => {

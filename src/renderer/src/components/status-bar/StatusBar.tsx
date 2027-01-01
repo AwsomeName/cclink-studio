@@ -1,3 +1,4 @@
+import { isFixedSpacePath } from '@shared/fixed-spaces'
 import { UploadDialog } from '../../features/cloud-storage/UploadDialog'
 import { cloudSize } from '@shared/cloud-storage'
 import { openDrive } from '../../features/cloud-storage/navigation'
@@ -15,6 +16,7 @@ import {
 import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
 import { openDiarySync } from '../../features/workspace-open/open-diary-sync'
 import { RunningWork } from './RunningWork'
+import { KaggleBadge } from '../../features/hosts/KaggleBadge'
 import { ModalBadge } from '../../features/hosts/ModalHostOverview'
 import { ColabBadge } from '../../features/hosts/ColabHostOverview'
 import { HostStatusItem } from '../../features/hosts/HostStatusItem'
@@ -127,7 +129,16 @@ export function StatusBar(): React.ReactElement {
   const showContextMenu = useContextMenuStore((s) => s.show)
   const executeCommand = useCommandStore((s) => s.executeCommand)
 
-  const personal = useFixedSpacesStore((s) => s.spaces?.personal)
+  const spaces = useFixedSpacesStore((s) => s.spaces)
+  const personal = spaces?.personal
+  const driveLabel = [
+    '云盘',
+    drive?.activeCount ? drive.activeCount + ' 项传输' : '',
+    drive?.quotaPaused ? '配额暂停' : drive?.pausedCount ? drive.pausedCount + ' 项待处理' : '',
+    drive?.reason ? '连接异常' : !drive?.connected ? '待核验' : '',
+  ]
+    .filter(Boolean)
+    .join(' · ')
   const diaryPath =
     activeWorkspaceRef.kind === 'local' &&
     personal?.diaryRootConfirmed &&
@@ -251,6 +262,7 @@ export function StatusBar(): React.ReactElement {
 
           <ColabBadge />
           <ModalBadge />
+          <KaggleBadge />
           <HostStatusItem />
           {projectSettings?.settings.type === 'diary' && <AiStatusBarItem />}
           {activeWorkspaceRef.kind === 'remote' ? (
@@ -304,14 +316,20 @@ export function StatusBar(): React.ReactElement {
 
         <div className="status-bar-right">
           <UploadDialog />
-          {(drive?.connected || !!drive?.activeCount) && workspacePath && (
+          {drive?.authorized && workspacePath && !isFixedSpacePath(spaces, workspacePath) && (
             <button
-              className="status-item"
-              title="打开 Google Drive 云盘"
+              className="status-bar-item"
+              title={
+                '打开 Google Drive 云盘 · ' +
+                drive.alias +
+                ' · ' +
+                cloudSize(drive.usage) +
+                ' / ' +
+                cloudSize(drive.limit)
+              }
               onClick={() => openDrive(workspacePath)}
             >
-              ☁ {drive.activeCount ? drive.activeCount + ' 项传输 · ' : ''}
-              {cloudSize(drive.usage)} / {cloudSize(drive.limit)}
+              ☁ {driveLabel}
             </button>
           )}
           <div id="status-local-quota" />

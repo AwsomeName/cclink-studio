@@ -109,6 +109,8 @@ import { SessionDiagnosticReferenceStore } from './session-diagnostic-reference-
 import type { ClaudeRuntimeErrorCode, ClaudeRuntimeProvenance } from '../../shared/claude-runtime'
 import {
   supportsManualCompaction,
+  supportsLocalPromptSuggestion,
+  promptSuggestionRuntimeKey,
   DEFAULT_AGENT_RUNTIME_BINDING,
   NEW_LOCAL_AGENT_RUNTIME_BINDING,
   RETIRED_ACP_MESSAGE,
@@ -1190,7 +1192,7 @@ export class AgentBridge {
                       : 'unsupported-runtime'
         console.info('[AgentSuggestion]', {
           stage: 'eligibility',
-          provider: effectiveRuntime.kind,
+          provider: promptSuggestionRuntimeKey(effectiveRuntime),
           conversation: conversationId.slice(-8),
           run: runId.slice(-8),
           reason: skipReason,
@@ -1460,6 +1462,7 @@ export class AgentBridge {
     timeoutMs?: number
     signal?: AbortSignal
     predictionBinding?: AgentRuntimeBinding
+    modelId?: string | null
   }): Promise<string> {
     return this.internalText(input)
   }
@@ -1559,7 +1562,11 @@ export class AgentBridge {
         automaticRuntime: !explicit,
         ...(explicit ? { runtimeBinding: explicit.binding, textSignal: input.signal } : {}),
         ...(input.predictionBinding
-          ? { runtimeBinding: input.predictionBinding, predictionSignal: input.signal }
+          ? {
+              runtimeBinding: input.predictionBinding,
+              predictionSignal: input.signal,
+              modelId: input.modelId,
+            }
           : {}),
         runId,
         workspaceRef: input.workspacePath
@@ -2124,6 +2131,7 @@ export class AgentBridge {
       }
     }
     this.switching.add(id)
+    if (this.manualPrediction?.input.conversationId === id) this.manualPrediction.controller.abort()
     try {
       await this.runtime.getBackend(id).waitForTerminalCleanup?.()
       check()
@@ -2619,7 +2627,9 @@ export class AgentBridge {
         (binding.selection && !this.deps.openCode?.connections))
     )
       return
-    if (binding && ['codex', 'claude-code', 'claude-local'].includes(binding.kind)) return binding
+    if (input.expectedRuntime && input.expectedRuntime !== promptSuggestionRuntimeKey(binding))
+      return
+    if (supportsLocalPromptSuggestion(binding)) return binding
   }
 
   async requestPromptSuggestion(
@@ -2656,6 +2666,7 @@ export class AgentBridge {
           purpose: 'prompt-suggestion',
           prompt: manualSuggestionPrompt(input.recentTurns),
           predictionBinding: binding,
+          modelId: input.modelId,
           signal,
         })
         if (signal.aborted || this.predictionBinding(input) !== binding) return cancelled()

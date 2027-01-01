@@ -1,3 +1,4 @@
+import { ProjectFileError } from '../../shared/project-file-error'
 import {
   assertProductIdle,
   runFields,
@@ -27,7 +28,6 @@ import {
   type ProductIterateCase,
   type ProductIterateIssue,
   type ProductIterateJob,
-  type ProductIterateReadInput,
   type ProductIterateResult,
   type ProductIterateSnapshot,
 } from '../../shared/app-development'
@@ -96,7 +96,7 @@ function sanitizeFenceText(text: string): string {
   return text.replace(/```/g, '``\u200b`')
 }
 
-function extractIssueJson(markdown: string): JsonRecord | null {
+function extractIssueJson(markdown: string, requireValidRecords = false): JsonRecord | null {
   const dataMarkerIdx = markdown.lastIndexOf('\n## 数据')
   const searchRegion = dataMarkerIdx >= 0 ? markdown.slice(dataMarkerIdx) : markdown
   let lastMatch: string | null = null
@@ -105,7 +105,7 @@ function extractIssueJson(markdown: string): JsonRecord | null {
   while ((match = ISSUE_JSON_BLOCK_RE.exec(searchRegion)) !== null) {
     lastMatch = match[1]
   }
-  if (!lastMatch && dataMarkerIdx >= 0) {
+  if (!requireValidRecords && !lastMatch && dataMarkerIdx >= 0) {
     ISSUE_JSON_BLOCK_RE.lastIndex = 0
     while ((match = ISSUE_JSON_BLOCK_RE.exec(markdown)) !== null) {
       lastMatch = match[1]
@@ -216,6 +216,7 @@ function countReproductions(occurrences: unknown[]): number {
 }
 
 export interface EvidenceReader {
+  requireValidRecords?: boolean
   read(segments: string[], name: string): Promise<string | null>
   list(segments: string[], type: 'directory' | 'file'): Promise<string[]>
 }
@@ -265,9 +266,15 @@ async function readLatestCaseResult(
         throw new Error(`${segments.join('/')}/result.json 格式损坏`)
       }
       if (!isRecord(parsed)) throw new Error(`${segments.join('/')}/result.json 内容不是对象`)
+      if (
+        reader.requireValidRecords &&
+        (typeof parsed.state !== 'string' ||
+          !RESULT_STATE_SET.has(parsed.state.trim().toUpperCase()))
+      )
+        throw new Error(`${segments.join('/')}/result.json 状态无效`)
       return { kind: 'ok', data: parsed }
     } catch (error) {
-      if (strictRead) throw error
+      if (reader.requireValidRecords || strictRead || error instanceof ProjectFileError) throw error
       if (error instanceof Error && error.message.includes('符号链接')) throw error
       issuesOut.push(error instanceof Error ? error.message : `cases/${caseId} 实测结果文件损坏`)
       return { kind: 'corrupt' }
@@ -345,13 +352,21 @@ async function readCaseSign(
   try {
     const text = await reader.read(['cases', caseId], 'sign.json')
     if (text === null) return undefined
-    const parsed: unknown = JSON.parse(text)
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(text)
+    } catch {
+      throw new Error(`cases/${caseId}/sign.json 格式损坏`)
+    }
     if (!isRecord(parsed)) throw new Error(`cases/${caseId}/sign.json 内容不是对象`)
     const verdict =
       parsed.verdict === 'PASSED' || parsed.verdict === 'FAILED' ? parsed.verdict : null
     const binding = typeof parsed.binding === 'string' ? parsed.binding : ''
     const at = typeof parsed.at === 'string' ? parsed.at : ''
-    if (!verdict || !binding || !at) return undefined
+    if (!verdict || !binding.trim() || !at.trim()) {
+      if (reader.requireValidRecords) throw new Error(`cases/${caseId}/sign.json 走查记录不完整`)
+      return undefined
+    }
     return {
       verdict,
       note: typeof parsed.note === 'string' ? parsed.note : '',
@@ -360,7 +375,7 @@ async function readCaseSign(
       ...(typeof parsed.signer === 'string' && parsed.signer ? { signer: parsed.signer } : {}),
     }
   } catch (error) {
-    if (strictRead) throw error
+    if (reader.requireValidRecords || strictRead || error instanceof ProjectFileError) throw error
     if (error instanceof Error && error.message.includes('符号链接')) throw error
     issuesOut.push(error instanceof Error ? error.message : `cases/${caseId}/sign.json 格式损坏`)
     return undefined
@@ -386,13 +401,13 @@ async function readCaseIssues(
     try {
       text = await reader.read(segments, fileName)
     } catch (error) {
-      if (strictRead) throw error
+      if (strictRead || error instanceof ProjectFileError) throw error
       if (error instanceof Error && error.message.includes('符号链接')) throw error
       issuesOut.push(`问题单 ${fileName} 无法读取`)
       continue
     }
     if (text === null) continue
-    const data = extractIssueJson(text)
+    const data = extractIssueJson(text, reader.requireValidRecords)
     if (!data) {
       if (strictRead) throw new Error(`问题单 ${fileName} 缺少有效 JSON 数据块`)
       issuesOut.push(`问题单 ${fileName} 缺少有效 JSON 数据块`)
@@ -512,7 +527,19 @@ export async function projectIterate(
   strictRead: boolean,
 ): Promise<ProductIterateSnapshot> {
   const { featurePath, devRevision = '', issues } = casesSnap
-  const productRound = productRoundSchema.safeParse(iterateState.productRound).data ?? 'R1'
+  const round = (value: unknown, fallback: string) => {
+    const parsed = productRoundSchema.safeParse(value)
+    if (!parsed.success && reader?.requireValidRecords && value !== undefined)
+      throw Error('runs/4-iterate/screens.json 轮次无效')
+    return parsed.data ?? fallback
+  }
+  const productRound = round(iterateState.productRound, 'R1')
+  if (
+    reader?.requireValidRecords &&
+    iterateState.screenRounds !== undefined &&
+    !isRecord(iterateState.screenRounds)
+  )
+    throw Error('runs/4-iterate/screens.json 画面轮次无效')
   const screenRounds = isRecord(iterateState.screenRounds) ? iterateState.screenRounds : {}
   const roundFor = (id: string) => {
     // 局部重开后新增的页面从自己的 R1 起步。跨画面验收随功能复核。
@@ -520,7 +547,7 @@ export async function projectIterate(
       id !== PRODUCT_CASE_UNASSIGNED && Array.isArray(iterateState.roundChanges)
         ? 'R1'
         : productRound
-    return productRoundSchema.safeParse(screenRounds[id]).data ?? initial
+    return round(screenRounds[id], initial)
   }
   const retained = isRecord(iterateState.retainedBaselines) ? iterateState.retainedBaselines : {}
   const signoffs = isRecord(iterateState.screenSignoffs) ? iterateState.screenSignoffs : {}
@@ -1117,7 +1144,7 @@ function buildIteratePrompt(
 }
 
 export async function readProductIterate(
-  input: ProductIterateReadInput,
+  input: { workspacePath: string; featurePath: string },
   options: ProductIterateActionOptions = {},
 ): Promise<ProductIterateSnapshot> {
   const loaded = await loadFeatureIterateState(
@@ -1128,7 +1155,12 @@ export async function readProductIterate(
   )
   const { featureReal } = await resolveVerifiedFeatureDir(input.workspacePath, input.featurePath)
   const snap = loaded.snapshot
-  snap.signoffs = await readSignoffs(featureReal, snap.featureId, loaded.iterateState, snap.issues)
+  snap.signoffs = await readSignoffs(
+    evidenceReader(featureReal, false),
+    snap.featureId,
+    loaded.iterateState,
+    snap.issues,
+  )
   return snap
 }
 
@@ -1564,7 +1596,12 @@ async function startRound(
     ? { ...iterateState.previousBuilds }
     : {}
   const seen = knownBuilds(iterateState)
-  const history = await readSignoffs(featureReal, snapshot.featureId, iterateState, snapshot.issues)
+  const history = await readSignoffs(
+    evidenceReader(featureReal, false),
+    snapshot.featureId,
+    iterateState,
+    snapshot.issues,
+  )
   for (const value of [
     snapshot.testedBuild,
     ...snapshot.cases.map((c) => c.latestResult.apkSha256),

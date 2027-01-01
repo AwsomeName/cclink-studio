@@ -1,21 +1,17 @@
 import { activateOrFocusTab } from '../../utils/activate-or-focus-tab'
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
+import { useCallback, useRef, useState, type RefObject } from 'react'
 import type { BrowserHistoryEntry } from '@shared/ipc/browser'
 import { FloatingSurface } from '../common/FloatingSurface'
-import { IconFile, IconGlobe, IconReopen } from '../common/Icons'
+import { IconGlobe, IconReopen } from '../common/Icons'
 import { useTabStore } from '../../stores/tab-store'
 import { useBrowserStore } from '../../stores/browser-store'
 import { useUIStore } from '../../stores/ui-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
-import { useToastStore } from '../common/Toast'
 import { useCommandShortcutLabel } from '../../features/shortcuts/use-command-shortcut-label'
 import { useBrowserHistory } from '../../features/browser/use-browser-history'
 import { openDefaultBrowserTab } from '../../features/web-resources/open-default-browser-tab'
 import { findOrdinaryBrowserTabByUrl } from '../sidebar/browser-sidebar-view-model'
-import { workspaceRefKey } from '@shared/workspace-ref'
 import { useRecentlyClosedStore } from '../../features/tab-recovery/recently-closed-store'
-import { restoreClosedBatch } from '../../features/tab-recovery/tab-recovery'
-import { TabTypeIcon } from '../../features/tab-identity/TabIdentityIcon'
 import {
   closedEntryKind,
   closeReasonLabel,
@@ -23,6 +19,13 @@ import {
   type ClosedTabEntry,
 } from '../../features/tab-recovery/recently-closed-model'
 
+import {
+  useClosedBatches,
+  restoreBatch,
+  entryFilePath,
+  EntryIcon,
+  formatClosedTime,
+} from './closed-tab-menu-items'
 const HISTORY_PREVIEW_LIMIT = 8
 
 export interface RecentlyClosedMenuProps {
@@ -30,19 +33,6 @@ export interface RecentlyClosedMenuProps {
   onOpenChange?: (open: boolean) => void
   anchorRef?: RefObject<HTMLElement | null>
   hideTrigger?: boolean
-}
-
-function formatClosedTime(timestamp: number, now = Date.now()): string {
-  const date = new Date(timestamp)
-  const time = `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
-  const today = new Date(now)
-  today.setHours(0, 0, 0, 0)
-  const dayStart = new Date(timestamp)
-  dayStart.setHours(0, 0, 0, 0)
-  const days = Math.round((today.getTime() - dayStart.getTime()) / 86_400_000)
-  if (days <= 0) return time
-  if (days === 1) return `昨天 ${time}`
-  return `${date.getMonth() + 1}月${date.getDate()}日 ${time}`
 }
 
 function formatUrl(url: string | undefined): string {
@@ -60,30 +50,7 @@ function projectName(key: string | null): string {
   return key.split('/').filter(Boolean).pop() ?? key
 }
 
-function EntryIcon({ entry }: { entry: ClosedTabEntry }): React.ReactElement {
-  if (entry.snapshot) {
-    return (
-      <span className="recently-closed-entry-icon">
-        <TabTypeIcon
-          tab={{ id: entry.id, type: entry.tabType, title: entry.title, icon: entry.icon }}
-        />
-      </span>
-    )
-  }
-  return entry.tabType === 'browser' && !entry.filePath ? (
-    <IconGlobe size={13} />
-  ) : (
-    <IconFile size={12} />
-  )
-}
-
-/** 引用文件的 Tab：网页之外按 filePath 打开的，恢复前检查文件是否还在。 */
-function entryFilePath(entry: ClosedTabEntry): string | undefined {
-  if (entry.tabType === 'browser') return undefined
-  return entry.filePath ?? entry.snapshot?.filePath
-}
-
-/** “最近关闭 / 浏览历史”弹层；支持自带按钮或受控锚定到「＋」新建按钮。 */
+/** “最近关闭 / 浏览历史”弹层；支持自带按钮或受控锚定到「···」按钮。 */
 export function RecentlyClosedMenu({
   open: controlledOpen,
   onOpenChange,
@@ -101,43 +68,13 @@ export function RecentlyClosedMenu({
     [isControlled, onOpenChange],
   )
   const { history } = useBrowserHistory(HISTORY_PREVIEW_LIMIT, open)
-  const [missingFiles, setMissingFiles] = useState<Set<string>>(new Set())
   const internalAnchorRef = useRef<HTMLDivElement>(null)
   const anchorRef = externalAnchorRef ?? internalAnchorRef
-  const batches = useRecentlyClosedStore((state) => state.batches)
   const storeWorkspaceKey = useRecentlyClosedStore((state) => state.workspaceKey)
   const unseen = useRecentlyClosedStore((state) => state.unseen)
   const activeWorkspaceRef = useWorkspaceStore((state) => state.activeWorkspaceRef)
   const reopenShortcut = useCommandShortcutLabel('workbench.reopenClosedTab')
-  const showToast = useToastStore((state) => state.show)
-  const visibleBatches = storeWorkspaceKey === workspaceRefKey(activeWorkspaceRef) ? batches : []
-
-  useEffect(() => {
-    if (!open) return
-    let cancelled = false
-    const files = visibleBatches.flatMap((batch) =>
-      batch.entries.flatMap((entry) => {
-        const filePath = entryFilePath(entry)
-        return filePath ? [filePath] : []
-      }),
-    )
-    void Promise.all(
-      [...new Set(files)].map(async (filePath) => {
-        try {
-          await window.cclinkStudio.fs.stat(filePath)
-          return null
-        } catch {
-          return filePath
-        }
-      }),
-    ).then((results) => {
-      if (!cancelled) setMissingFiles(new Set(results.filter((item): item is string => !!item)))
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [open, visibleBatches])
-
+  const { visibleBatches, missingFiles, restoring, matches } = useClosedBatches(open)
   const toggle = (): void => {
     if (!open) useRecentlyClosedStore.getState().markSeen()
     setOpen(!open)
@@ -152,9 +89,7 @@ export function RecentlyClosedMenu({
 
   const restore = (batch: ClosedTabBatch, entryIds?: string[]): void => {
     setOpen(false)
-    void restoreClosedBatch(batch.id, entryIds).catch((error: unknown) =>
-      showToast(error instanceof Error ? error.message : String(error), 'error'),
-    )
+    restoreBatch(batch, entryIds)
   }
 
   const openHistory = (entry: BrowserHistoryEntry): void => {
@@ -194,7 +129,7 @@ export function RecentlyClosedMenu({
         key={`${batch.id}:${entry.id}`}
         type="button"
         className="recently-closed-entry"
-        disabled={missing}
+        disabled={missing || restoring.has(entry.id)}
         title={entry.url ?? entry.filePath ?? entry.snapshot?.filePath ?? entry.title}
         aria-label={`恢复 ${displayLabel}`}
         onClick={() => restore(batch, [entry.id])}
@@ -219,7 +154,7 @@ export function RecentlyClosedMenu({
     >
       <div className="recently-closed-header">
         <strong>最近关闭</strong>
-        {storeWorkspaceKey && (
+        {matches && storeWorkspaceKey && (
           <span className="recently-closed-scope">
             · 仅当前项目 {projectName(storeWorkspaceKey)}
           </span>
@@ -255,6 +190,7 @@ export function RecentlyClosedMenu({
                   <button
                     type="button"
                     className="recently-closed-restore-all"
+                    disabled={batch.entries.some((e) => restoring.has(e.id))}
                     title={`全部恢复这一批（${batch.entries.length} 个标签）`}
                     aria-label={`全部恢复（${batch.entries.length} 个标签）`}
                     onClick={() => restore(batch)}

@@ -1,17 +1,13 @@
 import { CompanySidebar } from '../../features/company-workspace/CompanySidebar'
 import { CompanyProductShortcuts } from '../../features/company-workspace/DashboardPanel'
-import { activateAssets } from '../../features/promotion/asset-library'
-import { promotionStages } from '../../features/promotion/promotion-stages'
+import { activatePromotion } from '../../features/promotion/promotion-navigation'
+import { promotionPanel, promotionStages } from '../../features/promotion/promotion-stages'
 import { isProjectAffairPath } from '@shared/project-affair/project-affair'
 import { useDriveStatus } from '../../features/cloud-storage/cloud-storage-store'
 import { openDrive } from '../../features/cloud-storage/navigation'
 import { IconCloud, IconMobile } from '../common/Icons'
 import { openVideo } from '../../features/media-production/video-navigation'
-import {
-  runProjectCommand,
-  showProjectFiles,
-  useTerminalReason,
-} from '../../features/workspace-open/project-tools'
+import { showProjectFiles } from '../../features/workspace-open/project-tools'
 import { frontendTab } from '../../features/hosting/frontend-tab'
 import { useProjectBlockers } from '../../features/project-affair/project-blockers'
 import { usePublishingHistory } from '../../features/article-publishing/publishing-history'
@@ -34,7 +30,7 @@ import {
 import { openCompanyWorkspace } from '../../features/company-workspace/company-workspace-commands'
 import { hasDiarySchedule } from '../../stores/capability-layout'
 import { CapabilityGrid, type Capability } from './capability-grid'
-import { useWorkCapabilities } from './project-mode-grid'
+import { projectCapability, useWorkCapabilities } from './project-mode-grid'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import './ActivityBar.css'
 import React, { useEffect, useRef, useState } from 'react'
@@ -90,8 +86,14 @@ interface ActivityBarItem {
 }
 const FILE_ENTRY: ActivityBarItem = { id: 'files', Icon: ActivityFilesIcon, label: '文件' }
 const HANDOFF_ENTRY: ActivityBarItem = { id: 'handoffs', Icon: ActivityAffairsIcon, label: '交办' }
+const TERMINAL_ENTRY: ActivityBarItem = {
+  id: 'terminal',
+  Icon: ActivityTerminalIcon,
+  label: '终端',
+  hint: '终端列表与历史',
+}
 const TOOL_ENTRIES: ActivityBarItem[] = [
-  { id: 'terminal', Icon: ActivityTerminalIcon, label: '终端记录' },
+  TERMINAL_ENTRY,
   { id: 'operations', Icon: ActivityWebAccountsIcon, label: '网站与账号' },
   {
     id: 'scheduled-tasks',
@@ -145,7 +147,6 @@ export function ActivityBar({
 
 function ProjectActivities(): React.ReactElement {
   const { activeRef, workspaceType, fixed, projectRef } = useProjectNavigationScope()
-  const terminalReason = useTerminalReason()
   const diaryDefault = useDiaryNavigation((state) => state.defaultPage)
   const diaryPage = useDiaryNavigation((state) => state.page)
   const { personalPath, isPersonal, layout, showCalendar } = useDiarySidebarLayout()
@@ -218,7 +219,8 @@ function ProjectActivities(): React.ReactElement {
   }, [activeRef])
 
   const handleClick = (id: ActivityPanel, destination?: 'existing-work'): void => {
-    if (id === 'promotion-assets' && projectRef) return activateAssets(projectRef)
+    const promotion = promotionPanel(id)
+    if (promotion && projectRef) return activatePromotion(projectRef, promotion.id)
     if (id === 'video-creation' && activeRef.kind === 'local' && !destination) {
       if (agentPanelMode !== 'right') setAgentPanelMode('right', 'user')
       if (
@@ -264,7 +266,9 @@ function ProjectActivities(): React.ReactElement {
   const nav = isProjectNavPanel(activePanel)
   const homeSelected = nav && activeTab?.type === 'workspace-home' && !activeTab.settingsSection
   const hosting = activeRef.kind === 'local' && !fixed
-  const projectTools = activeRef.kind === 'remote' || (hosting && workspaceType !== 'diary')
+  const project = hosting || activeRef.kind === 'remote'
+  const projectTools = project && workspaceType !== 'diary'
+  const projectEntry = (entry: Capability) => projectCapability(activeRef, entry)
   const standard = useWorkspaceStore(isStandardProject) && hosting
   const standardGeneral = standard && workspaceType === 'general'
   const entries: Capability[] = []
@@ -288,9 +292,9 @@ function ProjectActivities(): React.ReactElement {
     open: () => handleClick(id),
   })
   const drive = useDriveStatus()
-  const hostingEntries: Capability[] = hosting
+  const hostingEntries: Capability[] = project
     ? [
-        {
+        projectEntry({
           id: 'frontend-hosting',
           label: '前端',
           Icon: ActivityProjectsIcon,
@@ -299,11 +303,11 @@ function ProjectActivities(): React.ReactElement {
             activePanel === 'frontend-hosting' ||
             (nav && !!activeTab && frontendTab(activeTab, activeRef.path)),
           open: () => openHosting(activeRef.path, 'frontend'),
-        },
-        {
+        }),
+        projectEntry({
           id: 'backend-hosting',
           label: '后端',
-          Icon: standard || custom ? ActivityServicesIcon : IconCube,
+          Icon: activeRef.kind === 'remote' || standard || custom ? ActivityServicesIcon : IconCube,
           hint: 'Cloudflare 与本机后台服务',
           active:
             activePanel === 'backend-hosting' || (nav && activeTab?.type === 'backend-hosting'),
@@ -311,7 +315,7 @@ function ProjectActivities(): React.ReactElement {
           badge: customNav?.root === activeRef.path && customNav?.state.service?.running && (
             <span className="hosting-running" aria-label="本项目清单服务运行中" />
           ),
-        },
+        }),
       ]
     : []
   const diaryEntry = ({
@@ -380,27 +384,29 @@ function ProjectActivities(): React.ReactElement {
   if (workspaceType === 'diary') {
     entries.push(...pages.filter((p) => p.id !== '记忆').map(diaryEntry), ...hostingEntries)
   } else {
-    if (hosting && activeRef.kind === 'local') {
-      entries.push({
-        id: 'app-development',
-        Icon: IconMobile,
-        label: 'App 开发',
-        recommended: !standardGeneral,
-        hint: '查看项目中的产品功能与画面',
-        active: nav && activeTab?.type === 'app-development',
-        open: () => {
-          const ui = useUIStore.getState()
-          ui.showPanel('workspace-home')
-          ui.setAgentPanelMode('right', 'user')
-          ui.showAgentChat()
-          useTabStore.getState().openTab({
-            type: 'app-development',
-            title: 'App 开发',
-            icon: '◫',
-            workspaceRef: activeRef,
-          })
-        },
-      })
+    if (project) {
+      entries.push(
+        projectEntry({
+          id: 'app-development',
+          Icon: IconMobile,
+          label: 'App 开发',
+          recommended: !standardGeneral,
+          hint: '查看项目中的产品功能与画面',
+          active: nav && activeTab?.type === 'app-development',
+          open: () => {
+            const ui = useUIStore.getState()
+            ui.showPanel('workspace-home')
+            ui.setAgentPanelMode('right', 'user')
+            ui.showAgentChat()
+            useTabStore.getState().openTab({
+              type: 'app-development',
+              title: 'App 开发',
+              icon: '◫',
+              workspaceRef: activeRef,
+            })
+          },
+        }),
+      )
     }
     if (projectTools || (fixedCompany && !legacy)) entries.push(panel(FILE_ENTRY))
     else entries.push(...hostingEntries)
@@ -428,16 +434,7 @@ function ProjectActivities(): React.ReactElement {
         <span className="activity-handoff-dot" aria-hidden="true" title="本项目有交办待处理" />
       ) : undefined,
   })
-  if (projectTools)
-    entries.push({
-      id: 'new-terminal',
-      label: '终端',
-      Icon: ActivityTerminalIcon,
-      hint: '新建项目终端',
-      actionOnly: true,
-      reason: terminalReason,
-      open: () => void runProjectCommand('terminal.newTab'),
-    })
+  if (projectTools) entries.push(panel(TERMINAL_ENTRY))
   if (!projectTools && workspaceType !== 'diary' && !(fixedCompany && !legacy))
     entries.push(panel(FILE_ENTRY))
   entries.push({
@@ -469,20 +466,28 @@ function ProjectActivities(): React.ReactElement {
       })
   }
   if (projectTools) entries.push(...hostingEntries)
-  if (hosting)
-    entries.push({
-      id: 'cloud-storage',
-      label: '云盘',
-      hint: 'Google Drive 云存储',
-      Icon: IconCloud,
-      active: activeTab?.type === 'cloud-storage',
-      open: () => openDrive(activeRef.path),
-      badge: drive?.activeCount ? (
-        <span className="hosting-running" aria-label="Google Drive 传输中" />
-      ) : (
-        drive?.connected && <span className="hosting-running" aria-label="Google Drive 已连接" />
-      ),
-    })
+  if (project)
+    entries.push(
+      projectEntry({
+        id: 'cloud-storage',
+        label: '云盘',
+        hint: 'Google Drive 云存储',
+        Icon: IconCloud,
+        active: activeTab?.type === 'cloud-storage',
+        open: () => openDrive(activeRef.path),
+        badge: drive?.activeCount ? (
+          <span className="activity-bar-badge" aria-label="Google Drive 传输中">
+            {drive.activeCount}
+          </span>
+        ) : drive?.pausedCount || drive?.reason ? (
+          <span className="activity-bar-badge" aria-label="Google Drive 待处理">
+            !
+          </span>
+        ) : (
+          drive?.connected && <span className="hosting-running" aria-label="Google Drive 已连接" />
+        ),
+      }),
+    )
   if (workspaceType === 'diary' && isPersonal) entries.push(diaryEntry({ id: '个性化' }))
   if (!legacy && workspaceType === 'electronics') {
     modes.sort(
@@ -531,33 +536,16 @@ function ProjectActivities(): React.ReactElement {
     entries.push(
       ...modes.map((item) => (item.id === 'writing' ? { ...item, recommended: false } : item)),
     )
-  if (activeRef.kind === 'remote') {
-    for (const [id, label, Icon] of [
-      ['app-development', 'App 开发', IconMobile],
-      ['frontend-hosting', '前端', ActivityProjectsIcon],
-      ['product-shape', '结构设计', ActivityStructureIcon],
-      ['backend-hosting', '后端', ActivityServicesIcon],
-      ['scheduled-tasks', '定时任务', ActivityScheduledTasksIcon],
-    ] as const)
-      entries.push({
-        id,
-        label,
-        Icon,
-        reason: '需要本地项目',
-        legacy: false,
-        recommended: false,
-        open: () => {},
-      })
-  }
   for (const item of TOOL_ENTRIES) {
-    if (item.id === 'scheduled-tasks' && (activeRef.kind === 'remote' || hasDiarySchedule(entries)))
-      continue
-    entries.push({
+    if (projectTools && item.id === 'terminal') continue
+    const scheduled = item.id === 'scheduled-tasks'
+    if (scheduled && hasDiarySchedule(entries)) continue
+    const tool: Capability = {
       ...panel(item),
       legacy: false,
       recommended: false,
       badge:
-        item.id === 'scheduled-tasks' && scheduledRunCount > 0 ? (
+        scheduled && scheduledRunCount > 0 ? (
           <span
             className="activity-bar-badge"
             role="status"
@@ -566,7 +554,8 @@ function ProjectActivities(): React.ReactElement {
             {scheduledRunCount > 99 ? '99+' : scheduledRunCount}
           </span>
         ) : undefined,
-    })
+    }
+    entries.push(scheduled ? projectEntry(tool) : tool)
   }
   const showPlans =
     workspaceType === 'diary' && diaryPage === '计划' && homeSelected && sidebarVisible
@@ -578,10 +567,9 @@ function ProjectActivities(): React.ReactElement {
         root={root}
         note={
           activeRef.kind === 'remote'
-            ? '能力页面只读，新建与定制由远端 Agent 执行。交办、App 开发、前端、后端、定时任务需要本地项目。'
+            ? '能力页面只读，新建与定制由远端 Agent 执行。远程项目暂不支持运行本地交办。标注「需要本地项目」的能力仅在本地项目可用。'
             : undefined
         }
-        terminalActive={activeTab?.type === 'terminal'}
         defaultHint={
           workspaceType === 'diary' ? '普通模式 · 空间首页' : '普通模式 · 首页与项目会话'
         }

@@ -810,6 +810,10 @@ describe('Modal GPU short jobs', () => {
     logs: 'log line',
   }
   const current: ModalSnapshot = {
+    config: { guardrail: { maxMinutes: 15, defaultBudgetUsd: 1, spendLimitConfirmed: false } },
+    cliInstalled: true,
+    cliVersion: '1.7.1',
+    shared: false,
     profile: 'mine',
     profiles: ['mine', 'team'],
     account: 'personal',
@@ -831,6 +835,7 @@ describe('Modal GPU short jobs', () => {
       </>,
     )
   beforeEach(() => {
+    localStorage.clear()
     selectModalTarget()
     request.mockReset().mockResolvedValue({ ok: true, snapshot: current })
     dialog.showMessageBox.mockReset()
@@ -880,15 +885,16 @@ describe('Modal GPU short jobs', () => {
     expect(container.textContent).toContain('Google Colab GPU')
     expect(container.textContent).toContain('Modal GPU')
     expect(button('＋ 开长驻 GPU & SSH')).toBeUndefined()
-    expect(field('本地项目').textContent).toContain('/repo')
-    expect(field('本地项目').textContent).not.toMatch(/\/hosts|\/closed|\/remote/)
-    expect(request).toHaveBeenCalledWith({
-      action: 'refresh',
-      workspaceId: '/repo',
-      profile: undefined,
-    })
+    expect(request).toHaveBeenCalledWith({ action: 'refresh', profile: undefined })
+    expect(container.textContent).not.toContain('目标本地项目')
     await click(button('＋ 新建任务'))
-    expect(document.body.textContent).toContain('$0.0450')
+    expect(field('目标本地项目').textContent).toContain('/repo')
+    expect(field('目标本地项目').textContent).not.toMatch(/\/hosts|\/closed|\/remote/)
+    expect(document.body.textContent).toContain('$0.1350')
+    expect(field('GPU 型号').textContent).toContain('$0.54/小时')
+    expect(field('GPU 型号').textContent).toContain('$0.7416/小时')
+    expect(field('GPU 型号').textContent).toContain('$2.6892/小时')
+    expect(field('本次 GPU 预算').value).toBe('1')
     dialog.showOpenDialog
       .mockResolvedValueOnce({ filePaths: ['/other/x.py'] })
       .mockResolvedValueOnce({ filePaths: ['/repo/scripts/run.py'] })
@@ -899,20 +905,21 @@ describe('Modal GPU short jobs', () => {
     await click(button('添加文件'))
     expect(document.querySelector('.modal-task pre')?.textContent).toBe('scripts/run.py\ninput.csv')
     await type(field('最长运行分钟'), '61')
-    expect(button('提交任务').disabled).toBe(true)
+    expect(button('确认并提交任务').disabled).toBe(true)
     await type(field('最长运行分钟'), '5')
     await type(field('GPU 型号'), 'L4')
     expect(document.body.textContent).toContain('$0.0618')
     await type(field('本次 GPU 预算'), '0.04')
-    expect(button('提交任务').disabled).toBe(true)
+    expect(button('确认并提交任务').disabled).toBe(true)
     await type(field('本次 GPU 预算'), '0.10')
     await type(field('结果目录'), '../escape')
-    expect(button('提交任务').disabled).toBe(true)
+    expect(button('确认并提交任务').disabled).toBe(true)
     await type(field('结果目录'), 'output/new')
-    expect(request).toHaveBeenCalledTimes(1)
-    await click(button('提交任务'))
+    expect(request.mock.calls.filter(([input]) => input.action === 'run')).toHaveLength(0)
+    await click(button('确认并提交任务'))
     expect(request).toHaveBeenLastCalledWith({
       action: 'run',
+      expectedGuardrail: current.config.guardrail,
       accountRevision: current.accountRevision,
       profile: 'mine',
       workspaceId: '/repo',
@@ -932,8 +939,7 @@ describe('Modal GPU short jobs', () => {
       openWorkspaceRefs: [localWorkspaceRef('/repo'), localWorkspaceRef('/b')],
     })
     await show()
-    expect(request).not.toHaveBeenCalled()
-    await type(field('本地项目'), '/repo')
+    expect(request).toHaveBeenCalledWith({ action: 'refresh', profile: undefined })
     let late!: (result: ModalResponse) => void
     request.mockImplementationOnce(
       () =>
@@ -944,13 +950,6 @@ describe('Modal GPU short jobs', () => {
     await act(async () => changed())
     expect(request).toHaveBeenLastCalledWith({
       action: 'snapshot',
-      workspaceId: '/repo',
-      profile: 'mine',
-    })
-    await type(field('本地项目'), '/b')
-    expect(request).toHaveBeenLastCalledWith({
-      action: 'refresh',
-      workspaceId: '/b',
       profile: 'mine',
     })
     const team = { ...current, account: 'team-space', profile: 'team' }
@@ -962,7 +961,6 @@ describe('Modal GPU short jobs', () => {
     await act(async () => changed())
     expect(request).toHaveBeenLastCalledWith({
       action: 'snapshot',
-      workspaceId: '/b',
       profile: 'team',
     })
   })
@@ -972,16 +970,19 @@ describe('Modal GPU short jobs', () => {
     await click(button('＋ 新建任务'))
     await type(field('Python 脚本'), 'gpu.py')
     request.mockResolvedValueOnce({ ok: false, error: '请先核对付款方式', snapshot: current })
-    await click(button('提交任务'))
+    await click(button('确认并提交任务'))
     expect(document.body.textContent).toContain('请先核对付款方式')
     expect(field('Python 脚本').value).toBe('gpu.py')
     request.mockResolvedValueOnce({
       ok: false,
       error: '云端回执丢失',
-      snapshot: { ...current, jobs: [{ ...job, status: 'unknown' }] },
+      snapshot: {
+        ...current,
+        jobs: [{ ...job, output: field('结果目录').value, status: 'unknown' }],
+      },
     })
-    await click(button('提交任务'))
-    expect(button('提交任务').disabled).toBe(true)
+    await click(button('确认并提交任务'))
+    expect(button('确认并提交任务').disabled).toBe(true)
     await click(button('取消'))
     expect(container.textContent).toContain('释放待核实')
     await render(<ModalBadge />)
@@ -993,49 +994,169 @@ describe('Modal GPU short jobs', () => {
     await click(button('停止并释放 GPU'))
     expect(request).toHaveBeenLastCalledWith({
       action: 'stop',
-      workspaceId: '/repo',
+      accountRevision: current.accountRevision,
       profile: 'mine',
       id: job.id,
     })
     expect(container.textContent).not.toContain('GPU 已释放')
   })
 
-  it('restores only the verified project and profile, then reloads Agent jobs without local workspace ids', async () => {
-    const team = {
-      ...current,
-      account: 'lab',
-      profile: 'team',
-      jobs: [{ ...job, workspaceId: undefined, profile: 'team' }],
+  it('keeps closed projects visible and filters only the table, never the metrics, volumes or badge', async () => {
+    useOpenProjectsStore.setState({ openWorkspaceRefs: [] })
+    const done: ModalJob = {
+      ...job,
+      id: 'studio-' + 'b'.repeat(24),
+      workspaceId: '/closed',
+      script: 'done.py',
+      status: 'succeeded',
+      released: true,
     }
+    request.mockResolvedValue({ ok: true, snapshot: { ...current, jobs: [job, done] } })
     await show()
-    request.mockResolvedValue({ ok: true, snapshot: team })
-    await type(field('计费工作区'), 'team')
-    await render(<></>)
-    const saved = restoreModalTarget()
-    expect(saved).toEqual({ workspaceId: '/repo', profile: 'team' })
-    selectModalTarget(saved.workspaceId, saved.profile)
-    request.mockClear()
-    await show()
-    expect(request).toHaveBeenCalledExactlyOnceWith({
-      action: 'refresh',
-      workspaceId: '/repo',
-      profile: 'team',
+    expect(request).toHaveBeenCalledWith({ action: 'refresh', profile: undefined })
+    expect(container.textContent).toContain('mine · 1 活跃 · 1 待取回')
+    expect(container.textContent).toContain('未打开')
+    expect(button('停止并释放 GPU').disabled).toBe(false)
+    await click(button('停止并释放 GPU'))
+    expect(request).toHaveBeenLastCalledWith({
+      action: 'stop',
+      id: job.id,
+      profile: 'mine',
+      accountRevision: current.accountRevision,
     })
-    expect(container.textContent).toContain(job.id)
-    await act(async () =>
-      useOpenProjectsStore.setState({ openWorkspaceRefs: [localWorkspaceRef('/other')] }),
-    )
-    expect(container.textContent).not.toContain(job.id)
-    expect(button('＋ 新建任务').disabled).toBe(true)
-    await act(async () => changed())
-    expect(request).toHaveBeenCalledTimes(1)
+    await type(document.querySelector('select[aria-label="按所属项目筛选"]')!, '/closed')
+    expect(document.querySelector('table')?.textContent).not.toContain('gpu.py')
+    expect(container.textContent).toContain('gpu.py')
+    expect(document.querySelector('.colab-badge')?.textContent).toContain('1 活跃 · 1 待取回')
+    expect(button('打开原项目后取回').disabled).toBe(true)
+    expect(button('再次运行').disabled).toBe(true)
+    expect(container.textContent).toContain('不会重跑 GPU')
+    await click(button('＋ 新建任务'))
+    expect(button('确认并提交任务').disabled).toBe(true)
+    expect(field('目标本地项目').value).toBe('')
+    expect(request.mock.calls.map(([input]) => input.action)).toEqual([
+      'refresh',
+      'snapshot',
+      'stop',
+    ])
+  })
+
+  it('remembers the last submitted project and clears foreign files and caches on project switch', async () => {
+    useOpenProjectsStore.setState({
+      openWorkspaceRefs: [localWorkspaceRef('/repo'), localWorkspaceRef('/other')],
+    })
+    request.mockResolvedValue({
+      ok: true,
+      snapshot: {
+        ...current,
+        jobs: [
+          { ...job, status: 'stopped', released: true, cacheReady: true },
+          {
+            ...job,
+            profile: 'team',
+            id: 'studio-' + 'b'.repeat(24),
+            script: 'foreign.py',
+            status: 'stopped',
+            released: true,
+            cacheReady: true,
+          },
+        ],
+      },
+    })
+    await show()
+    await click(button('＋ 新建任务'))
+    expect(field('目标本地项目').value).toBe('')
+    await type(field('目标本地项目'), '/repo')
+    await type(field('Python 脚本'), 'train.py')
+    expect(field('挂载持久化卷').textContent).not.toContain('foreign.py')
+    await type(field('结果目录'), 'repo/output')
+    await type(field('挂载持久化卷'), job.id)
+    await type(field('目标本地项目'), '/other')
+    expect(field('结果目录').value).not.toBe('repo/output')
+    expect(field('挂载持久化卷').textContent).not.toContain('gpu.py')
+    expect(field('Python 脚本').value).toBe('')
+    await type(field('Python 脚本'), 'other.py')
+    await click(button('确认并提交任务'))
+    expect(restoreModalTarget()).toEqual({ workspaceId: '/other' })
+    await click(button('＋ 新建任务'))
+    expect(field('目标本地项目').value).toBe('/other')
+  })
+
+  it('guides CLI setup and verifies a default without a project, then edits shared guardrails', async () => {
+    useOpenProjectsStore.setState({ openWorkspaceRefs: [] })
+    const missing = {
+      ...current,
+      profile: undefined,
+      profiles: [],
+      ready: false,
+      cliInstalled: false,
+      diagnostic: 'CLI 不可用',
+    }
+    request.mockResolvedValueOnce({ ok: false, error: 'CLI 不可用', snapshot: missing })
+    await show()
+    expect(container.textContent).toContain('uv tool install modal==1.7.1')
+    expect(container.textContent).toContain('未检测到 Modal CLI')
+    expect(container.textContent).toContain('余额以平台账单为准')
+    const copy = vi.spyOn(clipboard, 'copyTextToClipboard').mockResolvedValue()
+    const launch = vi.spyOn(terminals, 'openHostTerminal').mockResolvedValue()
+    await click(button('复制命令'))
+    expect(copy).toHaveBeenCalledWith('uv tool install modal==1.7.1')
+    await click(button('打开本机终端'))
+    expect(launch).toHaveBeenCalledWith('local', '本机')
+    await click(button('手动指定 CLI 路径…'))
+    await type(field('自定义 modal'), '/opt/bin/modal')
+    request.mockResolvedValueOnce({
+      ok: false,
+      error: '请选择',
+      snapshot: { ...current, profile: undefined, ready: false },
+    })
+    await click(button('保存路径并检测'))
+    expect(request).toHaveBeenLastCalledWith({ action: 'setCli', cliPath: '/opt/bin/modal' })
+    expect(container.textContent).toContain('modal token new --profile')
+    expect(container.textContent).toContain('待登录或选择默认工作区')
+    request.mockResolvedValueOnce({ ok: true, snapshot: { ...current, shared: true } })
+    await click(button('设为默认并验证'))
+    expect(request).toHaveBeenLastCalledWith({ action: 'setDefault', profile: 'mine' })
+    expect(container.textContent).toContain('共享工作区成员可能访问')
+    await click(button('调整护栏'))
+    for (const value of ['0', '-1', '1.1', 'NaN', '1e309', '61']) {
+      await type(field('默认最长运行时间'), value)
+      expect(button('保存设置').disabled).toBe(true)
+    }
+    expect(button('保存设置').disabled).toBe(true)
+    await type(field('默认最长运行时间'), '9')
+    for (const value of ['', '0', '-1', '0.049', 'NaN', '1e309', '101']) {
+      await type(field('默认单次 GPU'), value)
+      expect(button('保存设置').disabled).toBe(true)
+    }
+    await type(field('默认单次 GPU'), '0.2')
+    await click(field('我已在 Modal'))
+    const guardrail = { maxMinutes: 9, defaultBudgetUsd: 0.2, spendLimitConfirmed: true }
+    request.mockResolvedValueOnce({ ok: true, snapshot: { ...current, config: { guardrail } } })
+    await click(button('保存设置'))
+    expect(request).toHaveBeenLastCalledWith({
+      action: 'setGuardrail',
+      profile: 'mine',
+      accountRevision: current.accountRevision,
+      guardrail,
+    })
+    await click(button('＋ 新建任务'))
+    expect(field('最长运行分钟').value).toBe('9')
+    expect(field('本次 GPU 预算').value).toBe('0.2')
   })
 
   it('does not treat a CLI error as a verified profile and protects a draft after account changes', async () => {
     request.mockResolvedValueOnce({
       ok: false,
       error: 'CLI 不可用',
-      snapshot: { ready: false, profiles: [], jobs: [] },
+      snapshot: {
+        ...current,
+        cliInstalled: false,
+        diagnostic: 'CLI 不可用',
+        ready: false,
+        profiles: [],
+        jobs: [],
+      },
     })
     await show()
     expect(container.textContent).toContain('CLI 不可用')
@@ -1048,10 +1169,10 @@ describe('Modal GPU short jobs', () => {
       snapshot: { ...current, accountRevision: 'b'.repeat(24) },
     })
     await act(async () => changed())
-    expect(button('提交任务').disabled).toBe(true)
+    expect(button('确认并提交任务').disabled).toBe(true)
     request.mockResolvedValueOnce({ ok: true, snapshot: { ...current, account: 'different' } })
     await act(async () => changed())
-    expect(button('提交任务').disabled).toBe(true)
+    expect(button('确认并提交任务').disabled).toBe(true)
     expect(document.body.textContent).toContain('计费工作区或环境已变化')
   })
 
@@ -1081,6 +1202,68 @@ describe('Modal GPU short jobs', () => {
     expect(button('停止并释放 GPU')).toBeUndefined()
   })
 
+  it('does not overwrite a newer main-process tick with an older action reply', async () => {
+    request.mockResolvedValue({ ok: true, snapshot: { ...current, sequence: 1, jobs: [job] } })
+    await show()
+    let reply!: (result: ModalResponse) => void
+    request.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          reply = resolve
+        }),
+    )
+    await click(button('重新检测'))
+    request.mockResolvedValueOnce({
+      ok: true,
+      snapshot: {
+        ...current,
+        sequence: 3,
+        jobs: [{ ...job, status: 'succeeded', released: true, logs: 'newer log' }],
+      },
+    })
+    await act(async () => changed())
+    await act(async () =>
+      reply({
+        ok: false,
+        error: 'old',
+        snapshot: {
+          ...current,
+          sequence: 2,
+          ready: false,
+          diagnostic: 'old diagnostic',
+          jobs: [job],
+        },
+      }),
+    )
+    expect(container.textContent).toContain('newer log')
+    expect(container.textContent).not.toContain('old diagnostic')
+    expect(document.querySelector('.colab-badge')?.textContent).toContain('0 活跃 · 1 待取回')
+  })
+
+  it('keeps the verified default after recovering from a failed profile switch and reopening the tab', async () => {
+    await show()
+    request.mockResolvedValueOnce({
+      ok: false,
+      error: 'unavailable',
+      snapshot: { ...current, ready: false, profile: 'team' },
+    })
+    await type(field('计费工作区'), 'team')
+    let reply!: (result: ModalResponse) => void
+    request.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          reply = resolve
+        }),
+    )
+    await click(button('设为默认并验证'))
+    await act(async () => changed())
+    expect(request).toHaveBeenLastCalledWith({ action: 'snapshot', profile: 'mine' })
+    await act(async () => reply({ ok: true, snapshot: current }))
+    await render(<></>)
+    await show()
+    expect(request).toHaveBeenLastCalledWith({ action: 'refresh', profile: 'mine' })
+  })
+
   it('distinguishes the stop request from a confirmed release and never retries run', async () => {
     request.mockResolvedValue({ ok: true, snapshot: { ...current, jobs: [job] } })
     await show()
@@ -1102,14 +1285,18 @@ describe('Modal GPU short jobs', () => {
     )
     expect(container.textContent).toContain('GPU 已释放')
     expect(container.textContent).not.toContain('等待云端释放回执')
-    expect(request.mock.calls.map(([input]) => input.action)).toEqual(['refresh', 'stop'])
+    expect(request.mock.calls.map(([input]) => input.action)).toEqual([
+      'refresh',
+      'snapshot',
+      'stop',
+    ])
   })
 
   it('retries fetch independently and removes a cleaned volume after verification', async () => {
     const done: ModalJob = { ...job, status: 'succeeded', released: true, error: '下载失败' }
     request.mockResolvedValue({ ok: true, snapshot: { ...current, jobs: [done] } })
     await show()
-    expect(button('清理').disabled).toBe(true)
+    expect(button('清理卷').disabled).toBe(true)
     request.mockResolvedValue({
       ok: true,
       snapshot: {
@@ -1120,13 +1307,13 @@ describe('Modal GPU short jobs', () => {
     await click(button('重试取回'))
     expect(request).toHaveBeenLastCalledWith({
       action: 'fetch',
-      workspaceId: '/repo',
+      accountRevision: current.accountRevision,
       profile: 'mine',
       id: job.id,
     })
     expect(container.textContent).toContain('校验通过')
     expect(container.textContent).toContain('result.txt')
-    expect(button('清理')).toBeUndefined()
+    expect(button('清理卷')).toBeUndefined()
     expect(request.mock.calls.some(([input]) => input.action === 'run')).toBe(false)
   })
 
@@ -1142,21 +1329,23 @@ describe('Modal GPU short jobs', () => {
         },
       })
       await show()
-      expect(button('清理').disabled).toBe(true)
+      expect(button('清理卷').disabled).toBe(true)
       request.mockResolvedValue({ ok: true, snapshot: { ...current, jobs: [previous] } })
       await act(async () => changed())
       await click(button('复用缓存重跑'))
       expect(field('挂载持久化卷').value).toBe(previous.id)
       await click(button('取消'))
+      await act(async () => useOpenProjectsStore.setState({ openWorkspaceRefs: [] }))
+      expect(button('复用至新任务').disabled).toBe(true)
       dialog.showMessageBox
         .mockResolvedValueOnce({ response: 1 })
         .mockResolvedValueOnce({ response: 0 })
-      await click(button('清理'))
+      await click(button('清理卷'))
       expect(request.mock.calls.some(([input]) => input.action === 'clean')).toBe(false)
-      await click(button('清理'))
+      await click(button('清理卷'))
       expect(request).toHaveBeenLastCalledWith({
         action: 'clean',
-        workspaceId: '/repo',
+        accountRevision: current.accountRevision,
         profile: 'mine',
         id: job.id,
       })

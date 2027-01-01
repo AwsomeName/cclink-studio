@@ -25,7 +25,7 @@ export type PlanActions = {
   /** Identifies drafts when the path alone is ambiguous. Defaults to origin. */
   draftScope?: string
   /** A save that outlives this card, e.g. after switching projects and back. */
-  saving?: { message: string; view?: () => void; stop: () => void }
+  saving?: { retry?: () => void; message: string; view?: () => void; stop: () => void }
   unavailable?: string
 }
 type Props = PlanActions & {
@@ -476,11 +476,19 @@ export function usePlanCard({
       )}
       {saving && (
         <div className="plan-banner info" role="status">
-          <span>远端 Agent 正在写入 STUDIO_HOME.md · {saving.message}</span>
+          <span>
+            {saving.retry ? 'STUDIO_HOME.md 待核对' : '远端 Agent 正在写入 STUDIO_HOME.md'} ·{' '}
+            {saving.message}
+          </span>
           <div className="ph-line">
             {saving.view && (
               <button className="ph-btn" onClick={saving.view}>
                 查看会话
+              </button>
+            )}
+            {saving.retry && (
+              <button className="ph-btn" onClick={saving.retry}>
+                重新核对
               </button>
             )}
             <button className="ph-btn" onClick={saving.stop}>

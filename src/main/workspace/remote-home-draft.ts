@@ -1,6 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises'
-import { resolveRemoteWorkspaceFilePath } from '../../shared/remote-file-path'
-import type { RemoteProvider } from '../../shared/remote-protocol'
+import type { RemoteProjectFiles } from '../fs/remote-project-files'
 import { workspaceRefLabel, type RemoteWorkspaceRef } from '../../shared/workspace-ref'
 import type { CodexHostSessionService } from '../codexhost/codexhost-session-service'
 import { homeDraft, homePrompt } from './studio-home'
@@ -16,6 +15,7 @@ async function review(
   ref: RemoteWorkspaceRef,
   text: string,
   signal: AbortSignal,
+  check: () => void,
 ) {
   const { sessionId, turnId } = await sessions.startReview(
     { machineId: ref.endpointId, text },
@@ -24,7 +24,11 @@ async function review(
   if (!turnId) throw Error('远程起草请求未确认，请先核对远端会话')
   let stop: Parameters<Sessions['interrupt']>[0] | undefined
   try {
+    if (!signal.aborted) check()
     for (;;) {
+      // Cancellation may race the start reply. Bind cleanup to the verified
+      // active turn before checking cancellation, never to a previous view.
+      stop = undefined
       const view = await sessions.readSession(sessionId, false)
       if (
         view.removed ||
@@ -42,7 +46,7 @@ async function review(
               epoch: view.epoch,
             }
           : undefined
-      signal.throwIfAborted()
+      check()
       const turn = view.turns.find((t) => t.id === turnId)
       if (turn?.state === 'completed') {
         const reply = turn.items.filter((item) => item.kind === 'assistant').at(-1)
@@ -56,6 +60,7 @@ async function review(
       )
         throw Error('远程起草未完成，请重试或用模板创建')
       await delay(1500, undefined, { signal })
+      check()
     }
   } finally {
     if (stop && signal.aborted) await sessions.interrupt(stop).catch(() => {})
@@ -65,18 +70,18 @@ async function review(
 export async function draftRemoteHome(
   ref: RemoteWorkspaceRef,
   signal: AbortSignal,
-  provider: Pick<RemoteProvider, 'listFileTree' | 'readFile'> | null | undefined,
+  files: RemoteProjectFiles,
   sessions: Sessions | null | undefined,
   generate: (prompt: string) => Promise<string>,
 ) {
-  const path = resolveRemoteWorkspaceFilePath(ref, 'README.md')
-  if (!provider || !path) throw Error('远程文件服务暂不可用')
-  signal.throwIfAborted()
-  const root = await provider.listFileTree({ ref, path: ref.path, depth: 1 })
-  signal.throwIfAborted()
-  if (!root.success || !root.tree) throw Error('未能读取远程项目目录')
+  const check = () => {
+    signal.throwIfAborted()
+    files.project.assertCurrent()
+  }
+  check()
+  const entries = await files.list('', signal)
+  check()
   const rows: Evidence = []
-  const entries = root.tree.children ?? []
   const names = entries
     .map((entry) => entry.name)
     .filter(
@@ -89,15 +94,12 @@ export async function draftRemoteHome(
     .slice(0, 36)
   if (names.length) rows.push(['根目录', safeEvidence(names.join('、'))])
   if (entries.some((entry) => entry.name === 'README.md' && entry.type === 'file')) {
-    const result = await provider.readFile({ ref, path })
-    signal.throwIfAborted()
-    if (result.success && result.file?.complete && result.file.path === path) {
-      const { content } = result.file
-      const excerpt = safeEvidence(
-        stripUrlCredentials(content.slice(0, 12000), content.length > 12000),
-      ).slice(0, 3500)
-      if (excerpt) rows.push(['README.md', excerpt])
-    }
+    const content = await files.readText('README.md', signal)
+    check()
+    const excerpt = safeEvidence(
+      stripUrlCredentials(content.slice(0, 12000), content.length > 12000),
+    ).slice(0, 3500)
+    if (excerpt) rows.push(['README.md', excerpt])
   }
   if (!rows.length) throw Error('没有可供起草的远程资料')
   const prompt = homePrompt(rows)
@@ -105,8 +107,8 @@ export async function draftRemoteHome(
   let text: string
   if (ref.transport === 'codexhost') {
     if (!sessions) throw Error('远程会话尚未就绪')
-    text = await review(sessions, ref, prompt, signal)
+    text = await review(sessions, ref, prompt, signal, check)
   } else text = await generate(prompt)
-  signal.throwIfAborted()
+  check()
   return homeDraft(workspaceRefLabel(ref), rows, text)
 }

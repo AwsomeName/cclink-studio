@@ -16,7 +16,11 @@ export const absolutePathSchema = z
 
 export const optionalOwnerKeySchema = boundedIdentifierSchema().nullable().optional()
 
-export function boundedJsonValueSchema(maxBytes: number, label: string): z.ZodType<unknown> {
+export function boundedJsonValueSchema(
+  maxBytes: number,
+  label: string,
+  maxNodes = MAX_JSON_NODES,
+): z.ZodType<unknown> {
   return z.unknown().superRefine((value, context) => {
     const pending: Array<{ value: unknown; depth: number }> = [{ value, depth: 0 }]
     let nodes = 0
@@ -24,7 +28,7 @@ export function boundedJsonValueSchema(maxBytes: number, label: string): z.ZodTy
     while (pending.length > 0) {
       const current = pending.pop()!
       nodes += 1
-      if (nodes > MAX_JSON_NODES || current.depth > MAX_JSON_DEPTH) {
+      if (nodes > maxNodes || current.depth > MAX_JSON_DEPTH) {
         context.addIssue({ code: 'custom', message: `${label} JSON 结构过于复杂` })
         return
       }

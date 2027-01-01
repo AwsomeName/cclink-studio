@@ -42,14 +42,12 @@ export interface Capability extends Placement {
   unfinished?: number
   waiting?: number
   pending?: { path: string; title: string; open: () => void }[]
-  actionOnly?: boolean
   open: () => void
 }
 interface Props {
   entries: Capability[]
   openDefault: () => void
   defaultHint: string
-  terminalActive?: boolean
   root?: string
   note?: string
   retry?: () => void
@@ -75,7 +73,6 @@ function Directory({
   entries,
   openDefault,
   defaultHint,
-  terminalActive,
   root,
   generation,
   note,
@@ -106,12 +103,7 @@ function Directory({
   const input = useRef<HTMLInputElement>(null)
   const menu = useRef<HTMLDivElement>(null)
   const ids = movable.map((e) => e.id)
-  // Opening a terminal replaces the active tab, but is not a capability change.
-  const [terminalOrigin, setTerminalOrigin] = useState<string>()
-  const shown =
-    entries.find((item) => item.active) ??
-    (terminalActive ? entries.find((item) => item.id === terminalOrigin) : undefined) ??
-    home
+  const shown = entries.find((item) => item.active) ?? home
   const current = others.includes(shown) ? shown : undefined
   const waiting = entries.filter((item) => !item.reason && item.pending?.length)
   const count = (items: Capability[]) =>
@@ -129,11 +121,10 @@ function Directory({
   function activate(item: Capability, focusTarget?: HTMLButtonElement) {
     if (generation !== useWorkspaceStore.getState().generation) return
     if (layer) close(focusTarget)
-    setTerminalOrigin(item.actionOnly ? shown.id : undefined)
     item.open()
   }
   React.useEffect(() => {
-    if (!open) return
+    if (!layer) return
     // Only successful commands update recents, including opening the same activity twice.
     return useCommandStore.subscribe((state, previous) => {
       if (
@@ -142,7 +133,7 @@ function Directory({
       )
         close()
     })
-  }, [open, close])
+  }, [layer, close])
   function trigger(name: 'select' | 'all') {
     const show = () => {
       search('')
@@ -257,7 +248,6 @@ function Directory({
             {!selecting && locked && <small>常驻</small>}
             {!selecting && item.unfinished ? <small>{item.unfinished} 未完成</small> : null}
             {!item.badge && waitBadge(waiting, label)}
-            {selecting && item.actionOnly && <small>{item.hint}</small>}
             {selecting && active && <IconCheck size={14} />}
           </>
         )}

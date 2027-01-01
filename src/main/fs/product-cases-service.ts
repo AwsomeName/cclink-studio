@@ -14,7 +14,6 @@ import {
   type ProductCaseSituation,
   type ProductCaseVerify,
   type ProductCasesAction,
-  type ProductCasesReadInput,
   type ProductCasesResult,
   type ProductCasesSnapshot,
 } from '../../shared/app-development'
@@ -777,7 +776,7 @@ async function caseIdAllocator(featureReal: string, featureId: string, authoring
 }
 
 export async function readProductCases(
-  input: ProductCasesReadInput,
+  input: { workspacePath: string; featurePath: string },
   options?: { strictRead?: boolean; runs?: ProductRuns },
 ): Promise<ProductCasesSnapshot> {
   const loaded = await loadFeatureCasesState(

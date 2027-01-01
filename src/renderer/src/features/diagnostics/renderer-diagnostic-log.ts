@@ -1,3 +1,4 @@
+import { conversationSaveReport } from './conversation-save-stats'
 import {
   formatDiagnosticArguments,
   type DiagnosticLogEntry,
@@ -53,9 +54,19 @@ export function recordRendererDiagnosticLog(level: DiagnosticLogLevel, values: u
 }
 
 export function getRendererDiagnosticLogSnapshot(): DiagnosticLogSnapshot {
+  const capturedAt = new Date().toISOString()
+  // Project cumulative counters only at export, without evicting real events.
+  const saves = conversationSaveReport().map(
+    (message): DiagnosticLogEntry => ({
+      timestamp: capturedAt,
+      source: 'renderer',
+      level: 'info',
+      message,
+    }),
+  )
   return {
-    capturedAt: new Date().toISOString(),
-    entries: [...entries],
+    capturedAt,
+    entries: [...entries, ...saves],
     droppedCount,
   }
 }

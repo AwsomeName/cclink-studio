@@ -544,6 +544,56 @@ describe('workspace-state utils', () => {
       expect(restored.messages[0].content[0].content === result).toBe(true)
     }, 20_000)
 
+    it('uses a single chunk lease for multiple changed batches and never retries a structure rejection as full', async () => {
+      const snapshot = snapshotForIds(['chat'])
+      const chat = snapshot.conversations.chat!
+      const old = chat.messages.slice()
+      const message = chat.messages[0]!
+      chat.messages.push({ ...message, id: 'new1' }, { ...message, id: 'new2' })
+      markConversationDelta(chat, chat.messages, () => old)
+      setConversationSaveBatchLimitsForTests({ maxBytes: 1 })
+      const setSection = vi.fn()
+      const saveConversationChunk = vi
+        .fn()
+        .mockResolvedValueOnce({
+          success: false,
+          rejectionReason: 'structure',
+          errorCode: 'agent_conversations_too_large',
+        })
+        .mockResolvedValueOnce({ success: true, conversationVersions: [['chat', 'version', 2000]] })
+      vi.stubGlobal('window', {
+        cclinkStudio: { workspaceState: { setSection, saveConversationChunk } },
+      })
+      await expect(
+        persistWorkspaceSectionNow('agentConversations', snapshot, '/w'),
+      ).rejects.toMatchObject({ failedConversationIds: ['chat'] })
+      expect(saveConversationChunk).toHaveBeenCalledOnce()
+      await expect(
+        persistWorkspaceSectionNow('agentConversations', snapshot, '/w'),
+      ).resolves.toEqual([['chat', 'version', 2000]])
+      expect(setSection).not.toHaveBeenCalled()
+      const chunk = saveConversationChunk.mock.calls[1]![2] as ConversationChunk
+      expect(chunk.totalBytes).toBe(chunk.data.length)
+      const received = JSON.parse(new TextDecoder().decode(chunk.data)).conversations.chat
+      expect(received.messageOrder).toEqual(['msg-chat', 'new1', 'new2'])
+      expect(received.messages.map((m: { id: string }) => m.id)).toEqual(['new1', 'new2'])
+      expect(received.messageDelta).toBe(true)
+    })
+
+    it('routes a small but node-heavy message through the file-backed validation path', async () => {
+      const snapshot = snapshotForIds(['chat'])
+      const message = snapshot.conversations.chat!.messages[0]!
+      message.content = Array(34000).fill({ type: 'text', text: 'x' })
+      const setSection = vi.fn()
+      const saveConversationChunk = vi.fn().mockResolvedValue({ success: true })
+      vi.stubGlobal('window', {
+        cclinkStudio: { workspaceState: { setSection, saveConversationChunk } },
+      })
+      await persistWorkspaceSectionNow('agentConversations', snapshot, '/w')
+      expect(setSection).not.toHaveBeenCalled()
+      expect(saveConversationChunk).toHaveBeenCalledOnce()
+    })
+
     it('多批写入中间某批失败时继续写后续批，并抛出带 failedConversationIds 的错误', async () => {
       const snapshot = snapshotForIds(['c1', 'c2', 'c3'])
       const singleConvBytes = utf8ByteLength(

@@ -1,3 +1,4 @@
+import { createEmptySnapshot } from './workspace-state-codec'
 import { it, expect } from 'vitest'
 import { mkdir, mkdtemp, writeFile, readFile, rm } from 'fs/promises'
 import { join } from 'path'
@@ -5,6 +6,8 @@ import { tmpdir } from 'os'
 import {
   ensureProjectStateGitExclude,
   writeProjectManifest,
+  writeProjectSnapshot,
+  getProjectStateFilePath,
   writeStateFile,
 } from './workspace-state-storage'
 
@@ -69,6 +72,37 @@ it('keeps the user rules of an exclude file shared by worktrees saving at once',
       expect(lines).toContain('/my-private-notes')
       expect(lines.filter((line) => line === '/.cclink-studio/state/')).toHaveLength(1)
     }
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('prunes live terminal records from both central and project files on rewrite', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'terminal-tabs-'))
+  try {
+    const file = join(dir, 'workspace-state.json')
+    const snapshot = createEmptySnapshot(dir)
+    const terminal = { sessionId: 'pty' }
+    const terminalRecord = { outputBuffer: [{ text: 'private-output' }], commandHistory: ['pwd'] }
+    snapshot.sections.tabs = {
+      activeTabId: 'live',
+      tabs: [{ id: 'live', type: 'terminal', terminal, terminalRecord }],
+    }
+    await writeStateFile(file, {
+      version: 2,
+      workspaces: { current: snapshot },
+      localWorkspaces: {},
+    })
+    await writeProjectSnapshot(dir, null, 'project', snapshot)
+    const central = JSON.parse(await readFile(file, 'utf8')).workspaces.current
+    const project = JSON.parse(await readFile(getProjectStateFilePath(dir), 'utf8')).snapshot
+    for (const saved of [central, project]) {
+      expect(saved.sections.tabs).toEqual({
+        activeTabId: 'live',
+        tabs: [{ id: 'live', type: 'terminal', terminal }],
+      })
+    }
+    expect(snapshot.sections.tabs).toMatchObject({ tabs: [{ terminalRecord }] })
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

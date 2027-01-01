@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 import { rmSync } from 'node:fs'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { sidebarEntry } from './sidebar-entry-lib.mjs'
-import { createViewSmokeRuntime } from './smoke-view-driver.mjs'
+import { createViewSmokeRuntime, waitForAsyncFunction } from './smoke-view-driver.mjs'
 
 const { runDir, home, launch, stop } = createViewSmokeRuntime(import.meta.url)
 const keepRunning = process.argv.includes('--keep-running')
@@ -29,7 +29,7 @@ function assert(condition, message) {
 }
 
 async function connectRenderer() {
-  const browser = await launch()
+  const browser = await launch(undefined, { shell: '/bin/bash' })
   const page = browser.page
   await page.setViewportSize({ width: 1440, height: 920 })
   await page.waitForLoadState('domcontentloaded')
@@ -107,7 +107,8 @@ async function prepareWorkspaceCapability(path) {
 }
 
 async function main() {
-  workspaceDir = join(home, `cclink-studio-restore-smoke-${Date.now()}`)
+  await mkdir(home, { recursive: true })
+  workspaceDir = join(await realpath(home), `cclink-studio-restore-smoke-${Date.now()}`)
   await prepareWorkspaceCapability(workspaceDir)
   startedBySmoke = true
 
@@ -209,6 +210,212 @@ async function main() {
     assert(title.includes('restored.md'), 'restored markdown tab did not open')
     return 'restored.md opened'
   })
+
+  await runCheck(
+    'terminal history resumes only after activation with an isolated new PTY',
+    async () => {
+      const page = pageRef
+      await (await sidebarEntry(page, '终端')).click()
+      await page
+        .locator('.terminal-list')
+        .getByRole('button', { name: '新建终端', exact: true })
+        .click()
+      const running = async (p, previous) => {
+        const handle = await waitForAsyncFunction(
+          p,
+          async (id) => {
+            const { useTabStore } = await import('/src/stores/tab-store.ts')
+            const terminal = useTabStore.getState().getActiveTab()?.terminal
+            return terminal?.status === 'running' && terminal.sessionId !== id && terminal.sessionId
+          },
+          previous,
+          { timeout: 12000 },
+        )
+        return handle.jsonValue()
+      }
+      const old = await running(page, null)
+      const subdir = 'studio 中文 ; L2'
+      await mkdir(join(workspaceDir, subdir))
+      await page.evaluate(
+        (sessionId) =>
+          window.cclinkStudio.terminal.writePty({
+            terminalSessionId: sessionId,
+            data: "cd 'studio 中文 ; L2'\recho studio_history_fixture\r",
+          }),
+        old,
+      )
+      await waitForAsyncFunction(
+        page,
+        async (sessionId) => {
+          const record = await window.cclinkStudio.terminal.readSession({ sessionId })
+          return (
+            record?.hasInput &&
+            record.lastCwd?.endsWith('/studio 中文 ; L2') &&
+            record.lastCommand === 'echo studio_history_fixture' &&
+            record.commandHistory.some((item) => item.command === "cd 'studio 中文 ; L2'") &&
+            record.outputBuffer.some((line) => line.text.includes('studio_history_fixture'))
+          )
+        },
+        old,
+      )
+      await page.locator('.tab-title', { hasText: 'restored.md' }).first().click()
+      await page.locator('.markdown-editor-wrapper').waitFor()
+      await page.waitForTimeout(750)
+      const { page: restored } = await restartAndReconnect()
+      await restored.locator('.markdown-editor-wrapper').waitFor({ timeout: 15000 })
+      const before = await restored.evaluate(() =>
+        window.cclinkStudio.terminal.listSessionSummaries(),
+      )
+      assert(
+        before.some((row) => row.sessionId === old && row.endedByApp && row.status === 'exited'),
+        'missing app exit marker',
+      )
+      assert(
+        !before.some((row) => row.resumedFromSessionId === old),
+        'background PTY restarted before activation',
+      )
+      // Reproduce mounting before optional session reconciliation has returned.
+      await restored.evaluate(async (id) => {
+        const { useTabStore } = await import('/src/stores/tab-store.ts')
+        useTabStore.setState(({ tabs }) => ({
+          tabs: tabs.map((tab) =>
+            tab.terminal?.sessionId === id
+              ? {
+                  ...tab,
+                  terminalRecord: undefined,
+                  terminal: { ...tab.terminal, status: 'running' },
+                }
+              : tab,
+          ),
+        }))
+      }, old)
+      await restored.locator('.tab-title', { hasText: 'Terminal' }).first().click()
+      const next = await running(restored, old)
+      const shell = restored.locator('.terminal-pty-shell')
+      const find = async (text, expected) => {
+        await shell.getByRole('button', { name: '查找', exact: true }).click()
+        const input = shell.getByLabel('查找终端输出', { exact: true })
+        await input.fill(text)
+        await shell
+          .locator('.page-bar-find-count')
+          .filter({ hasText: expected })
+          .waitFor({ timeout: 5000 })
+        await input.press('Escape')
+      }
+      await find('studio_history_fixture', /^1\/[1-9]/)
+      await waitForAsyncFunction(
+        restored,
+        async (sessionId) => {
+          const record = await window.cclinkStudio.terminal.readSession({ sessionId })
+          return (
+            record?.lastCwd?.endsWith('/studio 中文 ; L2') && record.runtime.cwd !== record.lastCwd
+          )
+        },
+        next,
+      )
+      await find('以上为历史', /^1\/1$/)
+      await restored.evaluate(
+        (terminalSessionId) =>
+          window.cclinkStudio.terminal.writePty({
+            terminalSessionId,
+            data: 'echo REMOUNT_$((6*7))\r',
+          }),
+        next,
+      )
+      await find('REMOUNT_42', /^1\/1$/)
+      await restored.locator('.tab-title', { hasText: 'restored.md' }).first().click()
+      await restored.locator('.markdown-editor-wrapper').waitFor()
+      await restored.locator('.tab-title', { hasText: 'Terminal' }).first().click()
+      assert((await running(restored, old)) === next, 'remount started another PTY')
+      await find('以上为历史', /^1\/1$/)
+      await find('REMOUNT_42', /^1\/1$/)
+      const facts = await restored.evaluate(
+        async ({ old, next }) => {
+          const { useTerminalStore } = await import('/src/stores/terminal-store.ts')
+          const api = window.cclinkStudio.terminal
+          const record = await api.readSession({ sessionId: next })
+          const history = await api.readHistory({ sessionId: old })
+          return {
+            linked: record?.resumedFromSessionId === old,
+            replay: history.segments.some((s) => s.output.includes('studio_history_fixture')),
+            leaked: [
+              ...record.outputBuffer,
+              ...(useTerminalStore.getState().outputBySessionId[next] ?? []),
+            ].some((line) => line.text.includes('studio_history_fixture')),
+          }
+        },
+        { old, next },
+      )
+      assert(facts.linked && facts.replay && !facts.leaked, JSON.stringify(facts))
+      await restored.evaluate(
+        (terminalSessionId) =>
+          window.cclinkStudio.terminal.writePty({ terminalSessionId, data: 'exit\r' }),
+        next,
+      )
+      await restored.locator('.terminal-restart-button[title="继续"]').waitFor()
+      await restored.locator('.tab.active .tab-close').first().click()
+      if (!(await restored.locator('.terminal-list').isVisible()))
+        await (await sidebarEntry(restored, '终端')).click()
+      const historyRow = restored.locator('.terminal-sidebar-history')
+      await historyRow.waitFor({ timeout: 5000 })
+      assert((await historyRow.count()) === 1, 'resumed predecessor was not folded')
+      await historyRow.click()
+      await restored.locator('.terminal-record-output .xterm').waitFor({ timeout: 5000 })
+      await restored
+        .locator('.terminal-record-command-list code')
+        .filter({ hasText: 'echo studio_history_fixture' })
+        .waitFor({ timeout: 5000 })
+      const readOnly = await restored.evaluate(() =>
+        window.cclinkStudio.terminal.listSessionSummaries(),
+      )
+      assert(
+        readOnly.length === 2 && readOnly.every((row) => row.status === 'exited'),
+        'viewing a record started a PTY',
+      )
+      assert(
+        !readOnly.find((row) => row.sessionId === next)?.endedByApp,
+        'manual exit marked as app-ended',
+      )
+      rmSync(join(workspaceDir, subdir), { recursive: true })
+      await restored.getByRole('button', { name: '继续此终端', exact: true }).click()
+      const third = await running(restored, next)
+      assert(third !== old, 'reused first session')
+      await find('原目录已不存在，已回到', /^1\/1$/)
+      await waitForAsyncFunction(
+        restored,
+        async (sessionId) => {
+          const record = await window.cclinkStudio.terminal.readSession({ sessionId })
+          return record?.lastCwd === record?.runtime.cwd && !!record?.lastCwd
+        },
+        third,
+      )
+      assert(
+        await restored.evaluate(async () => {
+          const { useTabStore } = await import('/src/stores/tab-store.ts')
+          return !useTabStore.getState().tabs.some((tab) => tab.type === 'terminal-record')
+        }),
+        'record tab remained open',
+      )
+      await restored.evaluate(async (sessionId) => {
+        const { getTerminalContextSurface } =
+          await import('/src/features/context-actions/terminal-context-surface.ts')
+        getTerminalContextSurface(sessionId).clear()
+      }, third)
+      const clear = await restored.evaluate(async (sessionId) => {
+        const { useTabStore } = await import('/src/stores/tab-store.ts')
+        return {
+          tab: useTabStore.getState().getActiveTab().terminal.resumedFromSessionId,
+          stored: (await window.cclinkStudio.terminal.readSession({ sessionId }))
+            .resumedFromSessionId,
+        }
+      }, third)
+      assert(
+        !clear.tab && clear.stored === next,
+        'clear did not isolate the tab from persistent history',
+      )
+      return 'verified xterm replay, remount, isolated output, folded history, command records, cwd recovery, deleted-directory fallback and clear'
+    },
+  )
 
   await runCheck('startup restore keeps last workspace setting', async () => {
     const settings = await pageRef.evaluate(() => window.cclinkStudio.settings.getAll())

@@ -1,3 +1,4 @@
+import { desktopCommands, desktopContributions } from './domains/desktop-context-actions'
 import { frontendCommands, frontendContributions } from './domains/frontend-context-actions'
 import {
   appDevelopmentCommands,
@@ -82,6 +83,7 @@ import {
 } from './domains/altium-context-actions'
 
 export const contextActionCommands = [
+  ...desktopCommands,
   ...createVoiceBarCommands(),
   ...createTtsCommands(),
   ...createTabContextCommands(),
@@ -110,6 +112,7 @@ export const contextActionCommands = [
 ]
 
 export const contextActionContributions = [
+  ...desktopContributions,
   ...voiceBarContributions,
   ...ttsMenuContributions,
   ...tabMenuContributions,
@@ -138,6 +141,8 @@ export const contextActionContributions = [
 ]
 
 export const contextActionExternalCommandIds = new Set([
+  'desktop.newTab',
+  'desktop.connectOther',
   'workbench.moveTabToNewWindow',
   'workbench.closeTab',
   'workbench.saveAs',

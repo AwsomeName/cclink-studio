@@ -35,7 +35,7 @@ function memoryFiles(tree: Record<string, string>, options: Options = {}): Produ
   }
   const readText = (path: string): string => {
     const content = tree[path]
-    if (content === undefined) throw new Error('ENOENT')
+    if (content === undefined) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
     return content
   }
 

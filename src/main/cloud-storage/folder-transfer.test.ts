@@ -160,6 +160,20 @@ it.runIf(process.platform === 'darwin').each(['archive', 'tree'] as const)(
     }
   },
 )
+it('invalidates a whole-tree receipt when a child has a different Drive version', async () => {
+  const f = await fixture()
+  try {
+    const taskId = await f.begin('tree', false)
+    await f.wait(taskId, 'done')
+    const child = [...f.server.files.values()].find((file) => file.name === '中文.mp4')!
+    f.service.queue.observe([child])
+    expect(f.service.queue.lookup(taskId).verified).toBe(true)
+    f.service.queue.observe([{ ...child, version: '999' }])
+    expect(f.service.queue.lookup(taskId).verified).toBe(false)
+  } finally {
+    await f.close()
+  }
+})
 it('blocks links and names the offending entry before sending', async () => {
   const f = await fixture()
   try {

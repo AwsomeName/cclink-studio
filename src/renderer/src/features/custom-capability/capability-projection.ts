@@ -27,8 +27,6 @@ interface Projection {
   root?: ProjectRef
   items: CapabilitySummaryDto[]
   canUseAgent?: boolean
-  operation?: string
-  sending?: boolean
   warning?: string
   selected?: string
   pages: Record<string, Page>

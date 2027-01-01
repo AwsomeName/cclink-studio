@@ -1,3 +1,4 @@
+import { usePromotionAgent } from './use-promotion-agent'
 import { promotionKey } from './promotion-store'
 import type { ProjectRef } from '@shared/workspace-ref'
 import { weekdayOf } from '../workspace-open/diary-calendar-store'
@@ -7,14 +8,30 @@ import { CreateTopic, TopicEditor } from './TopicEditor'
 import { topicAssetLabel, topicViews, useTopicPlan, type TopicState } from './topic-store'
 import './topics.css'
 
-export function TopicTab() {
+export function TopicTab({ tabId }: { tabId: string }) {
   const { projectRef } = useProjectNavigationScope()
-  return projectRef ? <Plan key={promotionKey(projectRef)} workspace={projectRef} /> : null
+  return projectRef ? (
+    <Plan tabId={tabId} key={promotionKey(projectRef)} workspace={projectRef} />
+  ) : null
 }
 
-function Plan({ workspace }: { workspace: ProjectRef }) {
+function Plan({ workspace, tabId }: { workspace: ProjectRef; tabId: string }) {
   const state = useTopicPlan(workspace)
   const { data, view, filter, busy, error, run, change, message, creating, source, feature } = state
+  const items = [...state.scheduled].sort((a, b) => a.date.localeCompare(b.date))
+  const current =
+    items.find((t) => t.id === state.selected) ?? (view === 'scheduled' ? items[0] : undefined)
+  usePromotionAgent(workspace, tabId, 'topics', () => ({
+    视图: topicViews[view],
+    功能筛选: filter || '全部',
+    选题: creating
+      ? '新建中'
+      : current
+        ? [current.title, current.date, current.platforms.join(' / '), current.status].join(' · ')
+        : data
+          ? '未选择'
+          : '尚未读取',
+  }))
   const missing = !!filter && !feature
   return (
     <main className="topic-page" aria-label="选题与排期">
@@ -95,17 +112,27 @@ function Plan({ workspace }: { workspace: ProjectRef }) {
           </div>
         )}
         {message && <div role="status">{message}</div>}
-        {data ? <Views state={{ ...state, data }} /> : !error && '正在读取本项目排期…'}
+        {data ? (
+          <Views state={{ ...state, data }} items={items} current={current} />
+        ) : (
+          !error && '正在读取本项目排期…'
+        )}
         {data && creating && <CreateTopic state={{ ...state, data }} />}
       </div>
     </main>
   )
 }
 
-function Views({ state }: { state: TopicState }) {
-  const { data, filter, view, selected, change, run, busy, candidates } = state
-  const items = [...state.scheduled].sort((a, b) => a.date.localeCompare(b.date))
-  const current = items.find((t) => t.id === selected) ?? items[0]
+function Views({
+  state,
+  items,
+  current,
+}: {
+  state: TopicState
+  items: TopicState['scheduled']
+  current?: TopicState['scheduled'][number]
+}) {
+  const { data, filter, view, change, run, busy, candidates } = state
   if (view === 'calendar') return <TopicCalendar state={state} items={items} />
   if (view === 'scheduled')
     return (

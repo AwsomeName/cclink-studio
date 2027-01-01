@@ -101,7 +101,7 @@ try {
     await mkdir(dir)
     await writeFile(manifest, 'custom')
     if (label === 'populated') await writeFile(join(dir, 'photo.png'), 'image')
-    await p.locator('.tab-create-plus-button:visible').first().click()
+    await p.locator('.tab-more-button:visible').first().click()
     await p
       .getByRole('menuitem', { name: /Markdown/ })
       .first()

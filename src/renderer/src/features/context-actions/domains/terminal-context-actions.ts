@@ -2,16 +2,27 @@ import { insertCurrentReference } from '../../agent-composer/current-reference'
 import { macShortcut } from '@shared/keybindings'
 import { sameWorkspaceIdentity, workspaceRefKey } from '@shared/workspace-ref'
 import type { AgentMountedResource } from '../../../types'
-import { isTerminalFinalStatus, TERMINAL_SELECTION_LIMIT } from '@shared/terminal'
+import {
+  isTerminalFinalStatus,
+  sameTerminalRuntime,
+  TERMINAL_SELECTION_LIMIT,
+} from '@shared/terminal'
 import type { Command } from '../../../stores/command-store'
 
 import { useTabStore } from '../../../stores/tab-store'
 import { useUIStore } from '../../../stores/ui-store'
-import { useWorkspaceStore } from '../../../stores/workspace-store'
 import { useToastStore } from '../../../components/common/Toast'
 
 import { recordTerminalLifecycleEvent } from '../../../utils/terminal-lifecycle'
-import { createTerminalId } from '../../../utils/terminal-tab'
+import type { TerminalSessionSnapshot, TerminalSessionSummary } from '@shared/ipc/terminal'
+import type { TerminalTabRef } from '@shared/terminal'
+import { ensureTerminalAvailable } from '../../workspace-open/project-tools'
+import {
+  useWorkspaceStore,
+  captureActiveWorkspaceTarget,
+  isWorkspaceTargetCurrent,
+} from '../../../stores/workspace-store'
+import { buildTerminalTabDraft, createTerminalId } from '../../../utils/terminal-tab'
 import { terminalInputBlockReason } from '../../../utils/terminal-access'
 import { newTerminal } from '../../../bootstrap/commands/terminal-navigation'
 import type { CommandContext } from '../context-target'
@@ -86,37 +97,131 @@ async function restartTerminal(context?: CommandContext): Promise<void> {
     return
   }
   const { tab } = resolveTerminal(context)
-  const shouldTerminate = !isTerminalFinalStatus(tab.terminal!.status)
-  const source = context?.source === 'toolbar' ? '工具栏' : '上下文菜单'
-  if (shouldTerminate) {
-    const blocked = terminalInputBlockReason(tab.terminal)
-    if (blocked) throw new Error(blocked)
-    const result = await window.cclinkStudio.terminal.terminatePty(initial.target.sessionId)
-    if (!result.success) throw new Error(result.error ?? 'Terminal 重启前终止失败')
+  await resumeTerminal(tab.terminal!, {
+    auto: false,
+    tabId: tab.id,
+    origin: context?.source === 'toolbar' ? '工具栏' : '上下文菜单',
+  })
+}
+
+type ResumeSource = TerminalTabRef | TerminalSessionSnapshot | TerminalSessionSummary
+const attempted = new Set<string>()
+const resuming = new Set<string>()
+
+export function canAutoResume(source: ResumeSource) {
+  const { runtime } = source
+  return (
+    'endedByApp' in source &&
+    source.endedByApp === true &&
+    isTerminalFinalStatus(source.status) &&
+    runtime.workspaceRef.kind === 'local' &&
+    runtime.location === 'local' &&
+    runtime.transport === 'local' &&
+    runtime.backend === 'local-shell' &&
+    !runtime.hostId &&
+    !('codeBlockSource' in source && source.codeBlockSource) &&
+    !('fromCodeBlock' in source && source.fromCodeBlock)
+  )
+}
+
+// terminatePty acknowledges only after registry removal and the persisted final transition.
+async function terminateForRestart(id: string) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const result = await Promise.race([
+      window.cclinkStudio.terminal.terminatePty(id),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), 2000)
+      }),
+    ])
+    if (result && !result.success) throw Error(result.error ?? 'Terminal 重启前终止失败')
+    return result !== null
+  } finally {
+    clearTimeout(timer)
   }
-  if (tab.terminal!.runtime.transport === 'codexhost') {
-    // The ended tab stays as history; the replacement goes through the normal target check.
-    if (shouldTerminate) {
-      useTabStore
-        .getState()
-        .updateTabTerminal(tab.id, { ...tab.terminal!, status: 'exited', processId: undefined })
-      await recordTerminalLifecycleEvent(tab.terminal, 'terminated', `由${source}重启`)
+}
+
+export async function resumeTerminal(
+  source: ResumeSource,
+  {
+    auto,
+    tabId,
+    recordTabId,
+    origin = auto ? '应用恢复' : '终端历史',
+  }: { auto: boolean; tabId?: string; recordTabId?: string; origin?: string },
+) {
+  const { sessionId: id, runtime } = source
+  if (!id || resuming.has(id)) return
+  const currentTab = () => useTabStore.getState().getActiveTab()
+  const matches = () =>
+    !tabId || (currentTab()?.id === tabId && currentTab()?.terminal?.sessionId === id)
+  if (!matches()) return
+  if (auto) {
+    const terminal = currentTab()?.terminal
+    if (
+      !tabId ||
+      attempted.has(id) ||
+      !canAutoResume(source) ||
+      !terminal ||
+      !isTerminalFinalStatus(terminal.status) ||
+      !sameTerminalRuntime(terminal.runtime, runtime) ||
+      terminal.codeBlockSource
+    )
+      return
+    attempted.add(id)
+  }
+  resuming.add(id)
+  try {
+    const workspace = captureActiveWorkspaceTarget()
+    if (!sameWorkspaceIdentity(workspace.ref, runtime.workspaceRef))
+      throw Error('终端与工作空间不匹配')
+    const codexHost = runtime.transport === 'codexhost'
+    if (!codexHost && runtime.location === 'remote') await ensureTerminalAvailable()
+    const current = () =>
+      isWorkspaceTargetCurrent(workspace) &&
+      matches() &&
+      (!recordTabId || currentTab()?.id === recordTabId)
+    if (!current()) return
+    let withHistory = true
+    if (!isTerminalFinalStatus(source.status)) {
+      const terminal = currentTab()?.terminal
+      if (!tabId || terminal?.sessionId !== id) throw Error('终端仍在运行')
+      const blocked = terminalInputBlockReason(terminal)
+      if (blocked) throw Error(blocked)
+      withHistory = await terminateForRestart(id)
+      if (!current()) return
+      if (withHistory) {
+        useTabStore
+          .getState()
+          .updateTabTerminal(tabId, { ...terminal, status: 'exited', processId: undefined })
+        // terminatePty already removed the registry entry. A slow audit write must not stall replacement.
+        void recordTerminalLifecycleEvent(terminal, 'terminated', `由${origin}重启`)
+      }
     }
-    await newTerminal(tab.terminal!.runtime)
-    return
+    if (!current()) return
+    if (codexHost) {
+      await newTerminal(runtime)
+    } else {
+      // Build from scratch: never inherit a code-block binding, process, audit id or command.
+      const draft = buildTerminalTabDraft(runtime.workspaceRef)
+      const next = draft.terminal
+      next.runtime = runtime
+      if (withHistory) next.resumedFromSessionId = id
+      if (tabId) {
+        const previous = currentTab()!.terminal!
+        next.permissionPolicy = previous.permissionPolicy
+        next.closePolicy = previous.closePolicy
+        useTabStore.getState().updateTabTerminal(tabId, next)
+      } else useTabStore.getState().openTab(draft)
+      if (currentTab()?.terminal?.sessionId !== next.sessionId)
+        throw Error('终端未打开，项目或标签已切换')
+      await recordTerminalLifecycleEvent(next, 'created', `由${origin}重新启动`)
+    }
+    if (recordTabId && isWorkspaceTargetCurrent(workspace))
+      useTabStore.getState().closeTab(recordTabId)
+  } finally {
+    resuming.delete(id)
   }
-  const nextTerminal = {
-    ...tab.terminal!,
-    sessionId: createTerminalId('terminal-session'),
-    auditLogId: createTerminalId('terminal-audit'),
-    status: 'idle' as const,
-    processId: undefined,
-  }
-  useTabStore.getState().updateTabTerminal(tab.id, nextTerminal)
-  if (shouldTerminate) {
-    await recordTerminalLifecycleEvent(tab.terminal, 'terminated', `由${source}重启`)
-  }
-  await recordTerminalLifecycleEvent(nextTerminal, 'created', `由${source}重新启动`)
 }
 
 export function mountTerminalSelection(context?: CommandContext): void {
@@ -214,7 +319,15 @@ export function createTerminalContextCommands(): Command[] {
     },
     {
       id: 'terminal.restart',
-      label: '重启 Terminal…',
+      label: '重新启动',
+      contextLabel: (context) => {
+        const terminal = targetTerminal(context)
+        return terminal && isTerminalFinalStatus(terminal.status)
+          ? terminal.runtime.transport === 'codexhost'
+            ? '另开终端'
+            : '继续'
+          : '重新启动'
+      },
       contextOnly: true,
       category: 'Terminal',
       risk: 'destructive',

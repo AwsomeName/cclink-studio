@@ -1,3 +1,4 @@
+import type { PromotionStage } from '../features/promotion/promotion-stages'
 import { sameWorkspaceIdentity } from '@shared/workspace-ref'
 import { isWorkspaceFile, tabMatchesWorkspace } from '@shared/tab-workspace'
 import type { WorkspaceRef } from '@shared/workspace-ref'
@@ -7,7 +8,7 @@ const LEGACY_DEFAULT_CONVERSATION_ID = 'agent-default'
 
 export async function boundConversationId(
   ref: WorkspaceRef,
-  prefix: 'design' | 'board' | 'document' | 'assets' | 'frontend' | 'backend' | 'video',
+  prefix: 'design' | 'board' | 'document' | PromotionStage | 'frontend' | 'backend' | 'video',
   projectId: string,
 ) {
   const data = JSON.stringify([workspaceRefKey(ref), projectId])
@@ -19,7 +20,9 @@ export async function boundConversationId(
   )
 }
 export function isBoundConversation(id: string) {
-  return /^(assets|video|design|board|document|writing|frontend|backend)-[a-f0-9]{64}$/.test(id)
+  return /^(assets|topics|drafts|publish|video|design|board|document|writing|frontend|backend)-[a-f0-9]{64}$/.test(
+    id,
+  )
 }
 
 export function workspaceRefFromKey(workspaceKey: string | null | undefined): WorkspaceRef {

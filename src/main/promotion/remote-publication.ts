@@ -10,6 +10,8 @@ import { isManuscript } from '../../shared/article-publishing/submission'
 import { assetNameSchema } from '../../shared/promotion-assets'
 import { PHONE_DELIVERY_MAX_BYTES } from '../../shared/ipc/android-phone-apps'
 import { writingFiles } from '../../shared/promotion-writing'
+import { readRemoteBinary } from '../fs/remote-project-files'
+import { deadline } from '../../shared/project-remote-read'
 import { remoteFiles } from '../../shared/promotion-remote'
 import type { RemoteWorkspaceRef } from '../../shared/workspace-ref'
 import type { RemoteProvider } from '../../shared/remote-protocol'
@@ -53,14 +55,16 @@ export async function binary(
   ref: RemoteWorkspaceRef,
   path: string,
   limit: number,
+  check: () => void,
   allowEmpty = false,
 ) {
-  if (!provider.readDocumentAsset) throw Error('该远程连接不支持读取二进制素材：' + path)
-  const data = await provider.readDocumentAsset(ref, path, limit).catch((error: unknown) => {
-    throw Error(path + '：' + (error instanceof Error ? error.message : String(error)))
-  })
-  if (!data || (!allowEmpty && !data.byteLength)) throw Error('远程素材缺失或为空：' + path)
-  if (data.byteLength > limit) throw Error('远程素材超过读取上限：' + path)
+  const data = await readRemoteBinary(provider, ref, path, limit, deadline(), check).catch(
+    (error: unknown) => {
+      throw Error(path + '：' + (error instanceof Error ? error.message : String(error)))
+    },
+  )
+  check()
+  if (!allowEmpty && !data.byteLength) throw Error('远程素材为空：' + path)
   return data
 }
 
@@ -80,26 +84,14 @@ async function folderFiles(
   async function visit(dir: string, depth: number) {
     if (depth > 8) throw Error('稿件目录超过 8 层：' + dir)
     check()
-    const path = reader.absolute(dir)
-    const result = await provider.listFileTree({ ref, path, depth: 1 })
+    const entries = await reader.entries(dir)
     check()
-    const tree = result.tree
-    if (!result.success || tree?.path !== path || tree.type !== 'directory' || !tree.children)
-      throw Error(
-        '远程目录读取不完整：' + dir + ' ' + (result.remoteError?.message ?? result.error ?? ''),
-      )
-    const seen = new Set<string>()
-    for (const entry of tree.children) {
+    for (const entry of entries) {
       const name = dir + '/' + entry.name
       if (++count > 500) throw Error('稿件目录超过 500 项：' + name)
       if (entry.name.startsWith('.')) continue
-      if (
-        !assetNameSchema.safeParse(entry.name).success ||
-        seen.has(entry.name) ||
-        entry.path !== reader.absolute(name)
-      )
+      if (!assetNameSchema.safeParse(entry.name).success)
         throw Error('远程文件路径无效或重复：' + name)
-      seen.add(entry.name)
       if (entry.type === 'directory') await visit(name, depth + 1)
       else if (entry.type === 'file') {
         files.set(name, entry.size)
@@ -129,7 +121,7 @@ export async function collectPublication(
   const selection = selected.slice(ref.path.replace(/[\\/]+$/, '').length + 1).replaceAll('\\', '/')
   if (reader.absolute(selection) !== selected) throw Error('稿件路径不匹配')
   const folder = !isManuscript(selection)
-  const includeFolder = folder && ref.transport === 'codexhost'
+  const includeFolder = folder && !!provider.readDocumentAsset
   const maximum = includeFolder ? PHONE_DELIVERY_MAX_BYTES : maxTotal
   const read = async (output?: string, previous?: string) => {
     const { source, files } = folder
@@ -178,7 +170,7 @@ export async function collectPublication(
           throw Error(`${name}（${expected} 字节）：${reason}`)
         }
       }
-      const data = await binary(provider, ref, reader.absolute(name), limit, !refs.has(name))
+      const data = await binary(provider, ref, reader.absolute(name), limit, check, !refs.has(name))
       if (expected !== undefined && data.byteLength !== expected)
         throw Error('远程素材大小已变化：' + name)
       await record(name, data)

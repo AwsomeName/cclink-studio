@@ -1,12 +1,8 @@
-import { supportsLocalCapture } from '../../features/remote-desktop/desktop-mode'
-import { openLocalDesktop } from '../../features/remote-desktop/open-local-desktop'
+import { openDesktopEntry, openOtherVnc } from '../../features/remote-desktop/desktop-entry'
 import {
   pickAndOpenLocalFiles,
   pickAndBrowseLocalFolder,
 } from '../../features/local-browse/open-local-path'
-import { currentHostId } from '../../features/hosts/navigation'
-import { isHostsWorkspace } from '../../features/workspace-open/fixed-spaces-store'
-import { hostDesktopTarget, openHostDesktop } from '../../features/remote-desktop/open-host-desktop'
 import { useCommandStore } from '../../stores/command-store'
 import {
   cycleTab,
@@ -96,23 +92,22 @@ export function createTabCommands(standard = false, terminalFirst = false): Comm
     },
     {
       id: 'desktop.newTab',
-      label: '新建桌面标签',
+      label: '打开桌面',
       category: 'Tab',
-      action: () => {
-        const ref = useWorkspaceStore.getState().activeWorkspaceRef
-        const id = currentHostId()
-        if (id !== undefined || isHostsWorkspace(ref)) {
-          const target = id && hostDesktopTarget(id, ref)
-          if (!target)
-            throw Error('当前主机或设备不支持远程桌面，请选择 SSH、CodexHost 或 CCLink 主机。')
-          return openHostDesktop(target)
-        }
-        if (supportsLocalCapture({ workspaceRef: ref, tabScope: useTabStore.getState().tabScope }))
-          return openLocalDesktop()
-        return useTabStore
-          .getState()
-          .openTab({ type: 'remote-desktop', title: '远程桌面', icon: '🖥', forceNew: true })
-      },
+      contextLabel: ({ target }) =>
+        target?.kind === 'desktop-entry' ? target.primary : '打开桌面',
+      action: (context) =>
+        openDesktopEntry(
+          undefined,
+          context?.target,
+          context?.target?.kind === 'desktop-entry' ? context.target.deviceId : undefined,
+        ),
+    },
+    {
+      id: 'desktop.connectOther',
+      label: '连接其他 VNC…',
+      category: 'Tab',
+      action: (context) => openOtherVnc(undefined, context?.target),
     },
     {
       id: 'terminal.newTab',

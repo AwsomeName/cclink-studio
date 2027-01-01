@@ -224,6 +224,19 @@ describe('RuntimeLagSampler', () => {
     expect(text).toContain('### 上一次运行')
   })
 
+  it('报告只逐行列出最近 5 分钟和更早的卡顿窗口', () => {
+    const sampler = create()
+    for (let i = 0; i < RUNTIME_LAG_MAX_WINDOWS; i += 1) {
+      clock += WINDOW
+      sampler.closeWindow()
+    }
+    const report = sampler.report()
+    report.current.windows[3]!.loopDelay = { p50: 20, p99: 340, max: 900 }
+    const rows = formatRuntimeLagReport(report).match(/^\| \d\d:\d\d:\d\d.*$/gm)
+    expect(rows).toHaveLength(31)
+    expect(rows?.[0]).toContain('⚠')
+  })
+
   it('累计界面工作量并在报告里给出中文归因', () => {
     const sampler = create()
     const start = Math.floor(clock / WINDOW) * WINDOW

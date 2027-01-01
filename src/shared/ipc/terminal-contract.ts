@@ -83,6 +83,7 @@ const terminalRuntimeSchema = z
 const terminalPtyStartSchema = z
   .object({
     tabId: terminalIdSchema.optional(),
+    resumedFromSessionId: terminalIdSchema.optional(),
     terminalSessionId: terminalIdSchema,
     runtime: terminalRuntimeSchema,
     size: terminalSizeSchema.optional().default({ columns: 80, rows: 24 }),
@@ -194,6 +195,12 @@ const accessSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('clear'), sessionId: terminalIdSchema }).strict(),
 ])
 
+const sessionQuery = z.object({ sessionId: terminalIdSchema }).strict()
+function parseSessionQuery(args: unknown[]) {
+  requireArgs(args, 1, 'terminal')
+  return ipcArgs(sessionQuery.parse(args[0]))
+}
+
 export const terminalIpcContracts = {
   access: bindIpcParser(
     terminalIpc.access,
@@ -294,6 +301,12 @@ export const terminalIpcContracts = {
     },
     async (): Promise<TerminalActivity> => ({ state: 'unknown' }),
   ),
+  listSessionSummaries: bindIpcParser(terminalIpc.listSessionSummaries, (args) => {
+    requireArgs(args, 0, terminalIpc.listSessionSummaries.channel)
+    return ipcArgs()
+  }),
+  readSession: bindIpcParser(terminalIpc.readSession, parseSessionQuery),
+  readHistory: bindIpcParser(terminalIpc.readHistory, parseSessionQuery),
   listSessions: bindLegacyNoArgs(terminalIpc.listSessions),
   listAuditEvents: bindIpcParser(terminalIpc.listAuditEvents, (args) => {
     args.forEach((value) => legacyBoundedValueSchema.parse(value))

@@ -140,8 +140,14 @@ export const workspaceStateApi: WorkspaceStateApiContract = {
       acceptWorkspaceReceipt(result.activeWorkspace.generation)
     return result
   },
-  get: async (workspacePath, ownerKey, known) => {
-    const snapshot = await invokeIpcContract(workspaceStateIpc.get, workspacePath, ownerKey, known)
+  get: async (workspacePath, ownerKey, known, liveIds) => {
+    const snapshot = await invokeIpcContract(
+      workspaceStateIpc.get,
+      workspacePath,
+      ownerKey,
+      known,
+      liveIds,
+    )
     const read = snapshot.conversationRead
     if (!read) return snapshot
     delete snapshot.conversationRead

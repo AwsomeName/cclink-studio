@@ -1,5 +1,8 @@
 import { useSettingsStore } from '../../stores/settings-store'
 // @vitest-environment jsdom
+import { changeFixture } from '../remote-session/project-change-fixture'
+import { act, createElement } from 'react'
+import { createRoot } from 'react-dom/client'
 import { webcrypto } from 'node:crypto'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { workspaceRefKey, remoteWorkspaceRef } from '@shared/workspace-ref'
@@ -8,11 +11,14 @@ import { planPath } from '@shared/promotion-remote'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useCodexHostSessionStore as host } from '../codexhost-workspace/codexhost-session-store'
 import { remoteAssets, remoteTopics, remoteWriting } from './remote-commands'
-import { observe, storageKey } from './remote-session'
-import * as remoteSession from './remote-session'
+import { observe } from '../remote-session/remote-session-command'
+import { storageKey } from '../remote-session/project-session-port'
+import * as remoteSession from '../remote-session/remote-session-command'
 import { MAX_CODEXHOST_MESSAGE_LENGTH } from '@shared/codexhost-session'
 import { indexPath } from '@shared/promotion-remote'
-import { digest, remoteSource } from './remote-data'
+import { textDigest as digest } from '@shared/project-remote-read'
+import { draftStatus, isVerifiedFinal, topicProgress, useWriting } from './writing-store'
+import { remoteSource } from './remote-data'
 import { writingMessage, useWritingContext } from './writing-context'
 
 const ref = remoteWorkspaceRef(
@@ -99,6 +105,7 @@ function setup(
     select: vi.fn(),
   })
   vi.stubGlobal('cclinkStudio', {
+    projectChange: changeFixture((path) => files.get(ref.path + '/' + path)),
     remote: { listFileTree, readFile },
     codexHostWorkspace: {
       createSession,
@@ -136,7 +143,13 @@ it('keeps the receipt on mismatch and never replays the instruction', async () =
   await expect(remoteTopics(ref, { type: 'create', topic })).rejects.toThrow('不符')
   await expect(remoteTopics(ref, { type: 'create', topic })).rejects.toThrow('上一条')
   expect(createSession).toHaveBeenCalledTimes(1)
-  expect(localStorage.getItem(storageKey(ref, 'pending'))).toContain('turn')
+  expect(localStorage.getItem(storageKey(ref, 'pending'))).toBeNull()
+  expect(
+    await window.cclinkStudio.projectChange({
+      workspaceRef: ref,
+      request: { op: 'pending', scope: 'promotion' },
+    }),
+  ).toMatchObject({ status: { turn: 'turn', state: 'completed' } })
   expect(storageKey({ ...ref, path: '/other' }, 'pending')).not.toBe(storageKey(ref, 'pending'))
 })
 it('drops even an A → B → A read and isolates the writing context', async () => {
@@ -198,7 +211,12 @@ it('keeps an approval distinct from an interrupted turn even if files match', as
     views: { s: { ...view, turns: [{ id: 'turn', state: 'interrupted', items: [] }] } },
   })
   await expect(remoteTopics(ref, { type: 'create', topic })).rejects.toThrow('中断')
-  expect(localStorage.getItem(storageKey(ref, 'pending'))).toContain('failure')
+  expect(
+    await window.cclinkStudio.projectChange({
+      workspaceRef: ref,
+      request: { op: 'pending', scope: 'promotion' },
+    }),
+  ).toMatchObject({ status: { state: 'failed', failure: expect.stringContaining('中断') } })
 })
 
 it('queues a follow-up in the same session without consuming the user draft', async () => {
@@ -271,7 +289,7 @@ it.each(['codexhost', 'cclink'] as const)(
     useWorkspaceStore.setState({ activeWorkspaceRef: workspace })
     const { candidate, scheduled, topics } = largeIndexes()
     const id = scheduled[0].id
-    const send = vi.spyOn(remoteSession, 'dispatch').mockRejectedValue(Error('仅捕获指令'))
+    const send = vi.spyOn(remoteSession, 'dispatchRemote').mockRejectedValue(Error('仅捕获指令'))
     const target = { folder: '稿件0', platformId: 'zhihu' } as const
     const expected = { body: await digest('初稿'), outline: await digest('# 大纲') }
     for (const action of [
@@ -345,7 +363,7 @@ it.each(['codexhost', 'cclink'] as const)(
     setup(false)
     const workspace = { ...ref, transport }
     useWorkspaceStore.setState({ activeWorkspaceRef: workspace })
-    const send = vi.spyOn(remoteSession, 'dispatch')
+    const send = vi.spyOn(remoteSession, 'dispatchRemote')
     const content =
       transport === 'cclink' ? '中'.repeat(3000) : 'x'.repeat(MAX_CODEXHOST_MESSAGE_LENGTH)
     await expect(
@@ -448,4 +466,139 @@ it('reads root files without expanding the remote media hash or mutation scope',
     }),
   ).rejects.toThrow('只读')
   expect(createSession).not.toHaveBeenCalled()
+})
+
+it('records a disconnected turn as unknown and never sends it again', async () => {
+  const { createSession } = setup(false)
+  host.setState({ links: { host: 'offline' } })
+  const send = () => remoteTopics(ref, { type: 'create', topic })
+  await expect(send()).rejects.toThrow('结果未知')
+  expect(
+    await window.cclinkStudio.projectChange({
+      workspaceRef: ref,
+      request: { op: 'pending', scope: 'promotion' },
+    }),
+  ).toMatchObject({ status: { session: 's', turn: 'turn', state: 'unknown' } })
+  await expect(send()).rejects.toThrow('上一条')
+  expect(createSession).toHaveBeenCalledOnce()
+})
+
+it.each(['failed', 'success', 'replaced'] as const)(
+  'removes only an acknowledged, unchanged legacy receipt (%s)',
+  async (mode) => {
+    const { createSession } = setup(false)
+    const key = storageKey(ref, 'pending')
+    const marker = crypto.randomUUID()
+    const raw = JSON.stringify({ marker, proofs: [{ path: planPath, hash: 'a'.repeat(64) }] })
+    localStorage.setItem(key, raw)
+    const migrate = vi.mocked(window.cclinkStudio.projectChange)
+    migrate
+      .mockImplementationOnce(async (input) => {
+        expect(input.request).toEqual({ op: 'migrate', raw, key })
+        expect(localStorage.getItem(key)).toBe(raw)
+        if (mode === 'failed') throw Error('无法保存回执')
+        if (mode === 'replaced') localStorage.setItem(key, 'other')
+        return { status: { marker, state: 'unknown', checks: [] } }
+      })
+      .mockRejectedValueOnce(Error('请先核对上一条远程指令'))
+    await expect(remoteTopics(ref, { type: 'create', topic })).rejects.toThrow(
+      mode === 'failed' ? '无法保存' : mode === 'replaced' ? '已变化' : '上一条',
+    )
+    expect(localStorage.getItem(key)).toBe(
+      mode === 'success' ? null : mode === 'replaced' ? 'other' : raw,
+    )
+    expect(createSession).not.toHaveBeenCalled()
+  },
+)
+
+async function finalizedDraft() {
+  const cc = { ...ref, transport: 'cclink' as const }
+  useWorkspaceStore.setState({ activeWorkspaceRef: cc })
+  const { readFile } = setup(false)
+  const dir = '/project/宣发稿件/知乎/稿件/'
+  const final = { body: await digest('正文'), outline: await digest('大纲') }
+  const draft = { folder: '稿件', platformId: 'zhihu' as const, topicId: 't', final }
+  files.set(
+    '/project/' + indexPath,
+    JSON.stringify({
+      version: 1,
+      topics: [{ id: 't', title: '演示', scheduled: false }],
+      drafts: [draft],
+    }),
+  )
+  files.set(dir + '正文.md', '正文')
+  files.set(dir + '大纲.md', '大纲')
+  return { cc, readFile, dir, draft, final }
+}
+
+it.each(['500 项', '断线', '超时', '未读完'])(
+  'keeps the final pending verification after %s and rechecks on refresh',
+  async (failure) => {
+    const { cc, readFile, dir, draft, final } = await finalizedDraft()
+    const read = readFile.getMockImplementation()!
+    if (failure === '500 项') {
+      for (let i = 0; i < 498; i++) files.set(dir + i + '.png', '')
+    } else {
+      readFile.mockImplementation(async (request) => {
+        const result = await read(request)
+        if (request.path === dir + '正文.md') {
+          if (failure !== '未读完') throw Error(failure)
+          result.file.complete = false
+        }
+        return result
+      })
+    }
+    const source = remoteSource(cc)
+    const result = await source.writing()
+    expect(result.warning).toContain(failure)
+    expect(result.stored.drafts).toEqual([draft])
+    const target = { folder: draft.folder, platformId: 'zhihu' as const }
+    const opened = await remoteWriting(cc, { action: 'open', target })
+    expect(opened.success && opened.packet).toBeUndefined()
+    expect(opened.success && opened.warning).toContain('待核对')
+    await expect(
+      remoteWriting(cc, { action: 'finalize', target, expected: final }),
+    ).rejects.toThrow()
+    expect(result.index.drafts[0].final).toEqual(final)
+    expect(draftStatus(result.index.drafts[0])).toBe('待核对')
+    expect(isVerifiedFinal(result.index.drafts[0])).toBe(false)
+    expect(topicProgress(result.index.drafts)).toMatchObject({ status: '待核对', done: 0 })
+    files.delete(dir + '0.png')
+    readFile.mockImplementation(read)
+    expect(topicProgress((await source.writing()).index.drafts).status).toBe('已定稿')
+    files.set(dir + '大纲.md', '改动')
+    const changed = await source.writing()
+    expect(changed.index.drafts[0].final).toBeUndefined()
+    expect(topicProgress(changed.index.drafts).status).toBe('写作中')
+  },
+)
+
+it('drops a previously opened packet when a refresh cannot verify its final', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const { cc, dir, draft } = await finalizedDraft()
+  const writing = { ...draft, mode: 'body' as const }
+  const root = createRoot(document.createElement('div'))
+  let state!: ReturnType<typeof useWriting>
+  function Projection() {
+    state = useWriting(cc)
+    return null
+  }
+  try {
+    await act(async () => root.render(createElement(Projection)))
+    await act(() => state.refresh(writing))
+    expect(state.packet?.body.content).toBe('正文')
+    files.delete(dir + '正文.md')
+    await act(() => state.refresh())
+    expect(state.packet).toBeUndefined()
+    expect(state.warning).toContain('待核对')
+    await act(() => state.refresh(writing))
+    expect(state.packet).toBeUndefined()
+    expect(state.error).toContain('待核对')
+    files.set(dir + '正文.md', '正文')
+    await act(() => state.refresh(writing))
+    expect(state.packet?.body.content).toBe('正文')
+    expect(state.error).toBeUndefined()
+  } finally {
+    act(() => root.unmount())
+  }
 })

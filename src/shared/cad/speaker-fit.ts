@@ -4,7 +4,7 @@ import { outerForm, type FormCurves, type OuterForm, type FormPreview } from './
 import { benchScope, benchData, trialFile, type BenchScope } from './cable-bench'
 import { hingeSpec, type Hinge, type MotionReport } from './hinge'
 import { z } from 'zod'
-import { stepAssembly, type AssemblyInstance } from './product-design/assembly'
+import { stepAssembly, assemblyInstance, type AssemblyInstance } from './product-design/assembly'
 const absolutePathSchema = z
   .string()
   .max(32768)
@@ -110,7 +110,19 @@ export const designAction = z.discriminatedUnion('kind', [
     kind: z.literal('inspectAssembly'),
     path: absolutePathSchema.refine((p) => /\.ste?p$/i.test(p)),
   }),
-  z.strictObject({ kind: z.literal('readDesign'), path: task }),
+  z.strictObject({ kind: z.literal('listDesigns'), folder: z.string().max(4096).optional() }),
+  z.strictObject({
+    kind: z.literal('readDesign'),
+    path: task,
+    view: z
+      .strictObject({
+        version: z
+          .string()
+          .regex(/^V[1-9]\d{0,5}\.step$/)
+          .optional(),
+      })
+      .optional(),
+  }),
   z.strictObject({
     kind: z.literal('migrate'),
     path: absolutePathSchema.refine((p) => /\.work\.md$/i.test(p)),
@@ -146,8 +158,10 @@ export const designAction = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('measure'),
     ...request,
+    path: absolutePathSchema.refine((p) => p.endsWith('/design.json') || /\.ste?p$/i.test(p)),
     point: z.tuple([offset, offset, offset]),
     axis: fitAxis,
+    placement: assemblyInstance.optional(),
   }),
   z.strictObject({
     kind: z.literal('motion'),
@@ -200,17 +214,34 @@ export type DesignJob =
   | { kind: 'baseline'; placement?: AssemblyInstance }
   | { kind: 'motion'; hinge: Hinge; fit?: SpeakerFit }
   | { kind: 'surface'; point: Triple }
-  | { kind: 'measure'; point: Triple; axis: FitAxis }
+  | { kind: 'measure'; point: Triple; axis: FitAxis; placement?: AssemblyInstance }
   | { kind: 'check'; fit: SpeakerFit }
   | { kind: 'pocket'; fit: SpeakerFit }
 export interface AssemblyPreview {
   hash: string
   parts: { stl: string; size: number[] }[]
 }
+export interface DesignListing {
+  kind: 'listDesigns'
+  canReadBinary: boolean
+  items: { path: string; title: string }[]
+  files: { path: string; type: 'directory' | 'step' | 'text' }[]
+}
+export interface DesignGeometry {
+  path: string
+  hash: string
+  target: AssemblyPreview['parts'][number]
+  instances: AssemblyPreview['parts']
+}
 export type DesignResult =
+  | DesignListing
+  | { kind: 'cancel' }
   | {
       kind: 'readDesign'
       hash: string
+      geometry?: DesignGeometry
+      modelError?: string
+      canReadBinary?: boolean
       document: import('./product-design/design-document').DesignDocument
     }
   | {

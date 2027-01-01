@@ -110,6 +110,7 @@ export function prepareWorkspaceRestore(
     tree,
     selection,
     versions: snapshot?.conversationFiles?.versions,
+    live: snapshot?.conversationFiles?.live,
     relocatedFromPaths: snapshot?.relocatedFromPaths,
   }
 }
@@ -128,6 +129,7 @@ export interface WorkspaceRestoreSink {
     options?: {
       workspaceRef?: WorkspaceRef
       merge?: boolean
+      live?: boolean
       versions?: [string, string][]
       relocatedFromPaths?: string[]
     },
@@ -153,6 +155,7 @@ export function applyWorkspaceRestore(
       sink.hydrateAgentConversations(agent.value, {
         workspaceRef: ref,
         merge: true,
+        ...(plan.live ? { live: true } : {}),
         ...(versions ? { versions } : {}),
         ...(relocatedFromPaths?.length ? { relocatedFromPaths } : {}),
       })

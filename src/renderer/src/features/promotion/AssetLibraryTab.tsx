@@ -10,9 +10,9 @@ import {
   type LibraryFile,
 } from '@shared/promotion-assets'
 import { useStore } from 'zustand'
-import { useBoundProjectId, useBoundTabAgent } from '../agent-conversations/use-bound-tab-agent'
+import { usePromotionAgent } from './use-promotion-agent'
 import { useWorkspaceStore } from '../../stores/workspace-store'
-import { workspaceRefLabel, workspaceRefKey, type ProjectRef } from '@shared/workspace-ref'
+import { workspaceRefKey, type ProjectRef } from '@shared/workspace-ref'
 import { IconClipboard } from '../../components/common/Icons'
 import {
   FilePreview,
@@ -324,20 +324,7 @@ function LibraryView({ workspace, tabId }: { workspace: ProjectRef; tabId: strin
   const { file, busy, run, pick } = state
   const [creating, setCreating] = useState(false)
   const remote = workspace.kind === 'remote'
-  const name = useWorkspaceStore((s) =>
-    s.settingsSnapshot?.workspacePath === workspace.path
-      ? s.settingsSnapshot.settings.name
-      : undefined,
-  )
-  const identity = useBoundProjectId(workspace, remote ? undefined : 'assets')
-  useBoundTabAgent({
-    ref: workspace,
-    tabId,
-    ...(remote ? {} : identity),
-    title: '素材库 · ' + ((!remote && name) || workspaceRefLabel(workspace)),
-    assets: readAssets,
-    contextHeader: AssetContextHeader,
-  })
+  usePromotionAgent(workspace, tabId, 'assets', readAssets, AssetContextHeader)
   const disabled = remote || busy
   const missing = !!file && state.missing.includes(file)
   const kind = !missing && file?.folder && assetKind(file.name)

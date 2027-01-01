@@ -31,6 +31,7 @@ const expectedRendererContextMenuOwners = new Set([
   'src/renderer/src/features/markdown/MarkdownImage.tsx',
   'src/renderer/src/features/markdown/markdown-source-pane.tsx',
   'src/renderer/src/components/workbench/TabBar.tsx',
+  'src/renderer/src/features/remote-desktop/DesktopLaunchButton.tsx',
   'src/renderer/src/components/workbench/WorkbenchContent.tsx',
   'src/renderer/src/features/agent-conversations/local-session-sidebar.tsx',
   'src/renderer/src/features/agent-conversations/pasted-text-cards.test.tsx',

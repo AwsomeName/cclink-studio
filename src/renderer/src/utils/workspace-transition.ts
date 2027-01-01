@@ -12,7 +12,13 @@ import type { WorkspaceStateSnapshot } from '@shared/ipc/workspace-state'
 import type { BrowserViewBinding } from '@shared/ipc/browser'
 import type { WorkspaceRef } from '../../../shared/workspace-ref'
 import { workspaceRefKey, sameWorkspaceIdentity } from '../../../shared/workspace-ref'
-import { readWorkspaceForSwitch, useAgentStore } from '../stores/agent-store'
+import {
+  flushConversationsForSwitch,
+  historyRevision,
+  historyWritePending,
+  readWorkspaceForSwitch,
+  useAgentStore,
+} from '../stores/agent-store'
 import { useBrowserTaskStore } from '../stores/browser-task-store'
 import { useTabStore } from '../stores/tab-store'
 import { useAppPageStore } from '../stores/app-page-store'
@@ -135,6 +141,7 @@ export interface WorkspaceRuntimeTransition {
   generation: number
   ownerKey?: string | null
   backgroundRevision?: number
+  conversationRevision?: number
   outgoingOwnership: WorkspaceRuntimeResourceOwnership
 }
 
@@ -391,26 +398,42 @@ export async function prepareWorkspaceRuntimeTransition(
 
   const ownerKey = getWorkspaceStateOwnerKey()
   const backgroundRevision = backgroundTabRevision(key, ownerKey)
+  let liveIds: string[] | undefined
   if (key !== currentKey) {
-    await traceSwitchStep('等待目标项目待写状态', () =>
+    const waits = await traceSwitchStep('等待目标项目待写状态', () =>
       Promise.all([
         flushPendingWorkspaceSectionWrites('layout', key, ownerKey),
         flushPendingWorkspaceSectionWrites('editorDrafts', key, ownerKey),
-        flushPendingWorkspaceSectionWrites('agentConversations', key, ownerKey),
+        flushConversationsForSwitch(key, ownerKey),
         flushPendingWorkbenchTabWrites({ workspaceKey: key, ownerKey }),
         flushPendingWorkbenchBrowserWrites({ workspaceKey: key, ownerKey }),
       ]),
     )
+    liveIds = waits[2]
   }
+  if (historyWritePending(key))
+    liveIds = await traceSwitchStep('等待会话历史操作', () =>
+      flushConversationsForSwitch(key, ownerKey),
+    )
+  const conversationRevision = historyRevision(key)
   const snapshot = await traceSwitchStep('读取目标项目快照', () =>
-    readWorkspaceForSwitch(key, ownerKey),
+    readWorkspaceForSwitch(key, ownerKey, liveIds),
   )
 
   validateRestoreSource(snapshot, ref, ownerKey)
   if (ownerKey !== getWorkspaceStateOwnerKey()) throw Error('工作空间所有者已切换')
   if (snapshot.sections.fileTree)
     snapshot.sections.fileTree = scopeFileTree(snapshot.sections.fileTree, ref)
-  return { ref, key, snapshot, generation, outgoingOwnership, backgroundRevision, ownerKey }
+  return {
+    ref,
+    key,
+    snapshot,
+    generation,
+    outgoingOwnership,
+    backgroundRevision,
+    conversationRevision,
+    ownerKey,
+  }
 }
 
 export async function applyWorkspaceRuntimeTransition(
@@ -496,6 +519,12 @@ export async function applyWorkspaceRuntimeTransition(
   // still usable. Legacy default ids are scoped just as they are on restore.
   if (transition.ownerKey !== undefined && transition.ownerKey !== getWorkspaceStateOwnerKey())
     throw Error('工作空间所有者已切换')
+  if (
+    transition.conversationRevision !== undefined &&
+    (historyWritePending(transition.key) ||
+      transition.conversationRevision !== historyRevision(transition.key))
+  )
+    throw Error('切换期间会话历史已变化，请重试')
   const plan = prepareWorkspaceRestore(transition.snapshot, transition.ref, transition.ownerKey)
   const placements = useWorkbenchWindowStore.getState().placements
   const incomingIds = new Set(

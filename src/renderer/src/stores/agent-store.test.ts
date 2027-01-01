@@ -2381,6 +2381,37 @@ describe('useAgentStore', () => {
       expect(complete.messages[1].content[0].text.length).toBe(1500000)
     })
 
+    it('归档和恢复长会话只提交状态，不重传已确认的消息；缺基线时补发全量', async () => {
+      const setSection = vi.fn().mockResolvedValue({ success: true })
+      vi.stubGlobal('window', { cclinkStudio: { workspaceState: { setSection } } })
+      const agent = useAgentStore.getState()
+      const id = agent.activeConversationId
+      agent.addUserMessage('old'.repeat(500000), id)
+      await flushAgentConversationWorkspaceState()
+      const messageIds = useAgentStore.getState().conversations[id].messages.map((m) => m.id)
+
+      setSection.mockClear()
+      await agent.archiveConversation(id)
+      const archived = setSection.mock.calls[0][2].conversations[id]
+      expect(archived).toMatchObject({ messageDelta: true, messages: [], messageOrder: messageIds })
+      expect(archived.archivedAt).toEqual(expect.any(Number))
+      expect(JSON.stringify(archived).length).toBeLessThan(10000)
+      await flushAgentConversationWorkspaceState()
+
+      setSection.mockClear()
+      setSection.mockResolvedValueOnce({ success: false, retryFullConversationSnapshot: true })
+      await agent.restoreArchivedConversation(id)
+      expect(setSection.mock.calls[0][2].conversations[id]).toMatchObject({
+        messageDelta: true,
+        messages: [],
+        archivedAt: null,
+      })
+      const full = setSection.mock.calls[1][2].conversations[id]
+      expect(full.messageDelta).toBeUndefined()
+      expect(full.messages.map((m: { id: string }) => m.id)).toEqual(messageIds)
+      expect(useAgentStore.getState().conversations[id].archivedAt).toBeNull()
+    })
+
     it('普通保存只发送变化过的会话，顺序和活动会话完整；全未变时不发送', async () => {
       const setSection = vi.fn().mockResolvedValue({ success: true })
       vi.stubGlobal('window', { cclinkStudio: { workspaceState: { setSection } } })

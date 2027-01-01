@@ -928,3 +928,36 @@ describe('restoring across app pages', () => {
     })
   })
 })
+
+it.each(['codexhost', 'cclink'] as const)(
+  'rehydrates and reopens %s designs and STEP tabs without probing local files',
+  async (transport) => {
+    const { workspaceRefKey, remoteWorkspaceRef } = await import('@shared/workspace-ref')
+    const ref = remoteWorkspaceRef({ workspaceId: 'ws', endpointId: 'host', path: '/p' }, transport)
+    useWorkspaceStore.getState().commitActiveWorkspace(ref)
+    useRecentlyClosedStore.getState().hydrate(null, workspaceRefKey(ref))
+    const store = useTabStore.getState()
+    for (const filePath of ['/p/产品设计/右镜腿', '/p/frame.step']) {
+      const tab: Tab = {
+        id: 'design',
+        type: 'product-design',
+        title: '镜腿',
+        icon: '◇',
+        workspaceRef: ref,
+        filePath,
+        designView: { version: 'V1.step' },
+      }
+      store.hydrateFromWorkspaceState({ tabs: [tab], activeTabId: tab.id }, { workspaceRef: ref })
+      expect(store.getActiveTab()).toMatchObject(tab)
+      expect(await closeTabWithDraftPolicy(tab.id)).toBe(true)
+      expect(await reopenLastClosedTabs()).toMatchObject({ restored: 1, missing: 0 })
+      expect(store.getActiveTab()).toMatchObject({
+        type: tab.type,
+        filePath,
+        workspaceRef: ref,
+        designView: tab.designView,
+      })
+      expect(window.cclinkStudio.fs.stat).not.toHaveBeenCalled()
+    }
+  },
+)

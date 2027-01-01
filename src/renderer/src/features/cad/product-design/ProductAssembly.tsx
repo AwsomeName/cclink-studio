@@ -523,7 +523,7 @@ export function ProductAssembly({
   }, [root, path, documents])
   const doc = bound && bound.path === path ? bound.doc : null
   const items = doc?.properties.assembly
-  const scope = useAssemblyView(path ?? '', items?.findIndex((i) => i.role === 'target') ?? -1)
+
   const latest = doc?.versions.at(-1)
   const next = () => {
     const dir = doc?.properties.resources.find((i) => i.access === 'write')?.path
@@ -550,61 +550,7 @@ export function ProductAssembly({
       )}
       {items && (
         <>
-          <strong>
-            {doc?.properties.title} · {items.length} 件
-          </strong>
-          <div className="assembly-tools">
-            <button
-              aria-pressed={!scope.isolate && !scope.exploded}
-              onClick={() => scope.update({ hidden: [], isolate: false, exploded: false })}
-            >
-              装配
-            </button>
-            <button
-              aria-pressed={scope.exploded}
-              onClick={() => scope.update({ exploded: !scope.exploded, isolate: false })}
-            >
-              分解
-            </button>
-            <button
-              aria-pressed={scope.isolate}
-              onClick={() => scope.update({ isolate: !scope.isolate, exploded: false })}
-            >
-              隔离
-            </button>
-          </div>
-          {items.map((m, i) => {
-            const hidden = scope.hidden.includes(i)
-            return (
-              <div key={i} className="assembly-row">
-                <button
-                  aria-pressed={i === scope.selected}
-                  title={m.path}
-                  onClick={() =>
-                    scope.update({ selected: i, hidden: scope.hidden.filter((n) => n !== i) })
-                  }
-                >
-                  {instanceName(m)}
-                  <small>{roles[m.role]}</small>
-                </button>
-                <button
-                  aria-label={(hidden ? '显示' : '隐藏') + instanceName(m)}
-                  disabled={scope.isolate || (!hidden && scope.hidden.length === items.length - 1)}
-                  onClick={() =>
-                    scope.update({
-                      selected:
-                        !hidden && scope.selected === i
-                          ? items.findIndex((_, idx) => idx !== i && !scope.hidden.includes(idx))
-                          : scope.selected,
-                      hidden: hidden ? scope.hidden.filter((n) => n !== i) : [...scope.hidden, i],
-                    })
-                  }
-                >
-                  {hidden ? '显示' : '隐藏'}
-                </button>
-              </div>
-            )
-          })}
+          <AssemblyControls title={doc?.properties.title} path={path ?? ''} items={items} />
           <button onClick={next}>沿用{latest ? latest.file : '原装配'}新建设计</button>
         </>
       )}
@@ -612,5 +558,80 @@ export function ProductAssembly({
         从项目文件选择 STEP
       </button>
     </div>
+  )
+}
+
+export function AssemblyControls({
+  title,
+  path,
+  items,
+}: {
+  title?: string
+  path: string
+  items: AssemblyInstance[]
+}) {
+  const scope = useAssemblyView(
+    path,
+    items.findIndex((i) => i.role === 'target'),
+  )
+  return (
+    <>
+      {' '}
+      <strong>
+        {title} · {items.length} 件
+      </strong>
+      <div className="assembly-tools">
+        <button
+          aria-pressed={!scope.isolate && !scope.exploded}
+          onClick={() => scope.update({ hidden: [], isolate: false, exploded: false })}
+        >
+          装配
+        </button>
+        <button
+          aria-pressed={scope.exploded}
+          onClick={() => scope.update({ exploded: !scope.exploded, isolate: false })}
+        >
+          分解
+        </button>
+        <button
+          aria-pressed={scope.isolate}
+          onClick={() => scope.update({ isolate: !scope.isolate, exploded: false })}
+        >
+          隔离
+        </button>
+      </div>
+      {items.map((m, i) => {
+        const hidden = scope.hidden.includes(i)
+        return (
+          <div key={i} className="assembly-row">
+            <button
+              aria-pressed={i === scope.selected}
+              title={m.path}
+              onClick={() =>
+                scope.update({ selected: i, hidden: scope.hidden.filter((n) => n !== i) })
+              }
+            >
+              {instanceName(m)}
+              <small>{roles[m.role]}</small>
+            </button>
+            <button
+              aria-label={(hidden ? '显示' : '隐藏') + instanceName(m)}
+              disabled={scope.isolate || (!hidden && scope.hidden.length === items.length - 1)}
+              onClick={() =>
+                scope.update({
+                  selected:
+                    !hidden && scope.selected === i
+                      ? items.findIndex((_, idx) => idx !== i && !scope.hidden.includes(idx))
+                      : scope.selected,
+                  hidden: hidden ? scope.hidden.filter((n) => n !== i) : [...scope.hidden, i],
+                })
+              }
+            >
+              {hidden ? '显示' : '隐藏'}
+            </button>
+          </div>
+        )
+      })}
+    </>
   )
 }

@@ -70,6 +70,8 @@ function Browser({
   rootName: string
 }) {
   const view = tab.driveView ?? { scope: 'workspace' }
+  const latest = useDriveStatus()
+  const contentRevision = latest?.contentRevision
   const [filter, apply] = useState<Filter>({})
   const [draft, edit] = useState<Filter>({})
   const [reload, refresh] = useState(0)
@@ -96,19 +98,19 @@ function Browser({
   function accept(result: CloudResult) {
     if (!result.ok) {
       report(result.safeMessage)
-      choose(result.candidates ?? [])
+      choose(result.code === 'ambiguous' ? (result.candidates ?? []) : [])
       return false
     }
     return result.status.revision === revision
   }
-  async function load(cursor?: string) {
+  async function load(cursor?: string, background = false) {
     const order = ++request.current
     wait(true)
     report('')
     choose([])
     if (!cursor) {
       confirmTrash(undefined)
-      display(undefined)
+      if (!background) display(undefined)
     }
     try {
       const result = await window.cclinkStudio.cloudStorage.query(
@@ -127,16 +129,26 @@ function Browser({
       if (order === request.current) wait(false)
     }
   }
+  const loaded = useRef<{ binding?: string; contentRevision?: number }>(undefined)
   useEffect(() => {
-    void load()
+    const before = loaded.current
+    loaded.current = { binding, contentRevision }
+    if (before && before.binding !== binding && view.scope === 'workspace' && view.folderId) {
+      open({ scope: 'workspace' })
+      return
+    }
+    void load(
+      undefined,
+      !!before && before.binding === binding && before.contentRevision !== contentRevision,
+    )
     return () => {
       request.current++
     }
-  }, [view.scope, view.folderId, filter, reload, binding])
+  }, [view.scope, view.folderId, filter, reload, binding, contentRevision])
   useEffect(() => {
     let active = true
     setColab({})
-    if (binding)
+    if (binding && view.scope === 'workspace')
       void window.cclinkStudio.cloudStorage
         .query({ action: 'colabPath', folderId: binding })
         .then((r) => {
@@ -150,7 +162,7 @@ function Browser({
     return () => {
       active = false
     }
-  }, [binding, revision, reload])
+  }, [binding, revision, reload, contentRevision, view.scope])
   async function bind(fields: Pick<BindInput, 'folderId' | 'create' | 'unbind' | 'rootId'>) {
     wait(true)
     report('')
@@ -186,7 +198,12 @@ function Browser({
         fileId: file.id,
         version: file.version!,
       })
-      if (accept(r)) refresh((n) => n + 1)
+      if (accept(r)) {
+        display(
+          (before) => before && { ...before, files: before.files?.filter((f) => f.id !== file.id) },
+        )
+        await refreshDrive()
+      }
     } catch {
       report('云端回收结果待核实，请刷新')
     } finally {
@@ -194,15 +211,14 @@ function Browser({
       confirmTrash(undefined)
     }
   }
-  const latest = useDriveStatus()
   const receipts = useTransfers()
-  const status = page?.status
+  const status = latest ?? page?.status
   return (
     <main className="drive-page">
       <header className="drive-row">
         <div>
           <h2>Google Drive 云存储</h2>
-          <small>{status?.email ?? '按需加载元数据'} · 浏览不下载文件正文</small>
+          <small>{status?.email ?? '按需加载元数据'} · 浏览仅列元数据，文件正文占盘 0 B</small>
         </div>
         <button onClick={() => pickUpload(root)}>↑ 上传本地文件</button>
         <button onClick={openDriveSettings}>连接设置</button>
@@ -216,6 +232,7 @@ function Browser({
           刷新
         </button>
       </header>
+      {latest?.reason && <p role="alert">{latest.reason}</p>}
       <TransferPanel root={root} />
       <nav className="drive-row" aria-label="浏览范围">
         {(Object.keys(scopes) as DriveView['scope'][]).map((scope) => (
@@ -236,7 +253,7 @@ function Browser({
             )}
           </div>
           <div>
-            本机项目卷可用<strong>{cloudSize(status.available)}</strong>
+            本机项目卷可用<strong>{cloudSize(status.available ?? page?.status.available)}</strong>
           </div>
           <div>
             本机近 24 h 上传估算<strong>{cloudSize(latest?.uploaded24h)} / 750 GB 参考线</strong>
@@ -248,11 +265,24 @@ function Browser({
         </div>
       )}
       <div className="drive-row">
-        {current && current.parents?.length !== 0 && current.id !== binding && (
+        {!binding && view.scope === 'workspace' && (
+          <>
+            <button disabled={busy} onClick={() => open({ scope: 'drive' })}>
+              选择已有目录
+            </button>
+            <button
+              disabled={busy}
+              onClick={() => void bind({ create: root.split('/').at(-1), rootId })}
+            >
+              创建并绑定 {rootName}/{root.split('/').at(-1)}
+            </button>
+          </>
+        )}
+        {current && current.parents?.length && current.id !== binding ? (
           <button disabled={busy} onClick={() => void bind({ folderId: current.id, rootId })}>
             绑定当前目录
           </button>
-        )}
+        ) : null}
         <button disabled={busy} onClick={() => form(!creating)}>
           新建项目目录
         </button>
@@ -279,7 +309,9 @@ function Browser({
           </button>
         </div>
       )}
-      {colab.path && <ColabSnippet key={colab.path} path={colab.path} />}
+      {view.scope === 'workspace' && colab.path && (
+        <ColabSnippet key={colab.path} path={colab.path} />
+      )}
       {colab.error && (
         <p>
           {colab.error} · {binding}
@@ -313,7 +345,11 @@ function Browser({
         <select
           aria-label="文件类型"
           value={draft.type ?? ''}
-          onChange={(e) => edit({ ...draft, type: driveTypes.find((t) => t === e.target.value) })}
+          onChange={(e) => {
+            const next = { ...draft, type: driveTypes.find((t) => t === e.target.value) }
+            edit(next)
+            apply(next)
+          }}
         >
           <option value="">全部类型</option>
           {driveTypes.map((t) => (
@@ -333,7 +369,7 @@ function Browser({
           <code>
             {file.name} · {file.id}
           </code>
-          {file.name === rootName ? (
+          {file.name === rootName && !rootId ? (
             <button
               onClick={() => {
                 selectRoot(file.id)
@@ -371,6 +407,14 @@ function Browser({
                       file.name
                     )}
                     <small>{file.id}</small>
+                    {searching && file.parents?.length === 1 && file.parents[0] !== current?.id && (
+                      <button
+                        title={file.parents[0]}
+                        onClick={() => open({ scope: view.scope, folderId: file.parents![0] })}
+                      >
+                        打开所在目录
+                      </button>
+                    )}
                     {file.mimeType !== driveFolder && (
                       <small>
                         {file.sha256Checksum
@@ -406,6 +450,7 @@ function Browser({
                             </button>
                           ))}
                         <DownloadFile
+                          key={file.version}
                           file={file}
                           root={root}
                           revision={revision}

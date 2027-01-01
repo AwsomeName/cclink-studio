@@ -68,6 +68,7 @@ describe('cleanupTerminalOrphans', () => {
     const session = await store.getSession('terminal-1')
     expect(session).toMatchObject({
       status: 'exited',
+      endedByApp: true,
       attachable: false,
       exitedAt: 500,
       errorMessage: 'CCLink Studio 启动时已清理上次残留 Terminal 进程',
@@ -128,6 +129,7 @@ describe('cleanupTerminalOrphans', () => {
     const session = await store.getSession('terminal-1')
     expect(session).toMatchObject({
       status: 'exited',
+      endedByApp: true,
       attachable: false,
       exitedAt: 500,
     })

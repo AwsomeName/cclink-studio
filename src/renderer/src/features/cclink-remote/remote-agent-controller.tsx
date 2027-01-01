@@ -1,6 +1,6 @@
 import type { ComposerEditorHandle as ComposerHandle } from '../../features/agent-composer/composer-handle'
 import { RemoteBoundPanel } from '../agent-conversations/use-bound-tab-agent'
-import { remoteScopes, remoteTitle } from '../promotion/remote-binding'
+import { remoteScopes, remoteTitle } from '../remote-session/project-session-bindings'
 import { remoteSendBlocked, useBoundTab } from '../agent-conversations/bound-tab-context'
 import { trackConversationEntry } from '../agent-conversations/conversation-entry'
 import { parseMessageParts } from '@shared/message-parts'

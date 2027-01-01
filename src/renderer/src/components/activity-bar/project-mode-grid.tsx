@@ -1,3 +1,4 @@
+import { projectView } from '@shared/project-view'
 import { capabilityCatalog } from '@shared/file-capabilities'
 import { sameWorkspaceIdentity, type WorkspaceRef } from '@shared/workspace-ref'
 import type { ComponentType } from 'react'
@@ -11,6 +12,23 @@ import {
   useCapabilities,
 } from '../../features/custom-capability/custom-capability-store'
 import type { Capability } from './capability-grid'
+
+export function projectCapability(root: WorkspaceRef, entry: Capability): Capability {
+  if (root.kind !== 'remote' || projectView(root, entry.id).supported) return entry
+  // Keep only presentation metadata. Local actions, badges and selection never travel with it.
+  const { id, label, Icon, hint } = entry
+  return {
+    id,
+    label,
+    Icon,
+    hint,
+    reason: '需要本地项目',
+    directoryOnly: true,
+    legacy: false,
+    recommended: false,
+    open: () => {},
+  }
+}
 
 export function useWorkCapabilities(
   root: WorkspaceRef,
@@ -28,25 +46,27 @@ export function useWorkCapabilities(
   if (root.kind === 'global') return []
   const custom = catalogRoot && sameWorkspaceIdentity(catalogRoot, root) ? items : []
   const result: Capability[] = []
-  for (const definition of capabilityCatalog(custom, root.kind === 'local')) {
+  for (const definition of capabilityCatalog(custom)) {
     if (definition.source === 'builtin') {
       const entry = WORK_MODE_ENTRIES.find((m) => m.panel === definition.sidebar)
       if (!entry) continue
       const { panel, mode, label, hint } = entry
-      result.push({
-        id: panel,
-        label,
-        hint,
-        Icon: icons[mode],
-        panel: true,
-        active: active === panel,
-        legacy: mode !== 'board-check',
-        recommended:
-          (mode === 'ai-video' && !standardGeneral) ||
-          mode === 'writing' ||
-          (workspaceType === 'electronics' && (mode === 'part-edit' || mode === 'board-check')),
-        open: () => openPanel(panel),
-      })
+      result.push(
+        projectCapability(root, {
+          id: panel,
+          label,
+          hint,
+          Icon: icons[mode],
+          panel: true,
+          active: active === panel,
+          legacy: mode !== 'board-check',
+          recommended:
+            (mode === 'ai-video' && !standardGeneral) ||
+            mode === 'writing' ||
+            (workspaceType === 'electronics' && (mode === 'part-edit' || mode === 'board-check')),
+          open: () => openPanel(panel),
+        }),
+      )
       continue
     }
     const item = custom.find((i) => i.identity === definition.id)

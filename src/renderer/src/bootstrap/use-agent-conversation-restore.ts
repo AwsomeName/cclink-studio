@@ -5,6 +5,7 @@ import type { AgentConversationConfiguration } from '@shared/agent-conversation'
 import type { AgentSkillRef } from '@shared/agent-skill'
 import { DEFAULT_AGENT_RUNTIME_BINDING, type AgentRuntimeBinding } from '@shared/agent-runtime'
 import { workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
+import { localSuggestionSource } from '../features/agent-conversations/payload'
 import { installConversationMessageQueue } from '../features/agent-conversations/conversation-message-queue'
 import { watchOpenRemoteProjects } from '../features/cclink-remote/remote-recovery'
 import { installRemoteMessageQueue } from '../features/cclink-remote/remote-message-queue'
@@ -14,8 +15,8 @@ export function collectRestorableAgentSessions(
   conversationOrder: string[],
 ): Array<{
   conversationId: string
-  sessionId: string
-  sessionCompatibilityFingerprint: string
+  sessionId: string | null
+  sessionCompatibilityFingerprint: string | null
   configuration: AgentConversationConfiguration
   skills: AgentSkillRef[]
   runtimeBinding: AgentRuntimeBinding
@@ -24,25 +25,42 @@ export function collectRestorableAgentSessions(
   return conversationOrder.flatMap((conversationId) => {
     if (isOwnerConversationId(conversationId)) return []
     const conversation = conversations[conversationId]
-    return conversation?.sessionId &&
-      conversation.sessionCompatibilityFingerprint &&
-      !conversation.archivedAt
-      ? [
-          {
-            conversationId,
-            sessionId: conversation.sessionId,
-            sessionCompatibilityFingerprint: conversation.sessionCompatibilityFingerprint,
-            configuration: conversation.configuration,
-            skills: conversation.mountedSkills,
-            runtimeBinding: conversation.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING,
-            workspaceRef: conversation.runtime.workspaceRef,
-          },
-        ]
-      : []
+    if (
+      !conversation ||
+      conversation.archivedAt ||
+      conversation.runtime.location !== 'local' ||
+      conversation.runtime.workspaceRef?.kind === 'remote'
+    )
+      return []
+    if (conversation.sessionId) {
+      if (!conversation.sessionCompatibilityFingerprint) return []
+    } else {
+      // After a handoff there may be history but no native session yet. Restore only the
+      // verified local binding so manual prediction can use the selected backend on restart.
+      if (
+        conversation.runtime.workspaceRef?.kind !== 'local' ||
+        !conversation.messages.some((m) => m.role === 'assistant' && m.id !== 'welcome') ||
+        !localSuggestionSource(conversation)?.manualTurns
+      )
+        return []
+    }
+    return [
+      {
+        conversationId,
+        sessionId: conversation.sessionId ?? null,
+        sessionCompatibilityFingerprint: conversation.sessionId
+          ? (conversation.sessionCompatibilityFingerprint ?? null)
+          : null,
+        configuration: conversation.configuration,
+        skills: conversation.mountedSkills,
+        runtimeBinding: conversation.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING,
+        workspaceRef: conversation.runtime.workspaceRef,
+      },
+    ]
   })
 }
 
-/** 在 WorkspaceState hydrate 后预热所有 Claude SDK 会话，不依赖某个面板是否挂载。 */
+/** 在 WorkspaceState hydrate 后恢复本地会话及有历史回复的项目绑定，不依赖某个面板是否挂载。 */
 export function useAgentConversationRestore(enabled: boolean): void {
   useEffect(() => {
     if (!enabled) return

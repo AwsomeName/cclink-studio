@@ -1,3 +1,4 @@
+import { KAGGLE_HOST } from '@shared/kaggle-compute'
 import { MODAL_HOST } from '@shared/modal-compute'
 import { RemoteHostIcon } from '../../components/common/RemoteHostIcon'
 import { useAgentHostStatusStore } from '../cclink-remote/cclink-agent-host-status'
@@ -19,6 +20,7 @@ function Item(): React.ReactElement | null {
   const counts = useHostTerminalCounts()
   const localAgentId = useAgentHostStatusStore((s) => s.status?.agentId)
   if (!entry) return null
+  const batch = entry.id === MODAL_HOST || entry.id === KAGGLE_HOST
   const { codexhost, cclink } = entry
   const machine = codexhost?.machine
   const server = cclink?.server
@@ -33,8 +35,8 @@ function Item(): React.ReactElement | null {
         <IconHosts size={12} />
       )}
       <span className="status-bar-text">
-        主机 · {entry.name}（{entry.id === MODAL_HOST ? entry.statusText : LABEL[entry.status]}）
-        {entry.id !== MODAL_HOST && <> · 终端 {active} 活跃</>}
+        主机 · {entry.name}（{batch ? entry.statusText : LABEL[entry.status]}）
+        {!batch && <> · 终端 {active} 活跃</>}
       </span>
     </span>
   )

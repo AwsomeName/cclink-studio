@@ -1,3 +1,5 @@
+import type { ProjectFileSource } from '../../fs/project-file-source'
+import { designGuard, designRelative, parseDesign, manifestLimit } from './design-source'
 import { dirname, join, relative, sep } from 'node:path'
 import { lstat, readdir, realpath } from 'node:fs/promises'
 import { projectResourcePath } from '../../../shared/project-resource-path'
@@ -64,7 +66,7 @@ function importRecords(data: DesignData, records: { text: string }[]) {
     } else data.notes.push(text)
   }
 }
-function projection(data: DesignData, dir: string) {
+function projection(data: DesignData, dir: string, access: 'read' | 'write' = 'write') {
   const reads = data.assembly
     ? Array.from(new Set(data.assembly.filter((i) => i.role === 'reference').map((i) => i.path)))
     : [data.source.path]
@@ -90,7 +92,7 @@ function projection(data: DesignData, dir: string) {
       title: data.title,
       assembly: data.assembly,
       resources: [
-        { path: dir, access: 'write' as const },
+        { path: dir, access },
         ...reads.map((path) => ({ path, access: 'read' as const })),
       ],
     },
@@ -106,7 +108,28 @@ export class ProductDesignService {
       throw Error('请选择产品设计内的零件目录')
     return dir
   }
-  async read(path: string, root: string) {
+  async read(path: string, root: string, source?: ProjectFileSource, signal?: AbortSignal) {
+    if (source && signal) {
+      const key = designRelative(source, path)
+      if (!/^产品设计\/[^/]+\/design\.json$/.test(key)) throw Error('请选择产品设计内的零件目录')
+      const bytes = await source.readGroup(
+        [{ path: key, maxBytes: manifestLimit }],
+        manifestLimit,
+        signal,
+      )
+      designGuard(source, signal)
+      const { data, hash } = parseDesign(bytes.get(key)!)
+      return {
+        path,
+        hash,
+        data,
+        document: projection(
+          data,
+          key.slice(0, -'/design.json'.length),
+          source.project.ref.kind === 'remote' ? 'read' : 'write',
+        ),
+      }
+    }
     const dir = await this.folder(root, path)
     await local(root, path)
     const file = await this.files.readTextDocument(path)

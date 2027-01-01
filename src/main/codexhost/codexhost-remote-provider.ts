@@ -110,7 +110,11 @@ export interface CodexHostRemoteProviderOptions {
   /** Most recently active Studio session Thread of a workspace (ADR 0045 §4, first choice). */
   studioScopeThread?: (ref: RemoteWorkspaceRef) => string | undefined
   /** Local CAD conversion of a remote STEP's bytes to STL; absent when CAD is not loaded. */
-  convertStep?: (bytes: Buffer, fileName: string) => Promise<CodexHostStepConversion>
+  convertStep?: (
+    bytes: Buffer,
+    fileName: string,
+    identity: { project: string; path: string; verify: () => Promise<void> },
+  ) => Promise<CodexHostStepConversion>
   now?: () => number
 }
 
@@ -536,14 +540,17 @@ export class CodexHostRemoteProvider implements RemoteProvider {
       if (!pinnedScope || this.scopes.get(key) !== pinnedScope)
         throw new Error('工作空间已变化，请重新读取')
     }
-    const read = async (range?: { offset: number; length: number }) => {
+    const read = async (range?: { offset: number; length: number }, signal?: AbortSignal) => {
+      signal?.throwIfAborted()
       requireCurrentScope()
       const result = await client.readBytes(
         current.threadId,
         relative,
         range?.length ?? bytes,
         range,
+        signal,
       )
+      signal?.throwIfAborted()
       requireCurrentScope()
       this.requireInside(current, result.value.absolutePath)
       if (
@@ -557,10 +564,11 @@ export class CodexHostRemoteProvider implements RemoteProvider {
         throw new Error('文件已变化，请刷新')
       return result.data
     }
-    async function readPrefix(size: number) {
+    async function readPrefix(size: number, signal?: AbortSignal) {
+      signal?.throwIfAborted()
       const buffer = Buffer.allocUnsafe(size)
       for (let offset = 0; offset < size; offset += PREVIEW_CHUNK) {
-        const chunk = await read({ offset, length: Math.min(PREVIEW_CHUNK, size - offset) })
+        const chunk = await read({ offset, length: Math.min(PREVIEW_CHUNK, size - offset) }, signal)
         chunk.copy(buffer, offset)
       }
       return buffer
@@ -578,8 +586,8 @@ export class CodexHostRemoteProvider implements RemoteProvider {
     }
   }
 
-  async readDocumentAsset(ref: RemoteWorkspaceRef, path: string, limit: number) {
-    const file = await this.checkedFile(ref, path).catch((error: unknown) => {
+  private optionalFile(ref: RemoteWorkspaceRef, path: string) {
+    return this.checkedFile(ref, path).catch((error: unknown) => {
       if (
         error instanceof ProviderFailure &&
         error.remoteError.code === REMOTE_ERROR_CODE.FILE_NOT_FOUND
@@ -587,9 +595,24 @@ export class CodexHostRemoteProvider implements RemoteProvider {
         return null
       throw error
     })
+  }
+
+  async stat(ref: RemoteWorkspaceRef, path: string) {
+    const file = await this.optionalFile(ref, path)
+    return file && { size: file.bytes, version: file.version }
+  }
+
+  async readDocumentAsset(
+    ref: RemoteWorkspaceRef,
+    path: string,
+    limit: number,
+    signal?: AbortSignal,
+  ) {
+    const file = await this.optionalFile(ref, path)
     if (!file) return null
-    if (file.bytes > Math.min(limit, MAX_DOWNLOAD_BYTES)) throw new Error('附件超过读取限制')
-    return file.readPrefix(file.bytes)
+    if (file.bytes > Math.min(limit, MAX_DOWNLOAD_BYTES))
+      throw new Error('附件超过读取限制（最大 64 MiB）')
+    return file.readPrefix(file.bytes, signal)
   }
 
   async preview(
@@ -680,7 +703,18 @@ export class CodexHostRemoteProvider implements RemoteProvider {
       // STEP is converted to STL by this machine's CAD backend (FreeCAD / OpenCascade).
       const convert = this.options.convertStep
       if (!convert) return placeholder('CAD 转换未加载，请下载到本机后打开')
-      const result = await convert(await readPrefix(bytes), fileName)
+      const result = await convert(await readPrefix(bytes), fileName, {
+        project: JSON.stringify([ref.transport, ref.endpointId, ref.workspaceId, ref.path]),
+        path: relative,
+        verify: async () => {
+          file.requireCurrentScope()
+          const latest = await this.stat(ref, path)
+          file.requireCurrentScope()
+          if (latest?.version !== file.version || latest.size !== bytes)
+            throw Error('文件已变化，请刷新')
+        },
+      })
+      file.requireCurrentScope()
       if (!result.ok)
         return placeholder(
           `${result.message}（在 设置 > 硬件与 CAD 启用本机 CAD 转换后点“重新读取”）`,
@@ -1034,7 +1068,8 @@ export class CodexHostRemoteProvider implements RemoteProvider {
         client.workspaceFiles('workspaceFiles/list', current.threadId, { path: fenced }),
       )
       if (!result.ok) throw fileFailure(result)
-      const entries = Array.isArray(result.value['entries']) ? result.value['entries'] : []
+      const entries = result.value['entries']
+      if (!Array.isArray(entries)) throw Error('远端目录响应不完整')
       const base = normalizeRoot(directory) ?? directory
       const children: CclinkTreeNode[] = []
       for (const entry of entries.slice(0, MAX_TREE_ENTRIES)) {
@@ -1076,7 +1111,10 @@ export class CodexHostRemoteProvider implements RemoteProvider {
       return {
         success: true,
         workspaceId: request.ref.workspaceId,
-        ...(entries.length >= MAX_TREE_ENTRIES && { truncated: true }),
+        treeLimit: MAX_TREE_ENTRIES,
+        ...((result.value['truncated'] === true || entries.length >= MAX_TREE_ENTRIES) && {
+          truncated: true,
+        }),
         tree: {
           id: base,
           name:
@@ -1126,7 +1164,8 @@ export class CodexHostRemoteProvider implements RemoteProvider {
       if (!read.ok) throw fileFailure(read)
       // Check again after reading: the file could have been swapped for a symlink in between.
       this.requireInside(current.scope, read.value['absolutePath'])
-      const content = typeof read.value['text'] === 'string' ? read.value['text'] : ''
+      const content = read.value['text']
+      if (typeof content !== 'string') throw Error('远端文件响应不完整')
       return {
         success: true,
         file: {

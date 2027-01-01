@@ -77,6 +77,19 @@ describe('desktop keep-alive', () => {
     useTabStore.getState().closeTab('b')
     expect(parked()).toEqual({})
   })
+  it('leases a hub desktop across spaces and cancels expiry on return', () => {
+    const tab = { ...desktop('a', '/hub'), tabScope: 'hub:sales' }
+    useTabStore.setState({ tabs: [tab], tabScope: tab.tabScope })
+    setPhase('a', 'connected')
+    useTabStore.setState({ tabScope: undefined })
+    expect(useDesktopKeepAliveStore.getState().parked).toEqual({ a: tab })
+    useTabStore.setState({ tabScope: tab.tabScope })
+    expect(useDesktopKeepAliveStore.getState().parked).toEqual({})
+    expect(vi.getTimerCount()).toBe(0)
+    useTabStore.setState({ tabScope: 'hub:two' })
+    vi.advanceTimersByTime(DESKTOP_KEEP_ALIVE_MS)
+    expect(useDesktopKeepAliveStore.getState().parked).toEqual({})
+  })
   it('cancels host expiry on return and updates a parked scope without resetting the timer', () => {
     const tab = { ...desktop('a', '/hosts'), tabScope: 'host:cclink:c' }
     useTabStore.setState({ tabs: [tab], tabScope: tab.tabScope })

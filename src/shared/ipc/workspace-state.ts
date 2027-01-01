@@ -42,7 +42,7 @@ export interface WorkspaceStateSnapshot {
   updatedAt: number
   sections: Record<string, unknown>
   /** IPC-only fingerprints of split files, never persisted in the workspace index. */
-  conversationFiles?: { versions: [string, string][]; reused: string[] }
+  conversationFiles?: { versions: [string, string][]; reused: string[]; live?: true }
   /** IPC-only previous paths observed for a moved/renamed local project, never persisted. */
   relocatedFromPaths?: string[]
 }
@@ -63,6 +63,8 @@ export interface WorkspaceStateSetSectionResult {
   conversationVersions?: SavedConversationVersion[]
   snapshot?: WorkspaceStateSnapshot
   retryFullConversationSnapshot?: boolean
+  rejectedFrameIndex?: number
+  rejectionReason?: 'structure' | 'size' | 'contract' | 'transfer' | 'storage'
   error?: string
   errorCode?: WorkspaceStatePersistenceFailureCode
 }
@@ -70,9 +72,18 @@ export interface WorkspaceStateSetSectionResult {
 export const CONVERSATION_IPC_BYTES = 32 * 1024 * 1024
 export const CONVERSATION_CHUNK_BYTES = 4 * 1024 * 1024
 
-/** Only for a batch containing a single indivisible message. */
+// These limits apply to an independently validated JSON frame, including
+// a single very large message. A split history can contain one frame per ID
+// in the legacy 100,000-node messageOrder.
+export const MAX_CONVERSATION_FRAMES = 100_000
+export const MAX_CONVERSATION_TRANSFER_BYTES = 1024 * 1024 * 1024
+export const MAX_CONVERSATION_TRANSFER_NODES = 1_000_000
+
+/** A single conversation, possibly including several logical message batches. */
 export interface ConversationChunk {
   transferId: string
+  /** Exact UTF-8 lengths, only on the first chunk of a multi-frame upload. */
+  frameBytes?: number[]
   offset: number
   totalBytes: number
   data: Uint8Array
@@ -420,6 +431,7 @@ export interface WorkspaceStateApiContract {
     workspaceKey?: string | null,
     ownerKey?: string | null,
     known?: [string, string][],
+    liveIds?: string[],
   ) => Promise<WorkspaceStateSnapshot>
   setSection: (
     workspaceKey: string | null | undefined,
@@ -536,6 +548,7 @@ export const workspaceStateIpc = {
       workspaceKey: string | null | undefined,
       ownerKey: string | null | undefined,
       known: [string, string][] | undefined,
+      liveIds: string[] | undefined,
     ],
     WorkspaceReadResult
   >('workspaceState:get'),

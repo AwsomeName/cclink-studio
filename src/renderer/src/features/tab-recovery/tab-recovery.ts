@@ -304,7 +304,13 @@ async function openEntry(entry: ClosedTabEntry, context: RestoreContext): Promis
       null
     )
   if (entry.snapshot) {
-    if (entry.snapshot.filePath && !(await fileExists(entry.snapshot.filePath))) return null
+    // A remote project view revalidates through its project source on mount.
+    if (
+      context.workspaceRef.kind !== 'remote' &&
+      entry.snapshot.filePath &&
+      !(await fileExists(entry.snapshot.filePath))
+    )
+      return null
     if (!isCurrent()) return null
     const tabId = openSnapshotEntry(entry, context)
     if (tabId && entry.tabType === 'terminal') void reconcileTerminalRuntimeStatuses()

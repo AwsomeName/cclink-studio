@@ -1,5 +1,4 @@
 import { PersonalAppHome } from '../personal-app/PersonalAppHome'
-import { DriveSummary } from '../cloud-storage/DriveSummary'
 import { StudioHome } from './StudioHome'
 import { CompanyWorkbench } from '../company-workspace/CompanyWorkbench'
 import { PersonalDiaryHome } from '../space-views/PersonalDiaryHome'
@@ -76,7 +75,6 @@ export function WorkspaceHome(): React.ReactElement {
     )
   return (
     <div className="project-home-shell">
-      {ref.kind === 'local' && <DriveSummary key={key + ':' + generation} root={ref.path} />}
       <StudioHome
         key={key + ':' + generation}
         workspace={ref}

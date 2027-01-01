@@ -189,3 +189,5 @@ ADR 只记录会长期影响安全边界、模块依赖、生命周期、状态�
 - [0109 我的公司的固定产品与托管服务](0109-company-products.md) accepted（2026-12-31）。
 - [0110 能力直接处理项目文件，跟踪和验收归交办](0110-file-based-capabilities.md) accepted（2026-12-31 用户确认方案与第 1 期原型）。取代 0035 的短工作部分，修订 0097 和 0103 的旧文件兼容约定。第 0 期保留现有用户流程。
 - [0111 原生云存储域与 Google Drive Desktop OAuth](0111-native-cloud-storage.md) accepted（2027-01-01 用户确认）。宪法第 2 条窄例外：仅 Google Drive 用系统外部浏览器 + `127.0.0.1` loopback PKCE 授权，零钥匙串；独立 `cloud-storage` 域预留 NAS/S3/WebDAV，续传 session URI 存 `CredentialService`，定义持久传输任务恢复边界。
+- [0112 本地终端目录恢复与结构化命令历史](0112-terminal-shell-integration.md) proposed（2027-01-01）。普通本地 zsh、Bash 上报目录和脱敏命令，续接沿用工作空间绑定。
+- [0113 远程项目的 App 开发与结构设计查看](0113-project-file-source.md) accepted（2027-01-01 用户确认）。统一项目文件来源、变更核对与会话绑定，本轮限底座与远程查看。

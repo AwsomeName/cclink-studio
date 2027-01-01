@@ -152,11 +152,19 @@ function RemoteSource({
 export function RemoteFileViewer({ tab }: { tab: Tab }): React.ReactElement {
   const ref = tab.workspaceRef
   const file = tab.remoteFile
+  const viewerAccount = useCclinkStore((s) => (file?.viewOnly ? s.session.user?.id : undefined))
   if (!file || ref?.kind !== 'remote' || !tabMatchesWorkspace(tab, ref))
     return <div role="alert">远程项目身份已失效，请从原项目重新打开文件</div>
   return (
     <RemoteDocumentTab
-      key={JSON.stringify([tab.id, workspaceRefKey(ref), ref.path, file.path])}
+      key={JSON.stringify([
+        tab.id,
+        workspaceRefKey(ref),
+        ref.path,
+        file.path,
+        file.viewOnly,
+        viewerAccount,
+      ])}
       tab={tab}
       workspace={ref}
       remoteFile={file}
@@ -244,6 +252,7 @@ function RemoteDocumentTab({
     setRecoveryPending(true)
   })
   const writable =
+    !remoteFile.viewOnly &&
     !conflict &&
     status?.state === 'online' &&
     status.capabilities.file.write &&
@@ -259,7 +268,8 @@ function RemoteDocumentTab({
         ? {
             resolve: (href: string) => remoteDocumentReference(ref, remoteFile.path, href),
             image: (path: string) => loadRemoteImage(ref, canPreviewImages, path),
-            open: (path: string) => openRemoteFile(ref, path),
+            open: (path: string) =>
+              openRemoteFile(ref, path, remoteFile.viewOnly ? { viewOnly: true } : undefined),
             subscribe: (listener: () => void) => {
               const listeners = imageListeners.current
               listeners.add(listener)
@@ -269,7 +279,7 @@ function RemoteDocumentTab({
             },
           }
         : null,
-    [connected, canPreviewImages, ref, remoteFile.path],
+    [connected, canPreviewImages, ref, remoteFile.path, remoteFile.viewOnly],
   )
   async function download() {
     if (!source?.download || downloading) return
@@ -285,7 +295,7 @@ function RemoteDocumentTab({
   }
 
   useEffect(() => {
-    if (content === null) return
+    if (remoteFile.viewOnly || content === null) return
     updateTabDirty(tab.id, dirty)
     setDraftError(false)
     if (!complete || !sha256) return
@@ -407,7 +417,9 @@ function RemoteDocumentTab({
       return !held
     }
     async function load() {
-      const draft = await restoreRemoteFileDraft(tab.id, ref, remoteFile.path, () => !cancelled)
+      const draft = remoteFile.viewOnly
+        ? undefined
+        : await restoreRemoteFileDraft(tab.id, ref, remoteFile.path, () => !cancelled)
       if (cancelled) return
       function showUnverifiedDraft(reason: string) {
         if (!draft || cancelled) return
@@ -505,7 +517,7 @@ function RemoteDocumentTab({
       cancelled = true
       lifetime.current = null
     }
-  }, [ref, remoteFile.path, revision, tab.id, setError])
+  }, [ref, remoteFile.path, remoteFile.viewOnly, revision, tab.id, setError])
 
   const save = useCallback(async (): Promise<boolean> => {
     if (content === null || savedContent === null || content === savedContent) return true
@@ -797,7 +809,8 @@ function RemoteDocumentTab({
               workspaceKey={workspaceRefKey(ref)}
               result={preview}
               remote={{
-                openDocument: (path) => openRemoteFile(ref, path),
+                openDocument: (path) =>
+                  openRemoteFile(ref, path, remoteFile.viewOnly ? { viewOnly: true } : undefined),
                 renderDrawing: (options) => source.drawing(remoteFile.path, options),
               }}
               openExternal={() => void download()}

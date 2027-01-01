@@ -8,7 +8,7 @@ import {
 } from '../../shared/ipc/workspace-state'
 import {
   parseAssembledConversation,
-  workspaceStateConversationValueSchema,
+  streamedConversationSchema,
 } from '../../shared/ipc/workbench-contract'
 
 const BLOCK = 256 * 1024
@@ -265,15 +265,30 @@ async function readIndexedStructure(
   return { structure: Buffer.concat(pieces).toString('utf8'), ranges: index.ranges }
 }
 
+export class ConversationLimitError extends Error {
+  constructor(
+    readonly reason: 'structure' | 'size',
+    message: string,
+    public frameIndex?: number,
+  ) {
+    super(message)
+  }
+}
+
 // Leave JSON grammar, nesting, property names and numbers to JSON.parse.
 // Only long string tokens are lifted out. Their contents are syntax checked
 // incrementally before a range can participate in an atomic file replacement.
-export async function readConversationJson(handle: FileHandle, path?: string, defer = true) {
+export async function readConversationJson(
+  handle: FileHandle,
+  path?: string,
+  defer = true,
+  frame?: { offset: number; bytes: number },
+) {
   const source: Source = path ? { path, version: await version(handle) } : { handle }
   const marker = randomUUID()
   const fields = new Map<string, ConversationText>()
   let structure = '',
-    position = 0,
+    position = frame?.offset ?? 0,
     start = -1,
     chars = 0,
     small = ''
@@ -283,7 +298,11 @@ export async function readConversationJson(handle: FileHandle, path?: string, de
   const containers: string[] = []
   let keyExpected = false
   let inline = 0
-  const size = (await handle.stat()).size
+  const size = frame ? position + frame.bytes : (await handle.stat()).size
+  // Avoid a range, digest and download slot per short text block. Only
+  // inline extra bytes for bounded frames and the first 64 MiB of a history.
+  const dense =
+    size <= 64 * 1024 * 1024 && (path || (frame && frame.bytes <= CONVERSATION_IPC_BYTES))
   const recent = 'version' in source ? recentWrites.get(source.version) : undefined
   const indexed =
     recent?.size === size ? await readIndexedStructure(handle, size, marker, recent) : undefined
@@ -293,7 +312,7 @@ export async function readConversationJson(handle: FileHandle, path?: string, de
       fields.set(marker + i, new ConversationText(source, offset, bytes, chars, digest))
     position = size
   }
-  for await (const block of readParts(handle, 0, size - position)) {
+  for await (const block of readParts(handle, position, size - position)) {
     let i = 0
     while (i < block.length) {
       if (start < 0) {
@@ -311,7 +330,9 @@ export async function readConversationJson(handle: FileHandle, path?: string, de
         }
         if (openQuote >= 0) {
           start = position
-          inline = keyExpected ? Infinity : inlineChars(structure.length)
+          inline = keyExpected
+            ? Infinity
+            : Math.max(dense ? 256 : 64, inlineChars(structure.length + (frame?.offset ?? 0)))
         }
         continue
       }
@@ -353,7 +374,7 @@ export async function readConversationJson(handle: FileHandle, path?: string, de
       i = quote + 1
     }
     if (!path && (structure.length > CONVERSATION_IPC_BYTES || fields.size > 100_000))
-      throw Error('会话结构超出安全范围')
+      throw new ConversationLimitError('structure', '会话结构超出安全范围')
   }
   if (start >= 0 || position !== size) throw new SyntaxError('会话文本不完整')
   let result: unknown
@@ -365,7 +386,7 @@ export async function readConversationJson(handle: FileHandle, path?: string, de
   if (!fields.size) return path ? result : parseAssembledConversation(result)
   // Bound the structure first. Compare IDs only after materializing metadata,
   // since a long conversation ID may itself still be a temporary marker.
-  if (!path) workspaceStateConversationValueSchema.parse(result)
+  if (!path) streamedConversationSchema.parse(result)
   // Only the contents of message fields can be deferred. Resolve the
   // envelope before validating it so placeholders cannot bypass ID checks.
   const root = result as { conversation?: unknown; conversations?: Record<string, unknown> }
@@ -393,7 +414,8 @@ export async function readConversationJson(handle: FileHandle, path?: string, de
           })
         else {
           metadataBytes += field.bytes
-          if (!path && metadataBytes > CONVERSATION_IPC_BYTES) throw Error('会话元数据超出安全范围')
+          if (!path && metadataBytes > CONVERSATION_IPC_BYTES)
+            throw new ConversationLimitError('size', '会话元数据超出安全范围')
           metadata.push(field)
           targets.push({ record, key })
           record[key] = ''

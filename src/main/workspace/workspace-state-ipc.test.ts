@@ -704,9 +704,17 @@ it('validates assembled message shape, order, depth and count before storage', a
     conversations: { c: { id: 'c', messages, messageOrder: order } },
   })
   expect(parse(batch([message]))).toEqual(batch([message]))
-  expect(() => parse(batch([message, message]))).toThrow()
+  expect(parse(batch([message, message]))).toEqual(batch([message, message]))
+  expect(() => parse(batch([message, {}]))).toThrow()
   expect(() => parse(batch([message], [1]))).toThrow()
-  expect(() => parse(batch([{ ...message, content: Array(100001).fill(null) }]))).toThrow()
+  const large = batch([{ ...message, content: Array(100001).fill(null) }])
+  const { workspaceStateConversationValueSchema } =
+    await import('../../shared/ipc/workbench-contract')
+  expect(() => workspaceStateConversationValueSchema.parse(large)).toThrow('结构过于复杂')
+  expect(parse(large)).toBe(large)
+  expect(() => parse(batch([{ ...message, content: Array(1000001).fill(null) }]))).toThrow(
+    '结构过于复杂',
+  )
   let deep: unknown[] = []
   for (let i = 0; i < 70; i++) deep = [deep]
   expect(() => parse(batch([{ ...message, content: deep }]))).toThrow()
@@ -876,4 +884,272 @@ it('publishes a single committed deletion through both ordinary IPC and the fina
     }
     await expect(stat(dir)).rejects.toMatchObject({ code: 'ENOENT' })
   }
+})
+
+it('stages split deltas, aborts without touching either file and commits once after checking omitted IDs', async () => {
+  const { EventEmitter } = await import('node:events')
+  const { mkdtemp, rm, readFile } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { WorkspaceStateService } = await import('./workspace-state-service')
+  const bodies = await import('./conversation-body-store')
+  const dir = await mkdtemp(join(tmpdir(), 'studio-split-'))
+  mockPath.mockReturnValue(dir)
+  const service = new WorkspaceStateService()
+  const writes = vi.spyOn(bodies, 'writeConversationBody')
+  const owner = 'local:test'
+  const message = (id: string, text: string) => ({
+    id,
+    role: 'assistant',
+    content: [{ type: 'text', text }],
+  })
+  const snapshot = (messages: unknown[], order?: string[]) => ({
+    conversations: {
+      c: {
+        id: 'c',
+        updatedAt: 2,
+        messages,
+        ...(order ? { messageDelta: true, messageOrder: order } : {}),
+      },
+    },
+    conversationOrder: ['c'],
+    activeConversationId: 'c',
+  })
+  try {
+    await service.loadState()
+    const sender = Object.assign(new EventEmitter(), { id: 51 })
+    registerWorkspaceStateIpc(service, createGuard(sender) as never)
+    const send = mockIpcMain.handlers.get('workspaceState:saveConversationChunk')!
+    const set = mockIpcMain.handlers.get('workspaceState:setSection')!
+    await service.setSection(
+      null,
+      'agentConversations',
+      snapshot([message('old', 'previous')]),
+      owner,
+    )
+    await service.setSection(
+      null,
+      'agentConversations',
+      snapshot([message('old', 'confirmed')]),
+      owner,
+    )
+    const path = bodies.conversationFilePath(writes.mock.calls.at(-1)![0], 'c')
+    const original = await readFile(path, 'utf8')
+    const backup = await readFile(path + '.bak', 'utf8')
+    writes.mockClear()
+    const { CONVERSATION_CHUNK_BYTES: size } = await import('../../shared/ipc/workspace-state')
+    const upload = (value: unknown) => {
+      const bytes = new TextEncoder().encode(JSON.stringify(value))
+      const transferId = crypto.randomUUID()
+      return (offset: number) =>
+        send({ sender }, null, owner, {
+          transferId,
+          offset,
+          totalBytes: bytes.length,
+          data: bytes.slice(offset, offset + size),
+        })
+    }
+    const changes = [message('b', 'x'.repeat(size)), message('a', 'new')]
+    const value = snapshot(changes, ['old', 'a', 'b'])
+    const interrupted = upload(value)
+    expect(await interrupted(0)).toEqual({ receivedBytes: size })
+    sender.emit('render-process-gone')
+    expect(await interrupted(size)).toMatchObject({ success: false })
+    const bad = upload(snapshot(changes, ['missing', 'old', 'a', 'b']))
+    await bad(0)
+    expect(await bad(size)).toMatchObject({ success: false, retryFullConversationSnapshot: true })
+    expect(writes).not.toHaveBeenCalled()
+    expect(await readFile(path, 'utf8')).toBe(original)
+    expect(await readFile(path + '.bak', 'utf8')).toBe(backup)
+    const complete = upload(value)
+    await complete(0)
+    expect(writes).not.toHaveBeenCalled()
+    expect(await complete(size)).toMatchObject({
+      success: true,
+      conversationVersions: [['c', expect.any(String), 2]],
+    })
+    expect(writes).toHaveBeenCalledOnce()
+    expect(await readFile(path + '.bak', 'utf8')).toBe(original)
+    const stored = JSON.parse(await readFile(path, 'utf8')).conversation
+    expect(stored.messages.map((m: { id: string }) => m.id)).toEqual(['old', 'a', 'b'])
+    expect(stored.messages[0].content[0].text).toBe('confirmed')
+    const many = snapshot(
+      [{ id: 'many', content: Array(34000).fill({ type: 'text', text: 'x' }) }],
+      ['old', 'a', 'b', 'many'],
+    )
+    expect(await set({ sender }, null, 'agentConversations', many, owner)).toMatchObject({
+      success: false,
+      rejectionReason: 'structure',
+    })
+    expect(await upload(many)(0)).toMatchObject({ success: true })
+    const after = JSON.parse(await readFile(path, 'utf8')).conversation
+    expect(after.messages.at(-1).content).toHaveLength(34000)
+    expect(sender.listenerCount('destroyed')).toBe(0)
+  } finally {
+    writes.mockRestore()
+    await service.flush()
+    await rm(dir, { recursive: true, force: true })
+  }
+}, 20000)
+
+it.each(['original', 'different turn'])(
+  'cancels the %s on workspace switch before the remote start reply without renderer IPC',
+  async (scenario) => {
+    const { EventEmitter } = await import('node:events')
+    const { RemoteProjectFiles } = await import('../fs/remote-project-files')
+    const { draftRemoteHome } = await import('./remote-home-draft')
+    const sender = Object.assign(new EventEmitter(), { id: 51 })
+    const ref = {
+      kind: 'remote' as const,
+      transport: 'codexhost' as const,
+      endpointId: 'host',
+      path: '/project',
+      workspaceId: '/project',
+    }
+    let generation = 1
+    let changed!: () => void
+    let finish!: () => void
+    let taskSignal!: AbortSignal
+    let cleanup!: Promise<string>
+    const service = {
+      ...createService(),
+      getActivation: () => ({ ref, generation }),
+      onActiveWorkspaceChanged: (listener: () => void) => {
+        changed = listener
+      },
+    }
+    const sessions = {
+      startReview: vi.fn(
+        () =>
+          new Promise<{ sessionId: string; turnId: string }>((resolve) => {
+            finish = () => resolve({ sessionId: 'session', turnId: 'original' })
+          }),
+      ),
+      readSession: vi.fn(async () => ({
+        session: {
+          id: 'session',
+          machineId: 'host',
+          workspacePath: '/isolated',
+          harness: 'codex' as const,
+          title: 'draft',
+          createdAt: 1,
+          updatedAt: 1,
+        },
+        activeTurnId: scenario,
+        epoch: 'epoch',
+        link: 'online' as const,
+        turns: [],
+        interactions: [],
+      })),
+      interrupt: vi.fn(async () => {}),
+    }
+    const entry = { id: 'root', name: 'project', path: ref.path, modifiedByAgent: false }
+    registerWorkspaceStateIpc(
+      service as never,
+      createGuard(sender) as never,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      vi.fn(),
+      undefined,
+      undefined,
+      (target, signal, generate) => {
+        taskSignal = signal
+        const initial = generation
+        const source = new RemoteProjectFiles(
+          target,
+          {
+            listFileTree: async () => ({
+              success: true,
+              tree: {
+                ...entry,
+                type: 'directory',
+                children: [
+                  { ...entry, id: 'child', name: 'src', path: '/project/src', type: 'directory' },
+                ],
+              },
+            }),
+            readFile: vi.fn(),
+            getStatus: vi.fn(),
+          },
+          () => undefined,
+          () => {
+            if (initial !== generation) throw Error('项目已切换')
+          },
+        )
+        return (cleanup = draftRemoteHome(target, signal, source, sessions, generate))
+      },
+    )
+    const start = mockIpcMain.handlers.get('workspaceState:draftRemoteHome')!
+    const pending = start({ sender }, ref, crypto.randomUUID()).catch((error: Error) => error)
+    await vi.waitFor(() => expect(finish).toBeDefined())
+    generation++
+    changed()
+    const cancelledBeforeReply = taskSignal.aborted
+    finish()
+    await expect(cleanup).rejects.toThrow()
+    expect(await pending).toBeInstanceOf(Error)
+    expect(cancelledBeforeReply).toBe(true)
+    expect(sender.listenerCount('destroyed')).toBe(0)
+    expect(sessions.readSession).toHaveBeenCalledExactlyOnceWith('session', false)
+    if (scenario === 'original') {
+      expect(sessions.interrupt).toHaveBeenCalledExactlyOnceWith({
+        sessionId: 'session',
+        turnId: 'original',
+        epoch: 'epoch',
+        ref: { ...ref, workspaceId: '/isolated', path: '/isolated' },
+      })
+    } else expect(sessions.interrupt).not.toHaveBeenCalled()
+  },
+)
+
+it('keeps a replacement draft alive through late cancellation and completion of its predecessor', async () => {
+  const { EventEmitter } = await import('node:events')
+  const sender = Object.assign(new EventEmitter(), { id: 52 })
+  const ref = {
+    kind: 'remote',
+    transport: 'codexhost',
+    endpointId: 'host',
+    path: '/project',
+    workspaceId: '/project',
+  }
+  let changed!: () => void
+  const service = {
+    ...createService(),
+    onActiveWorkspaceChanged: (listener: () => void) => {
+      changed = listener
+    },
+  }
+  const tasks: { signal: AbortSignal; finish: (text: string) => void }[] = []
+  registerWorkspaceStateIpc(
+    service as never,
+    createGuard(sender) as never,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    vi.fn(),
+    undefined,
+    undefined,
+    (_, signal) =>
+      new Promise((finish) => {
+        tasks.push({ signal, finish })
+      }),
+  )
+  const start = mockIpcMain.handlers.get('workspaceState:draftRemoteHome')!
+  const cancel = mockIpcMain.handlers.get('workspaceState:cancelBrief')!
+  const id = crypto.randomUUID()
+  const first = start({ sender }, ref, id).catch((error: Error) => error)
+  tasks[0].finish('old')
+  changed()
+  expect(await first).toBeInstanceOf(Error)
+  const second = start({ sender }, ref, crypto.randomUUID())
+  await cancel({ sender }, id)
+  expect(tasks[1].signal.aborted).toBe(false)
+  tasks[1].finish('new')
+  expect(await second).toBe('new')
+  expect(sender.listenerCount('destroyed')).toBe(0)
 })

@@ -93,7 +93,17 @@ try {
   await chooser.click()
   await page.getByRole('button', { name: /打开已有项目/ }).click()
   await page.locator('.project-strip-item.active[data-project-path="' + project + '"]').waitFor()
-  const expectedTiles = ['默认能力', '文件', '交办', '终端', '浏览器', '前端', '后端', '写作']
+  const expectedTiles = [
+    '默认能力',
+    '文件',
+    '交办',
+    '终端',
+    '浏览器',
+    '前端',
+    '后端',
+    '云盘',
+    '写作',
+  ]
   assert.deepEqual(await pinnedNames(page), expectedTiles)
   const bounds = await bar.boundingBox()
   const nav = bar.locator('.activity-nav')
@@ -108,8 +118,15 @@ try {
   await choose('进度')
   assert.equal(await title.innerText(), '进度')
   await choose('终端')
+  assert.equal(await title.innerText(), '终端')
+  assert.equal(await page.locator('.terminal-pty-surface').count(), 0)
+  await page.getByRole('button', { name: '新建终端', exact: true }).click()
   await page.locator('.terminal-pty-surface .xterm').first().waitFor()
-  assert.equal(await title.innerText(), '进度')
+  await page
+    .getByRole('region', { name: '已打开' })
+    .locator('.terminal-sidebar-session')
+    .first()
+    .waitFor()
   assert.equal(await page.locator('.activity-popup').count(), 0)
   await nav.getByRole('button', { name: '默认能力', exact: true }).click()
   assert.equal(await title.innerText(), '默认能力')
@@ -373,6 +390,7 @@ try {
   for (const name of ['文章发布', '宣发', '项目 Bot'])
     assert.equal(await popup.getByRole('button', { name, exact: true }).count(), 0)
   await popup.getByRole('button', { name: '投稿管理', exact: true }).click()
+  await platforms.getByRole('button', { name: 'CSDN', exact: true }).click()
   await promotion.getByRole('button', { name: '选择 Markdown' }).waitFor()
   assert.equal(await promotion.getByRole('button', { name: '新建文章发布' }).count(), 0)
   assert.match(await allButton.getAttribute('class'), /active/)
@@ -398,7 +416,7 @@ try {
     '视频创作',
     '结构设计',
     '浏览器',
-    '终端记录',
+    '终端',
     '定时任务',
     '网站与账号',
     '数据源',

@@ -1,13 +1,14 @@
 import { execFile } from 'node:child_process'
 import { homedir } from 'node:os'
-import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { computeEnvironment, computeInterpreter } from '../cloud-compute/python'
 import { findExecutable } from '../hosts/host-service'
 import source from './bridge.py?raw'
 
 export type ModalBridge = (
   request: Record<string, unknown>,
   signal: AbortSignal,
+  cliPath?: string,
 ) => Promise<unknown>
 
 export class Unsubmitted extends Error {
@@ -21,39 +22,32 @@ export class Unsubmitted extends Error {
 
 export function redact(text: string) {
   return text
-    .replace(/\b(?:ak-|as-|sk-|ghp_|github_pat_)[\w-]+/gi, '[已隐藏]')
-    .replace(/(?:token(?! new\b)|bearer|secret|password|api[_-]?key)[^\n]*/gi, '[已隐藏]')
+    .replace(/https?:\/\/[^/\s:@]+:[^/\s@]+@/gi, '[已隐藏]@')
+    .replace(/\b(?:ak-|as-|sk-|ghp_|hf_|github_pat_)[\w-]+/gi, '[已隐藏]')
+    .replace(
+      /(?:authorization|cookie|signature|token(?! new\b)|bearer|secret|password|api[_-]?key)[^\n]*/gi,
+      '[已隐藏]',
+    )
     .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*/g, '[已隐藏]')
 }
-export const cliBridge: ModalBridge = async (input, signal) => {
-  const executable = findExecutable('modal') ?? join(homedir(), '.local/bin/modal')
-  const line = (await readFile(executable, 'utf8').catch(() => '')).split('\n', 1)[0]
-  // Keep the venv interpreter path (resolving its symlink would drop the SDK).
-  const python = /^#!(\/.*\/python[0-9.]*)$/.exec(line)?.[1]
-  if (!python)
-    throw Error(
-      '找不到 Modal Python CLI，请在本机终端运行 uv tool install modal 并执行 modal token new',
-    )
+export class ModalCliMissing extends Error {}
+
+export async function modalInterpreter(path: string) {
+  return computeInterpreter(
+    path,
+    'modal',
+    new ModalCliMissing('未检测到有效的 Modal Python CLI，请检查 modal 可执行文件路径和权限'),
+  )
+}
+
+export const cliBridge: ModalBridge = async (input, signal, cliPath) => {
+  const { python, executable } = await modalInterpreter(
+    cliPath ?? findExecutable('modal') ?? join(homedir(), '.local/bin/modal'),
+  )
+  if (cliPath && cliPath !== executable)
+    throw new ModalCliMissing('自定义 Modal CLI 路径已变化，请重新选择可信入口')
   signal.throwIfAborted()
-  const env: NodeJS.ProcessEnv = {}
-  for (const key of [
-    'HOME',
-    'PATH',
-    'LANG',
-    'LC_ALL',
-    'TMPDIR',
-    'SSL_CERT_FILE',
-    'HTTPS_PROXY',
-    'HTTP_PROXY',
-    'NO_PROXY',
-    'https_proxy',
-    'http_proxy',
-    'no_proxy',
-    'GRPC_PROXY',
-    'grpc_proxy',
-    'MODAL_CONFIG_PATH',
-  ])
-    if (process.env[key]) env[key] = process.env[key]
+  const env = computeEnvironment()
   return new Promise((resolve, reject) => {
     const child = execFile(
       python,

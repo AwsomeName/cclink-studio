@@ -1,3 +1,4 @@
+import { matchesProjectView, projectView } from '@shared/project-view'
 import { useDashboardPage } from './features/company-workspace/DashboardPage'
 import { closeFrontendLanding, projectAppTab } from './features/personal-app/hosting-navigation'
 import { frontendTab } from './features/hosting/frontend-tab'
@@ -167,9 +168,8 @@ function WorkspaceSidebar({
   const productTree =
     !inHub &&
     panel === 'workspace-home' &&
-    workspace.kind === 'local' &&
-    productTab?.workspaceRef?.kind === 'local' &&
-    productTab.workspaceRef.path === workspace.path
+    !!productTab &&
+    matchesProjectView(workspace, productTab)
   const hasPanel = inHub || subPanel || productTree
   // Plan navigation shares the sidebar height from inside the activity bar.
   const hasPlanSidebar = useHasPlanSidebar(workspace.kind === 'local' ? workspace.path : undefined)
@@ -422,9 +422,7 @@ function MainLayout(): React.ReactElement {
     !inMemory &&
     !workbenchCovered &&
     activeTab?.type === 'app-development' &&
-    activeWorkspaceRef.kind === 'local' &&
-    activeTab.workspaceRef?.kind === 'local' &&
-    activeTab.workspaceRef.path === activeWorkspaceRef.path
+    matchesProjectView(activeWorkspaceRef, activeTab)
   useProductSession(productActive ? activeTab.id : null)
   useHostingAgent(activeTab, activePanel, !fixedBotSpace && !inHub && !inSettings && !inMemory)
   const promotionProject = useProjectNavigationScope().projectRef
@@ -1060,7 +1058,8 @@ function MainLayout(): React.ReactElement {
                               <MemoryAgentBanner />
                             ) : inHosts ? (
                               <HostAgentBanner />
-                            ) : productActive ? (
+                            ) : productActive &&
+                              !projectView(activeWorkspaceRef, 'app-development').readOnly ? (
                               <ProductHeader />
                             ) : (
                               header

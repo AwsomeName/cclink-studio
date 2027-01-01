@@ -1325,6 +1325,7 @@ export function ComposerFrame({
       model.pastedText ||
       model.value ||
       voice.active ||
+      toolbarMenu.openMenu ||
       picker ||
       model.enhancements?.images?.items.length ||
       hasDraftAttachments,
@@ -1332,9 +1333,6 @@ export function ComposerFrame({
     persistentMountIds,
   })
   const suggestionStatus = waiting ? '正在生成建议… · Esc 取消' : notice
-  useEffect(() => {
-    if (toolbarMenu.openMenu) cancelManualSuggestion(true)
-  }, [toolbarMenu.openMenu, cancelManualSuggestion])
   const acceptSuggestion = useCallback(() => {
     const node = textareaRef.current
     if (!suggestion || !node || node.value || composingRef.current) return
@@ -1352,6 +1350,7 @@ export function ComposerFrame({
     (event: KeyboardEvent<HTMLDivElement>) => {
       if (
         composingRef.current ||
+        textareaRef.current?.isComposing ||
         event.nativeEvent.isComposing ||
         event.nativeEvent.keyCode === 229
       )
@@ -1402,11 +1401,24 @@ export function ComposerFrame({
           event.preventDefault()
           return
         }
-        if (event.key === 'Tab' && (picker || suggestion || event.repeat)) {
-          event.preventDefault()
-          event.stopPropagation()
-          if (!picker && !event.repeat) acceptSuggestion()
-          return
+        if (event.key === 'Tab') {
+          if (picker || suggestion) {
+            event.preventDefault()
+            event.stopPropagation()
+            if (!picker && !event.repeat) acceptSuggestion()
+            return
+          }
+          const node = textareaRef.current
+          if (
+            !toolbarMenu.openMenu &&
+            node?.isFocused() &&
+            !node.value &&
+            (waiting || (!event.repeat && requestManualSuggestion()))
+          ) {
+            event.preventDefault()
+            event.stopPropagation()
+            return
+          }
         }
         if (event.key === 'Escape' && !model.value && !model.pastedText) {
           if (suggestionStatus || suggestion) {

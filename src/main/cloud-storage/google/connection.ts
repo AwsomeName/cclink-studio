@@ -82,6 +82,7 @@ export class Connection {
       alias,
       rootName,
       configured: !!configured,
+      hasToken: !!configured?.refreshToken,
       authorized: !!configured?.refreshToken && !this.blocked,
       connected: !!identity,
       authorizing: !!this.authorizing,

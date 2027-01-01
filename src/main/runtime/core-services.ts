@@ -1,3 +1,7 @@
+import { ProjectChangeSet } from '../fs/project-change-set'
+import { registerProjectChanges } from '../fs/project-change-ipc'
+import { ProjectFiles } from '../fs/project-files'
+import { cleanProjectSnapshots } from '../fs/project-file-source'
 import { notifyProjectAffair } from '../project-affair/project-affair-ipc'
 import { CustomCapabilityService } from '../custom-capability/custom-capability-service'
 import { CapabilityViewManager } from '../custom-capability/capability-view-manager'
@@ -34,6 +38,7 @@ import { registerNetworkProxyIpc } from '../network/network-proxy-ipc'
 import { app, dialog, ipcMain, nativeTheme, net, powerMonitor, shell, type Event } from 'electron'
 import { join, resolve } from 'node:path'
 import {
+  companyDatabases,
   companySyncHooks,
   countCompanyRows,
   describeRecordConflict,
@@ -107,6 +112,7 @@ import { getAgentCapabilities, getAgentToolModules } from './agent-capabilities'
 import { GitBackupService } from '../git-backup/git-backup-service'
 import { registerGitBackupIpc } from '../git-backup/git-backup-ipc'
 import { GitWorkspaceService } from '../git/git-workspace-service'
+import { SyncDataError } from '../git/sync-transfer-error'
 import { registerGitIpc } from '../git/git-ipc'
 import type { CclinkStudioRuntimeState } from './app-runtime'
 import { bootstrapOptionalMainServices } from './optional-main-services'
@@ -531,16 +537,26 @@ export async function bootstrapMainProcessServices(
     },
   })
 
+  void cleanProjectSnapshots().catch(() => console.warn('[ProjectFiles] 无法清理残留快照'))
+  const projectFiles = (runtime.projectFiles = new ProjectFiles(runtime.fileService, {
+    provider: (ref) => resolveProvider(ref.transport),
+    accountId: () => runtime.cclinkAuthService?.currentSession().user?.id,
+    activation: () => runtime.workspaceStateService!.getActivation(),
+  }))
+  const changes = new ProjectChangeSet(
+    app.getPath('userData'),
+    projectFiles,
+    () => runtime.localIdentityService?.currentOwnerKey ?? null,
+  )
   const capabilityService = new CustomCapabilityService(
     app.getPath('userData'),
     runtime.fileService,
     (root) =>
       runtime.gitWorkspaceService ? runtime.gitWorkspaceService.operationVersion(root) : null,
-    {
-      provider: (ref) => resolveProvider(ref.transport),
-      accountId: () => runtime.cclinkAuthService?.currentSession().user?.id,
-    },
+    projectFiles,
+    changes,
   )
+  registerProjectChanges(runtime.trustedRendererGuard!, changes, capabilityService)
   const hooks: ViewHooks = {}
   const capabilityViews = new CapabilityViewManager(
     runtime.mainWindow,
@@ -552,7 +568,10 @@ export async function bootstrapMainProcessServices(
   runtime.customCapabilities = {
     service: capabilityService,
     views: capabilityViews,
-    off: runtime.workspaceStateService!.onActiveWorkspaceChanged(capabilityViews.reset),
+    off: runtime.workspaceStateService!.onActiveWorkspaceChanged(() => {
+      projectFiles.reset()
+      capabilityViews.reset()
+    }),
   }
   runtime.personalApp = new PersonalAppRuntime(
     runtime.mainWindow,
@@ -663,9 +682,7 @@ export async function bootstrapMainProcessServices(
       draftRemoteHome(
         ref,
         signal,
-        ref.transport === 'codexhost'
-          ? runtime.codexHostRemoteProvider
-          : runtime.cclinkRemoteService,
+        projectFiles.open(ref),
         runtime.codexHostSessionService,
         generate,
       ),
@@ -968,7 +985,7 @@ export async function bootstrapMainProcessServices(
       onChatDisabled: (id) => runtime.codexHostDelegation?.invalidateMachine(id),
       onTurnSettled: (id, workspacePaths) => {
         runtime.computeSlotService?.noteAgentRunSettled(`codexhost:${id}`)
-        capabilityService.remoteChanged(
+        projectFiles.notify(
           (ref) =>
             ref.transport === 'codexhost' &&
             ref.endpointId === id &&
@@ -987,7 +1004,7 @@ export async function bootstrapMainProcessServices(
           'incompatible',
         ].includes(event.link)
         if (event.refreshFiles || offline)
-          capabilityService.remoteChanged(
+          projectFiles.notify(
             (ref) => ref.transport === 'codexhost' && ref.endpointId === event.machineId,
             offline,
           )
@@ -1001,8 +1018,8 @@ export async function bootstrapMainProcessServices(
       checkAccess: (id) => codexHostSessions.checkAccess(id),
       verifyProjects: (connection) => codexHostSessions.verifyProjects(connection),
       studioScopeThread: (ref) => codexHostSessions.studioScopeThread(ref),
-      convertStep: (bytes, fileName) =>
-        convertRemoteStep(runtime.cadConversionService, bytes, fileName),
+      convertStep: (bytes, fileName, identity) =>
+        convertRemoteStep(runtime.cadConversionService, bytes, fileName, undefined, identity),
     })
     const quota = new LocalClaudeQuotaStore(app.getPath('userData'))
     runtime.localClaudeQuota = quota
@@ -1420,6 +1437,7 @@ export async function bootstrapMainProcessServices(
     runtime.settingsService,
     runtime.trustedRendererGuard,
     runtime.productRuns,
+    projectFiles,
   )
   registerAltiumIpc(runtime.fileService, runtime.trustedRendererGuard)
   // ADR 0054: the only owner of open KiCad schematics; KiCad runs headless for checks.
@@ -1479,17 +1497,14 @@ export async function bootstrapMainProcessServices(
   )
   const remote = runtime.cclinkRemoteService
   const offPresence = remote?.onServerPresence((id, online) =>
-    capabilityService.remoteChanged(
-      (ref) => ref.transport === 'cclink' && ref.endpointId === id,
-      !online,
-    ),
+    projectFiles.notify((ref) => ref.transport === 'cclink' && ref.endpointId === id, !online),
   )
   const offStatus = remote?.onStatus((status) =>
-    capabilityService.remoteChanged((ref) => ref.transport === 'cclink', status.state !== 'online'),
+    projectFiles.notifyConnection((ref) => ref.transport === 'cclink', status.state),
   )
   const offTurn = remote?.onRealtimeEvent((event) => {
     if (event.phase === 'completed' || event.phase === 'error')
-      capabilityService.remoteChanged(
+      projectFiles.notify(
         (ref) =>
           ref.transport === 'cclink' &&
           ref.endpointId === event.serverId &&
@@ -1576,6 +1591,7 @@ export async function bootstrapMainProcessServices(
       isFixedSpacePath(workspace.getFixedSpaces(), root) ? null : workspace.getLocalProjectId(root),
   })
   const stopTaskIpc = registerTaskIpc({
+    projects: projectFiles,
     affairs,
     notifyAffair,
     getAffair: (id) => {
@@ -1596,6 +1612,20 @@ export async function bootstrapMainProcessServices(
   }
 
   try {
+    const syncDatabases = async (root: string) => {
+      const { settings } = await readWorkspaceSettings(root)
+      if (settings.type !== 'company') return
+      const workspaceId = workspace
+        .listLocalWorkspaces()
+        .find((entry) => entry.workspacePath === root)?.projectId
+      if (!workspaceId) throw new SyncDataError('公司工作空间身份不可用，请重新打开项目。')
+      const target = { workspacePath: root, workspaceId }
+      const databases = companyDatabases(root, target, {
+        company: () => runtime.companyWorkspaceService,
+        accounts: () => runtime.companyAccountsService,
+      })
+      return { target, databases }
+    }
     runtime.gitWorkspaceService = new GitWorkspaceService(runtime.workspaceStateService!, {
       assertDiaryDestination: async (names) => {
         if (!runtime.personalApp) throw Error('暂时无法核对个人记忆仓库')
@@ -1612,44 +1642,15 @@ export async function bootstrapMainProcessServices(
       resolveAuthentication: async (remoteUrl) =>
         runtime.gitBackupService?.getAuthenticationForRemote(remoteUrl) ?? null,
       companyPreview: async (root) => {
-        const { settings } = await readWorkspaceSettings(root)
-        if (settings.type !== 'company') return undefined
-        const ledger = join(root, '.cclink-studio', 'company-accounts')
-        return countCompanyRows({
-          company: {
-            path: join(root, '.cclink-studio', 'company-workspace', 'company.sqlite'),
-            create: async () => {},
-          },
-          accounts: {
-            path: join(ledger, 'accounts.sqlite'),
-            documents: '',
-            create: async () => {},
-          },
-        })
+        const sync = await syncDatabases(root)
+        return sync && countCompanyRows(sync.databases, sync.target.workspaceId)
       },
       projectHooks: async (root) => {
-        const { settings } = await readWorkspaceSettings(root)
-        if (settings.type !== 'company') return undefined
-        const workspaceId = await runtime.workspaceStateService?.getLocalProjectId(root)
-        if (!workspaceId) return undefined
-        const target = { workspacePath: root, workspaceId }
-        const ledger = join(root, '.cclink-studio', 'company-accounts')
+        const sync = await syncDatabases(root)
+        if (!sync) return undefined
+        const { target, databases } = sync
         const hooks = companySyncHooks(root, {
-          company: {
-            path: join(root, '.cclink-studio', 'company-workspace', 'company.sqlite'),
-            create: async () => {
-              if (!runtime.companyWorkspaceService) throw Error('公司服务未就绪')
-              await runtime.companyWorkspaceService.ensureDatabaseForSync(target)
-            },
-          },
-          accounts: {
-            path: join(ledger, 'accounts.sqlite'),
-            documents: join(ledger, 'documents'),
-            create: async () => {
-              if (!runtime.companyAccountsService) throw Error('公司账目服务未就绪')
-              runtime.companyAccountsService.initializeForWorkspace(root)
-            },
-          },
+          ...databases,
           changed: () => void runtime.companyWorkspaceService?.notifySynced(target).catch(() => {}),
         })
         return { ...hooks, describeRecordConflict }
@@ -2176,6 +2177,8 @@ export async function shutdownMainProcessServices(
   runtime.cloudCleanup?.()
   runtime.cloudCleanup = undefined
   await runShutdownStep('CustomCapabilities', async () => {
+    runtime.projectFiles?.dispose()
+    runtime.projectFiles = undefined
     runtime.customCapabilities?.off()
     await runtime.customCapabilities?.views.dispose()
     runtime.customCapabilities = null
@@ -2211,6 +2214,7 @@ export async function shutdownMainProcessServices(
   // Terminate owned PTYs while their host connections are still available.
   await runShutdownStep('TerminalExecutionAdapter', async () => {
     const sessions = runtime.terminalSessionRegistry?.list() ?? []
+    await runtime.terminalSessionStore?.markEndedByApp(sessions.map((session) => session.sessionId))
     await Promise.allSettled(
       sessions.map((session) => runtime.terminalExecutionAdapter?.terminate(session.sessionId)),
     )
@@ -2228,6 +2232,8 @@ export async function shutdownMainProcessServices(
     runtime.terminalExecutionEventUnsubscribe?.()
     runtime.terminalExecutionEventUnsubscribe = null
   })
+  await runShutdownStep('TerminalSessionStore', () => runtime.terminalSessionStore?.flush())
+  await runShutdownStep('TerminalAuditStore', () => runtime.terminalAuditStore?.flush())
   await runShutdownStep('TerminalSessionRegistry', () => runtime.terminalSessionRegistry?.clear())
   await runShutdownStep('ArticlePublishingService', () => {
     runtime.officialPublishingPackIdleUnsubscribe?.()

@@ -870,7 +870,7 @@ try {
   // First collapse the right conversation panel if open, then click topbar `让 AI 调整`:
   // verify the panel expands, its composer textarea holds active focus with prefilled text,
   // and topbar still preserves the ＋ create menu without overlap or overflow.
-  assert.equal(await home.locator('.plan-detail-topbar .tab-create-plus-button').count(), 1)
+  assert.equal(await home.locator('.plan-detail-topbar .tab-more-button').count(), 1)
   const collapseBeforeAiBtn = page.getByRole('button', { name: '收起对话面板' })
   if (await collapseBeforeAiBtn.isVisible().catch(() => false)) {
     await collapseBeforeAiBtn.click()

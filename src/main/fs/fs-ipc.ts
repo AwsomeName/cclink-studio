@@ -4,15 +4,16 @@ import { runPromotionWriting } from './promotion-writing'
 import { writingResultSchema } from '../../shared/promotion-writing'
 import { runPromotionAssets } from './promotion-assets'
 import { promotionAssetsResultSchema } from '../../shared/promotion-assets'
-import { scanProduct } from './product-scan'
+import type { ProductDetails } from './product-scan'
+import { readProductProject } from './product-source'
+import { ProjectFiles } from './project-files'
+import type { ProjectFileSource } from './project-file-source'
+import { sameWorkspaceIdentity, type ProjectRef } from '../../shared/workspace-ref'
+import type { ProductCasesReadInput } from '../../shared/app-development'
 import { executeProductDefineAction } from './product-define-service'
 import { executeProductDevelopAction } from './product-develop-service'
-import { executeProductCasesAction, readProductCases } from './product-cases-service'
-import {
-  executeProductIterateAction,
-  previewProductRound,
-  readProductIterate,
-} from './product-iterate-service'
+import { executeProductCasesAction } from './product-cases-service'
+import { executeProductIterateAction, previewProductRound } from './product-iterate-service'
 import { productMockupProtocol } from './product-mockup-protocol'
 import {
   productCasesResultSchema,
@@ -60,6 +61,7 @@ export function registerFsIpc(
   settingsService: SettingsService,
   trustedRendererGuard: TrustedRendererGuard,
   runs?: ProductRuns,
+  projects = new ProjectFiles(fs),
 ): void {
   const handle = <Args extends unknown[], Result>(
     contract: IpcInvokeContract<Args, Result>,
@@ -79,7 +81,20 @@ export function registerFsIpc(
         handler(event, ...args),
       )
     })
+  interface Projection {
+    sequence: number
+    details: ProductDetails
+    origin: string
+    binary: boolean
+  }
+  interface ProductView {
+    source: ProjectFileSource
+    published?: Projection
+    candidate?: Projection
+    dispose(): void
+  }
   interface WatchGroup {
+    product?: ProductView
     watchIds: Set<string>
     pendingCount: number
     navGeneration: number
@@ -101,6 +116,7 @@ export function registerFsIpc(
   }
   function releaseIfIdle(sender: WebContents, group: WatchGroup, errors: unknown[]) {
     if (
+      !group.product &&
       group.pendingCount === 0 &&
       group.watchIds.size === 0 &&
       senderWatchGroups.get(sender) === group
@@ -123,6 +139,7 @@ export function registerFsIpc(
   }
   function invalidate(group: WatchGroup, errors: unknown[]) {
     group.navGeneration++
+    group.product?.dispose()
     for (const id of group.watchIds) stopWatcher(id, errors)
   }
   function watchGroup(sender: WebContents): WatchGroup {
@@ -195,14 +212,88 @@ export function registerFsIpc(
     return promotionAssetsResultSchema.parse(result)
   })
 
+  function productSource(ref: ProjectRef): ProjectFileSource {
+    const active = trustedRendererGuard.workspaceActivation?.()
+    if (ref.kind === 'local') assertCurrentProductWorkspace(ref.path, '请在当前项目打开 App 开发')
+    if (ref.kind === 'remote' && (!active?.ref || !sameWorkspaceIdentity(active.ref, ref)))
+      throw Error('操作目标与当前项目不一致')
+    return projects.open(ref)
+  }
+  // Pair grants and details. An unacknowledged scan can displace only another
+  // candidate, never the projection the renderer is still displaying.
+  function productViewFor(sender: WebContents, source: ProjectFileSource) {
+    const previous = senderWatchGroups.get(sender)?.product
+    if (previous?.source === source) return previous
+    previous?.dispose()
+    const group = watchGroup(sender)
+    const unsubscribe =
+      source.project.ref.kind === 'remote'
+        ? source.subscribe('', () => {
+            try {
+              source.project.assertCurrent()
+            } catch {
+              view.dispose()
+            }
+          })
+        : undefined
+    const view: ProductView = {
+      source,
+      dispose() {
+        if (group.product !== view) return
+        group.product = undefined
+        unsubscribe?.()
+        productMockupProtocol.revoke(sender.id)
+        const errors: unknown[] = []
+        releaseIfIdle(sender, group, errors)
+        reportFailures(errors)
+      },
+    }
+    group.product = view
+    return view
+  }
+  function feature(sender: WebContents, input: ProductCasesReadInput) {
+    const source = productSource(input.workspaceRef)
+    const view = senderWatchGroups.get(sender)?.product
+    const projection =
+      view?.published?.sequence === input.scanSequence ? view.published : view?.candidate
+    const detail = projection?.details.get(input.featurePath)
+    if (!view || view.source !== source || projection?.sequence !== input.scanSequence || !detail)
+      throw Error('资料已变化或当前功能无法核验，请刷新')
+    source.project.assertCurrent()
+    return detail
+  }
+  function acceptProductScan(sender: WebContents, sequence: number) {
+    const view = senderWatchGroups.get(sender)?.product
+    if (!view || (view.published?.sequence !== sequence && view.candidate?.sequence !== sequence))
+      return false
+    try {
+      view.source.project.assertCurrent()
+    } catch {
+      view.dispose()
+      return false
+    }
+    if (view.published?.sequence === sequence) return true
+    if (!view.candidate) return false
+    view.published = view.candidate
+    view.candidate = undefined
+    productMockupProtocol.revoke(sender.id, view.published.origin)
+    return true
+  }
+  handle(fsIpc.acceptProductScan, ({ sender }, sequence) => acceptProductScan(sender, sequence))
   let scanSequence = 0
-  const scans = new WeakMap<WebContents, { controller: AbortController; scanId: string }>()
-  const offWorkspaceChanged = trustedRendererGuard.onWorkspaceChanged?.(() =>
-    productMockupProtocol.reset(),
-  )
+  const scans = new Map<
+    WebContents,
+    { controller: AbortController; scanId: string; source: ProjectFileSource }
+  >()
+  const offWorkspaceChanged = trustedRendererGuard.onWorkspaceChanged?.(() => {
+    for (const group of senderWatchGroups.values()) group.product?.dispose()
+    productMockupProtocol.reset()
+  })
   trustedRendererGuard.ipcRegistrations?.onDispose(() => {
     if (ipcDisposed) return
     ipcDisposed = true
+    for (const scan of scans.values()) scan.controller.abort()
+    productMockupProtocol.reset()
     const errors: unknown[] = []
     if (offWorkspaceChanged) attemptCleanup(errors, offWorkspaceChanged)
     for (const group of senderWatchGroups.values()) invalidate(group, errors)
@@ -214,40 +305,109 @@ export function registerFsIpc(
     active.controller.abort()
     return true
   })
-  handle(fsIpc.scanProduct, async ({ sender }, root, scanId) => {
+  handle(fsIpc.scanProduct, async ({ sender }, ref, scanId, displayedSequence?: number) => {
     const activation = trustedRendererGuard.workspaceActivation?.()
+    const source = productSource(ref)
+    // The previous acknowledgement may have been lost. Only pin an existing
+    // projection of this renderer, source and activation, before starting I/O.
+    if (
+      displayedSequence !== undefined &&
+      senderWatchGroups.get(sender)?.product?.source === source
+    )
+      acceptProductScan(sender, displayedSequence)
     const current = () =>
-      root === fs.getCurrentAccessRoot() &&
-      (!activation ||
-        (activation.workspacePath === root &&
-          (!activation.ref || activation.ref.kind === 'local') &&
-          activation.generation === trustedRendererGuard.workspaceActivation?.().generation))
-    if (!current()) throw Error('请在当前本地工作空间打开 App 开发')
+      !sender.isDestroyed() &&
+      activation?.generation === trustedRendererGuard.workspaceActivation?.().generation &&
+      (ref.kind !== 'local' || fs.getCurrentAccessRoot() === ref.path)
     scans.get(sender)?.controller.abort()
     const controller = new AbortController()
-    scans.set(sender, { controller, scanId })
+    scans.set(sender, { controller, scanId, source })
     const sequence = ++scanSequence
     const stop = () => controller.abort()
     const off = trustedRendererGuard.onWorkspaceChanged?.(stop)
     sender.once('destroyed', stop)
     try {
-      const snapshot = await scanProduct(fs, root, controller.signal, runs)
+      const { snapshot, details, documents, canReadBinary, html } = await readProductProject(
+        source,
+        controller.signal,
+        runs,
+        (access) => {
+          // Loss of authorization must invalidate cached bytes even when the
+          // scan cannot complete. A transient offline notification is distinct.
+          if (access?.online === false) return
+          const denied = !access || !access.canList || !access.canReadText
+          if (!denied && access.canReadBinary) return
+          let revoked = denied
+          for (const { product } of senderWatchGroups.values()) {
+            if (product?.source !== source) continue
+            if (denied || product.published?.binary || product.candidate?.binary) {
+              product.dispose()
+              revoked = true
+            }
+          }
+          // Another window may have passed its access check before this denial.
+          if (revoked)
+            for (const scan of scans.values()) {
+              if (scan.source === source && scan.controller !== controller) scan.controller.abort()
+            }
+        },
+      )
       controller.signal.throwIfAborted()
+      source.project.assertCurrent()
       if (!current()) throw Error('工作空间已切换')
-      const mockupOrigin =
-        snapshot.status !== 'error'
-          ? productMockupProtocol.grant(sender.id, root, () => !sender.isDestroyed() && current())
-          : undefined
-      return productScanSchema.parse({
+      const result = productScanSchema.parse({
         ...snapshot,
-        workspacePath: root,
+        workspaceRef: ref,
+        workspacePath: ref.path,
+        documents,
+        canReadBinary,
         activationGeneration: activation?.generation ?? 0,
         productRoot: 'product',
         scanSequence: sequence,
-        ...(mockupOrigin ? { mockupOrigin } : {}),
       })
+      if (result.status !== 'error') {
+        const view = productViewFor(sender, source)
+        const published = view.published
+        const reuse =
+          published &&
+          (await productMockupProtocol.unchanged(
+            sender.id,
+            published.origin,
+            source,
+            canReadBinary,
+            html,
+            controller.signal,
+          ))
+        controller.signal.throwIfAborted()
+        source.project.assertCurrent()
+        if (
+          !current() ||
+          view !== senderWatchGroups.get(sender)?.product ||
+          published !== view.published
+        )
+          throw Error('原型授权已变化，请刷新')
+        if (reuse) {
+          result.mockupOrigin = published.origin
+          productMockupProtocol.revoke(sender.id, published.origin)
+        } else {
+          result.mockupOrigin = productMockupProtocol.grant(
+            sender.id,
+            source,
+            current,
+            canReadBinary,
+            html,
+            published?.origin,
+          )
+        }
+        view.candidate = { sequence, details, origin: result.mockupOrigin, binary: canReadBinary }
+      }
+      return result
     } finally {
-      if (scans.get(sender)?.controller === controller) scans.delete(sender)
+      if (scans.get(sender)?.controller === controller) {
+        scans.delete(sender)
+        const view = senderWatchGroups.get(sender)?.product
+        if (view?.source === source && !current()) view.dispose()
+      }
       sender.removeListener('destroyed', stop)
       off?.()
     }
@@ -255,6 +415,7 @@ export function registerFsIpc(
 
   function assertCurrentProductWorkspace(workspacePath: string, errorMessage: string) {
     const activation = trustedRendererGuard.workspaceActivation?.()
+    if (activation?.ref?.kind === 'remote') throw Error('远程项目目前仅支持查看')
     const assertCurrent = () => {
       const ok =
         workspacePath === fs.getCurrentAccessRoot() &&
@@ -301,15 +462,9 @@ export function registerFsIpc(
     return productDevelopResultSchema.parse(result)
   })
 
-  handle(fsIpc.readProductCases, async (_event, input) => {
-    const assertCurrent = assertCurrentProductWorkspace(
-      input.workspacePath,
-      '请在当前本地工作空间读取 App 开发用例',
-    )
-    const result = await readProductCases(input, { runs })
-    assertCurrent()
-    return productCasesSnapshotSchema.parse(result)
-  })
+  handle(fsIpc.readProductCases, ({ sender }, input) =>
+    productCasesSnapshotSchema.parse(feature(sender, input).cases),
+  )
 
   handle(fsIpc.productCasesAction, async (_event, input) => {
     const assertCurrent = assertCurrentProductWorkspace(
@@ -331,15 +486,9 @@ export function registerFsIpc(
     return productRoundPreviewSchema.parse(result)
   })
 
-  handle(fsIpc.readProductIterate, async (_event, input) => {
-    const assertCurrent = assertCurrentProductWorkspace(
-      input.workspacePath,
-      '请在当前本地工作空间读取 App 开发验收数据',
-    )
-    const result = await readProductIterate(input, { runs })
-    assertCurrent()
-    return productIterateSnapshotSchema.parse(result)
-  })
+  handle(fsIpc.readProductIterate, ({ sender }, input) =>
+    productIterateSnapshotSchema.parse(feature(sender, input).iteration),
+  )
 
   handle(fsIpc.productIterateAction, async (_event, input) => {
     const assertCurrent = assertCurrentProductWorkspace(
@@ -543,6 +692,30 @@ export function registerFsIpc(
     // Keep the group alive across navigation until all pending starts have settled.
     group.pendingCount++
     try {
+      if (typeof dirPath !== 'string') {
+        const source = productSource(dirPath)
+        const stop = source.subscribe('', (offline, relative, invalidated) => {
+          if (!current()) return
+          try {
+            source.project.assertCurrent()
+          } catch {
+            stopWatcher(watchId)
+            return
+          }
+          if (relative && isStudioStatePath(relative)) return
+          const payload: FsWatchDirEvent = {
+            watchId,
+            event: 'change',
+            filePath: relative ? dirPath.path.replace(/\/$/, '') + '/' + relative : dirPath.path,
+            ...(offline && { offline: true }),
+            ...(invalidated && { invalidated: true }),
+          }
+          sender.send(fsIpcEvents.watchDirChanged, payload)
+        })
+        group.watchIds.add(watchId)
+        watchers.set(watchId, { stop, sender, group })
+        return watchId
+      }
       const watcher = await fs.watchDir(
         dirPath,
         (changeEvent, filePath) => {

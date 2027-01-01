@@ -1,3 +1,8 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { TerminalExecutionEvent } from '../../shared/terminal'
+import type { TerminalStartInput } from './terminal-execution-adapter'
 import { describe, expect, it, vi } from 'vitest'
 import type { TerminalRuntimeRef } from '../../shared/terminal'
 import { PtyExecutionAdapter, type PtySpawnInput } from './terminal-pty-execution-adapter'
@@ -211,4 +216,97 @@ describe('PtyExecutionAdapter', () => {
     expect(mockPty.kill).toHaveBeenCalledWith(process.platform === 'win32' ? undefined : 'SIGHUP')
     expect(mockPty.kill).toHaveBeenCalledWith(process.platform === 'win32' ? undefined : 'SIGKILL')
   })
+})
+
+it.skipIf(process.platform === 'win32')(
+  'flushes partial prefixes on idle, exit and disposal, never forwarding verified frames',
+  async () => {
+    const home = await mkdtemp(join(tmpdir(), 'studio-pty-'))
+    vi.useFakeTimers()
+    vi.stubEnv('CCLINK_STUDIO_SHELL_INTEGRATION', undefined)
+    try {
+      const child = createMockPty()
+      const spawnPty = vi.fn((_input: PtySpawnInput) => child)
+      const adapter = new PtyExecutionAdapter({ userData: home, spawnPty, terminateGraceMs: 0 })
+      const events: TerminalExecutionEvent[] = []
+      adapter.onEvent((event) => events.push(event))
+      const input = {
+        sessionId: 'shell',
+        runtime: createRuntime(),
+        shellIntegration: true,
+        startCwd: home,
+      }
+      await adapter.start(input)
+      const { env, cwd } = spawnPty.mock.calls[0][0]
+      expect(cwd).toBe(home)
+      const nonce = env.CCLINK_STUDIO_PTY_NONCE
+      expect(spawnPty.mock.calls[0][0].args?.join(' ')).not.toContain(nonce)
+      expect(nonce).toMatch(/^[a-f0-9]{32}$/)
+      child.emitData('one\x1b]69')
+      vi.advanceTimersByTime(19)
+      expect(events).toHaveLength(2)
+      vi.advanceTimersByTime(1)
+      expect(events.at(-1)).toMatchObject({ kind: 'output', data: '\x1b]69' })
+      child.emitData('\x1b]6973;' + nonce + ';P;/ok\x07\x1b')
+      expect(events.at(-1)).toMatchObject({ kind: 'shell', cwd: '/ok' })
+      child.emitExit({ exitCode: 0 })
+      expect(events.slice(-2)).toMatchObject([{ kind: 'output', data: '\x1b' }, { kind: 'exit' }])
+      expect(vi.getTimerCount()).toBe(0)
+      const missing = { ...input, sessionId: 'next', startCwd: join(home, 'missing') }
+      for (let i = 0; i < 2; i++)
+        expect(await adapter.start(missing)).toMatchObject({ launchCwd: '/tmp', cwdMissing: true })
+      expect(spawnPty.mock.calls[1][0].cwd).toBe('/tmp')
+      expect(spawnPty.mock.calls[1][0].env.CCLINK_STUDIO_PTY_NONCE).not.toBe(nonce)
+      child.emitData('\x1b]')
+      adapter.dispose()
+      expect(events.at(-1)).toMatchObject({ kind: 'output', data: '\x1b]' })
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+      vi.unstubAllEnvs()
+      await rm(home, { recursive: true, force: true })
+    }
+  },
+)
+
+it('preserves the original spawn options when injection is unavailable or excluded', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'studio-pty-'))
+  try {
+    const compare = async (
+      runtime: TerminalRuntimeRef,
+      launch?: TerminalStartInput['launch'],
+      env?: Record<string, string>,
+    ) => {
+      const spawnPty = vi.fn((_input: PtySpawnInput) => createMockPty())
+      for (const shellIntegration of [false, true]) {
+        const adapter = new PtyExecutionAdapter({ userData: home, spawnPty })
+        await adapter.start({
+          sessionId: 'same',
+          runtime,
+          launch,
+          env,
+          shellIntegration,
+          startCwd: home,
+        })
+      }
+      expect(spawnPty.mock.calls[1]).toEqual(spawnPty.mock.calls[0])
+    }
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+    try {
+      Object.defineProperty(process, 'platform', { value: 'win32' })
+      await compare(createRuntime())
+    } finally {
+      Object.defineProperty(process, 'platform', platform)
+    }
+    for (const shell of ['/bin/fish', 'unknown', '/bin/sh'])
+      await compare({ ...createRuntime(), shell })
+    for (const hostId of ['ssh', 'android:serial', 'colab:ep-test'])
+      await compare({ ...createRuntime(), hostId }, { command: 'tool', args: ['a'] })
+    await compare(createRuntime(), { command: 'custom', args: [] })
+    await compare(createRuntime(), undefined, { CCLINK_STUDIO_SHELL_INTEGRATION: '0' })
+    await writeFile(join(home, 'shell-integration'), 'not a writable directory')
+    await compare(createRuntime())
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
 })

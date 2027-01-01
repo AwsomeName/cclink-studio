@@ -20,7 +20,13 @@ import {
 import { fastForwardArgs } from './git-fast-forward'
 import { fetchUpstream, transferRepository, upstreamProtocol } from './git-transfer'
 import { GitSyncEventLog, type GitSyncEventDraft } from './git-sync-event-log'
-import type { GitSyncEvent, GitSyncMode, GitSyncSkipInput } from '../../shared/git/git-sync-events'
+import { transferErrorCode } from './sync-transfer-error'
+import {
+  sanitizeGitSyncMessage,
+  type GitSyncEvent,
+  type GitSyncMode,
+  type GitSyncSkipInput,
+} from '../../shared/git/git-sync-events'
 import {
   PERSONAL_SYNC_ROUND_SECTION,
   countPersonalSpacePending,
@@ -533,14 +539,15 @@ export class GitWorkspaceService {
       await this.syncEvents.record(raw.workspacePath ?? result.workspacePath, draft)
       return result
     } catch (error) {
+      const code = transferErrorCode(error)
       const message = error instanceof Error ? error.message : String(error)
       await this.syncEvents.record(raw.workspacePath, {
         ...base,
         outcome: 'failed',
         durationMs: Date.now() - started,
         reasonCode:
-          error instanceof GitBackupError
-            ? error.code
+          code !== 'GIT_TRANSFER_FAILED'
+            ? code
             : /本身是 Git 仓库/.test(message)
               ? 'GIT_MANAGED'
               : /正在同步|已有 Git 操作/.test(message)
@@ -1397,7 +1404,15 @@ export class GitWorkspaceService {
     const preview = await previewProjectFiles(root, run, synced, await this.projectOptions(root))
     const saved = synced ? await this.getProjectSyncState(root) : null
     if (saved) preview.originIssue = (await readSyncOrigin(run, saved)).issue
-    const company = await this.options.companyPreview?.(root).catch(() => undefined)
+    let company: ProjectSyncPreview['company']
+    let companyIssue: string | undefined
+    try {
+      company = await this.options.companyPreview?.(root)
+    } catch (error) {
+      companyIssue =
+        sanitizeGitSyncMessage(error instanceof Error ? error.message : String(error)) ||
+        '公司数据读取失败'
+    }
     const backupRemoteUrl =
       hasRepository && !synced ? await this.adoptableBackupRemote(root) : undefined
     return {
@@ -1406,6 +1421,7 @@ export class GitWorkspaceService {
       ...(backupRemoteUrl ? { backupRemoteUrl } : {}),
       ...preview,
       ...(company ? { company } : {}),
+      ...(companyIssue ? { companyIssue } : {}),
     }
   }
 
@@ -2194,14 +2210,16 @@ function reportTransferFailure(
   url: string | undefined,
   authSource: TransferAuthSource,
 ): unknown {
-  const code = error instanceof GitBackupError ? error.code : 'GIT_TRANSFER_FAILED'
+  const code = transferErrorCode(error)
   const rawStderr = error instanceof GitBackupError ? error.details?.stderr : undefined
   const stderr =
     typeof rawStderr === 'string'
       ? rawStderr.replace(/\s+/g, ' ').trim().slice(0, 500)
       : (error instanceof Error ? error.message : String(error)).slice(0, 200)
   const host = remoteHost(url)
-  console.warn(`[GitSync] ${action} failed ${JSON.stringify({ code, authSource, host, stderr })}`)
+  console.warn(
+    `[GitSync] ${action} failed ${JSON.stringify({ code, authSource, host, stderr: sanitizeGitSyncMessage(stderr) })}`,
+  )
   if (!(error instanceof GitBackupError) || error.code !== 'AUTHENTICATION_FAILED') return error
   if (authSource !== 'none') return error
   const message =

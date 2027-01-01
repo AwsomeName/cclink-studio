@@ -12,7 +12,6 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron } from 'playwright-core'
 import electronPath from 'electron'
-import { openTabCreateMenu } from './tab-create-menu.mjs'
 
 const repository = resolve(import.meta.dirname, '..')
 const origin = process.env.CH_ORIGIN ?? 'http://127.0.0.1:4410'
@@ -186,11 +185,9 @@ try {
   await viewer.getByText('export const a = 1').first().waitFor()
   pass('a nested folder expands and its file opens')
 
-  const menu = await openTabCreateMenu(page)
-  await menu.getByRole('menuitem', { name: '终端', exact: true }).waitFor()
+  await page.locator('.tab-new-terminal:visible').waitFor()
   assert.equal(await page.locator('.terminal-view, .xterm').count(), 0)
   await page.screenshot({ path: join(evidence, '4-terminal.png') })
-  await page.keyboard.press('Escape')
   pass('Terminal entry is present without starting a shell during file browsing')
 
   const ref = {

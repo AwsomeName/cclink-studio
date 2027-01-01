@@ -82,4 +82,41 @@ describe('workspace switch trace', () => {
     expect(text).toContain('未完成的切换步骤：恢复标签页')
     expect(text).toContain('停顿=120000ms 未恢复（进程在停顿中退出）')
   })
+
+  it('只列近期结果，保留未完成步骤；正常的更早运行不展开', () => {
+    const run = (entries: WorkspaceSwitchTraceEntry[]) => ({
+      startedAt: '2026-12-11T10:00:00.000Z',
+      appVersion: 'test',
+      pid: 1,
+      entries,
+      droppedCount: 0,
+      mainStall: null,
+    })
+    const done = (stage: string, at: string) => [
+      entry({ stage, at }),
+      entry({ stage, at, phase: 'end', elapsedMs: 5 }),
+    ]
+    const text = formatWorkspaceSwitchTraceReport(
+      {
+        current: run([
+          ...done('很久以前', '2026-12-11T12:00:00.000Z'),
+          ...done('刚才', '2026-12-11T13:59:00.000Z'),
+          entry({ stage: '卡住', at: '2026-12-11T13:59:30.000Z' }),
+        ]),
+        previousRuns: [
+          run(done('上次', '2026-12-10T12:00:00.000Z')),
+          run(done('更早正常', '2026-12-09T12:00:00.000Z')),
+          run([entry({ stage: '更早卡住', at: '2026-12-08T12:00:00.000Z' })]),
+        ],
+      },
+      Date.parse('2026-12-11T14:00:00.000Z'),
+    )
+    expect(text).not.toContain('很久以前')
+    expect(text).not.toContain('begin · 刚才')
+    expect(text).toContain('end · 刚才')
+    expect(text).toContain('begin · 卡住')
+    expect(text).toContain('end · 上次')
+    expect(text).not.toContain('更早正常')
+    expect(text).toContain('begin · 更早卡住')
+  })
 })

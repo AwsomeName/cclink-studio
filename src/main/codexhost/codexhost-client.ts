@@ -207,11 +207,14 @@ export class CodexHostClient {
     limit: number,
     rpc?: Record<string, unknown>,
     timeoutMs = this.timeoutMs,
+    signal?: AbortSignal,
   ): Promise<Response> {
     const response = await this.fetchImpl(this.options.origin + '/api/peer/v1/' + route, {
       method: rpc ? 'POST' : 'GET',
       redirect: 'error',
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+        : AbortSignal.timeout(timeoutMs),
       headers: {
         Authorization: 'Bearer ' + this.options.token,
         ...(rpc ? { 'Content-Type': 'application/json' } : {}),
@@ -267,15 +270,22 @@ export class CodexHostClient {
     path: string,
     limit: number,
     range?: { offset: number; length: number },
+    signal?: AbortSignal,
   ) {
-    const response = await this.peerResponse('workspace-files/rpc', limit + 65536, {
-      type: 'client-request',
-      rpcId: 'studio-preview',
-      method: 'workspaceFiles/readBytes',
-      payload: {
-        args: { workspaceFileScopeId: threadId, path, ...(range ? { options: { range } } : {}) },
+    const response = await this.peerResponse(
+      'workspace-files/rpc',
+      limit + 65536,
+      {
+        type: 'client-request',
+        rpcId: 'studio-preview',
+        method: 'workspaceFiles/readBytes',
+        payload: {
+          args: { workspaceFileScopeId: threadId, path, ...(range ? { options: { range } } : {}) },
+        },
       },
-    })
+      this.timeoutMs,
+      signal,
+    )
     return this.binaryPart(response, limit)
   }
 

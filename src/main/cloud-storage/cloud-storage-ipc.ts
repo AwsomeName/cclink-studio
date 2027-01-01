@@ -12,8 +12,11 @@ export function registerCloudStorageIpc(
   guard: TrustedRendererGuard,
   isProject: (path: string) => boolean,
 ) {
-  let active: AbortController | undefined
-  const cancel = () => active?.abort()
+  const scans = new Map<string, AbortController>()
+  const cancel = () => {
+    for (const scan of scans.values()) scan.abort()
+    scans.clear()
+  }
   const off = guard.onWorkspaceChanged?.(cancel)
   guard.ipcRegistrations?.onDispose(() => {
     cancel()
@@ -27,12 +30,15 @@ export function registerCloudStorageIpc(
     const scope = path
       ? captureProjectScope(guard, path, isProject, captureForegroundWorkspace(guard, event))
       : undefined
-    const scan = input.action === 'list' || input.action === 'search'
-    if (scan) {
-      cancel()
-      active = new AbortController()
-    }
-    return service.query(input, scan ? active?.signal : undefined, scope ?? undefined)
+    if (input.action !== 'list' && input.action !== 'search')
+      return service.query(input, undefined, scope ?? undefined)
+    const key = (input.action === 'list' && input.surface) || 'browser'
+    scans.get(key)?.abort()
+    const scan = new AbortController()
+    scans.set(key, scan)
+    return service.query(input, scan.signal, scope ?? undefined).finally(() => {
+      if (scans.get(key) === scan) scans.delete(key)
+    })
   })
   registerTrustedIpcContract(
     cloudStorageIpc.command,

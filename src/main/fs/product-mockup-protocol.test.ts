@@ -1,3 +1,4 @@
+import { privateDirectoryFiles } from './local-project-files'
 import { runInNewContext } from 'node:vm'
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -32,7 +33,7 @@ describe('ProductMockupProtocol', () => {
   it('只提供已授权本地工作空间 product/ 内的文件并附带严格 CSP', async () => {
     const ws = await makeWorkspace()
     const protocol = new ProductMockupProtocol()
-    const origin = protocol.grant(1, ws)
+    const origin = protocol.grant(1, await privateDirectoryFiles(ws))
     expect(origin.startsWith(`${PRODUCT_MOCKUP_SCHEME}://`)).toBe(true)
 
     const htmlRes = await protocol.respond(
@@ -57,7 +58,7 @@ describe('ProductMockupProtocol', () => {
   it('提供同源壳页并拒绝非 product 或非 html 参数', async () => {
     const ws = await makeWorkspace()
     const protocol = new ProductMockupProtocol()
-    const origin = protocol.grant(1, ws)
+    const origin = protocol.grant(1, await privateDirectoryFiles(ws))
 
     const ok = await protocol.respond(
       new Request(
@@ -82,7 +83,7 @@ describe('ProductMockupProtocol', () => {
 
     let active = true
     const protocol = new ProductMockupProtocol()
-    const origin = protocol.grant(7, ws, () => active)
+    const origin = protocol.grant(7, await privateDirectoryFiles(ws), () => active)
 
     expect((await protocol.respond(new Request(`${origin}/product/../secret.txt`))).status).toBe(
       403,
@@ -112,7 +113,7 @@ describe('ProductMockupProtocol', () => {
     await symlink(outside, join(ws, 'product'))
 
     const protocol = new ProductMockupProtocol()
-    const origin = protocol.grant(9, ws)
+    const origin = protocol.grant(9, await privateDirectoryFiles(ws))
     expect((await protocol.respond(new Request(`${origin}/product/leak.html`))).status).toBe(403)
   })
 })
@@ -120,7 +121,7 @@ describe('ProductMockupProtocol', () => {
 it('captures trusted inner context menus with bounded visible text only, never relaying arbitrary menu messages', async () => {
   const ws = await makeWorkspace()
   const protocol = new ProductMockupProtocol()
-  const origin = protocol.grant(1, ws)
+  const origin = protocol.grant(1, await privateDirectoryFiles(ws))
   const body = await (
     await protocol.respond(new Request(origin + '/__studio_frame__.html?src=/product/a.html'))
   ).text()

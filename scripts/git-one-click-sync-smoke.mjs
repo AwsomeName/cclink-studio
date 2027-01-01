@@ -327,7 +327,7 @@ try {
   assert.equal(requests, beforeSSH)
   await shot('ssh')
   await button('同步设置与记录…').click()
-  await page.getByRole('region', { name: 'Git 同步设置' }).waitFor()
+  await page.getByRole('region', { name: '远程与同步' }).waitFor()
   await page
     .getByLabel('最近同步记录')
     .getByText(/一键同步.*失败/)

@@ -785,7 +785,7 @@ export class LocalAcpBackend implements IAgentBackend {
   }
 
   private handleSessionUpdate(notification: SessionNotification): void {
-    if (notification.sessionId !== this.sessionId) return
+    if (!this.currentPrompt || notification.sessionId !== this.sessionId) return
     const update = notification.update
     if (update.sessionUpdate === 'usage_update') {
       const snapshot = acpContextUsageSnapshot(update, this.activeModel || null)
@@ -825,16 +825,14 @@ export class LocalAcpBackend implements IAgentBackend {
     }
     if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
       this.emitToolUpdate(update)
-      if (update.sessionUpdate === 'tool_call') {
-        if (this.options.delegation) {
-          this.options.delegation.onToolCall?.({
-            kind: update.kind ?? null,
-            title: update.title ?? null,
-            input: update.rawInput ?? null,
-          })
-        } else {
-          this.stopForTool(update.kind, update.title)
-        }
+      if (!this.options.delegation) {
+        this.stopForTool(update.kind, update.title)
+      } else if (update.sessionUpdate === 'tool_call') {
+        this.options.delegation.onToolCall?.({
+          kind: update.kind ?? null,
+          title: update.title ?? null,
+          input: update.rawInput ?? null,
+        })
       }
     }
   }

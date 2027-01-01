@@ -274,7 +274,12 @@ export const useRuntimeQuotaStore = create<RuntimeQuotaState>((set, get) => {
           state.busy.has(node.nodeId)
         )
           return
-        if (node.probedAt === null || (node.online && now - node.probedAt > AUTO_REFRESH_AFTER_MS))
+        // `probedAt` also moves with route verification, so only `observedAt` tells the quota's age.
+        if (
+          node.probedAt === null ||
+          (node.online &&
+            (node.observedAt === null || now - node.observedAt > AUTO_REFRESH_AFTER_MS))
+        )
           void state.refreshNodes([node.nodeId])
       } else if (scope === 'all') {
         if (now - state.lastFullRefreshAt > AUTO_REFRESH_AFTER_MS && !state.busy.has('*')) {

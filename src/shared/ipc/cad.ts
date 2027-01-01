@@ -131,8 +131,17 @@ export interface CadInspectModelResult {
   diagnostics: CadDiagnostic[]
 }
 
+export type DesignRequest =
+  | DesignAction
+  | {
+      ref: import('../workspace-ref').ProjectRef
+      generation: number
+      id: string
+      action: DesignAction | { kind: 'cancel' }
+    }
+
 export interface CadApiContract {
-  designStep(input: DesignAction): Promise<TaskResult<DesignResult>>
+  designStep(input: DesignRequest): Promise<TaskResult<DesignResult>>
   getBackendStatus(): Promise<CadBackendStatus>
   getModelSupport(inputPath: string): Promise<CadModelSupport>
   inspectModel(inputPath: string): Promise<CadInspectModelResult>
@@ -155,7 +164,7 @@ export interface PartListItem {
 }
 
 export const cadIpc = {
-  designStep: defineIpcCall<[DesignAction], TaskResult<DesignResult>>('cad:design-step'),
+  designStep: defineIpcCall<[DesignRequest], TaskResult<DesignResult>>('cad:design-step'),
   getBackendStatus: defineIpcCall<[], CadBackendStatus>('cad:getBackendStatus'),
   getModelSupport: defineIpcCall<[inputPath: string], CadModelSupport>('cad:getModelSupport'),
   inspectModel: defineIpcCall<[inputPath: string], CadInspectModelResult>('cad:inspectModel'),

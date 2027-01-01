@@ -633,6 +633,9 @@ export class WorkspaceStateService {
   private saveQueue: Promise<void> = Promise.resolve()
   private defaultWorkspaceQueue: Promise<unknown> = Promise.resolve()
   private fixedSpaceQueue: Promise<unknown> = Promise.resolve()
+  // Only while an ordinary save is in flight. The index is read inside the
+  // project queue, after earlier writes and before any conversation body I/O.
+  private readonly savingIndexes = new Map<string, Promise<WorkspaceStateSnapshot | undefined>>()
   private readonly workspaceQueues = new Map<string, Promise<unknown>>()
   /** Project-only reads and writes running outside saveQueue. */
   private readonly projectEdits = new Set<Promise<unknown>>()
@@ -2151,7 +2154,28 @@ export class WorkspaceStateService {
     ownerKey?: string | null,
     known?: [string, string][],
     deferText = false,
+    liveIds?: string[],
   ): Promise<WorkspaceStateSnapshot> {
+    if (liveIds?.length) {
+      const saving = this.savingIndexes.get(getWorkspaceId(workspaceKey, ownerKey))
+      const current = saving
+        ? await saving
+        : await this.getWorkbenchSnapshot(workspaceKey ?? null, ownerKey)
+      const section = current?.sections.agentConversations
+      const live = new Set(liveIds)
+      if (
+        current &&
+        !current.relocatedFromPaths?.length &&
+        (section === undefined ||
+          (isSplitConversationIndex(section) &&
+            Array.isArray(section.conversationOrder) &&
+            section.conversationOrder.every((id) => live.has(id))))
+      ) {
+        const projected = saving ? await this.restoreLocalTabs(current) : current
+        // Reuse is not a durability acknowledgement. Do not issue file versions.
+        return { ...projected, conversationFiles: { versions: [], reused: [], live: true } }
+      }
+    }
     return this.readAssembledSnapshot(workspaceKey, ownerKey, true, false, known, deferText)
   }
 
@@ -2550,6 +2574,16 @@ export class WorkspaceStateService {
     options?: WorkspaceStateSetSectionOptions,
   ): Promise<WorkspaceStateSnapshot> {
     let deleted: ConversationDeleted | undefined
+    const key = getWorkspaceId(workspaceKey, ownerKey)
+    let publish: ((snapshot?: WorkspaceStateSnapshot) => void) | undefined
+    const index =
+      section === 'agentConversations' && !options
+        ? new Promise<WorkspaceStateSnapshot | undefined>((resolve) => {
+            publish = resolve
+          })
+        : undefined
+    if (index) this.savingIndexes.set(key, index)
+    else this.savingIndexes.delete(key)
     const saved = await this.commitSection(
       workspaceKey,
       section,
@@ -2559,7 +2593,11 @@ export class WorkspaceStateService {
       (event) => {
         deleted = event
       },
-    )
+      publish,
+    ).finally(() => {
+      publish?.()
+      if (index && this.savingIndexes.get(key) === index) this.savingIndexes.delete(key)
+    })
     // The workspace and central queues have both drained, including afterCommit
     // body deletes. A listener can re-enter the service without delaying the IPC.
     if (deleted) {
@@ -2579,6 +2617,7 @@ export class WorkspaceStateService {
     ownerKey: string | null | undefined,
     options: WorkspaceStateSetSectionOptions | undefined,
     deleted: DeletionListener,
+    publish?: (snapshot?: WorkspaceStateSnapshot) => void,
   ): Promise<WorkspaceStateSnapshot> {
     if (!workspaceKey || !isAbsolute(workspaceKey)) {
       this.assertCentralStateWritable()
@@ -2593,6 +2632,7 @@ export class WorkspaceStateService {
                 value,
                 options,
                 deleted,
+                publish,
               )
             }
             const current = this.getCentralSnapshot(workspaceKey, ownerKey)
@@ -2634,6 +2674,7 @@ export class WorkspaceStateService {
             value,
             options,
             deleted,
+            publish,
           )
         }
         const local = await this.getLocalIndexSnapshot(
@@ -3246,12 +3287,14 @@ export class WorkspaceStateService {
     value: unknown,
     options: WorkspaceStateSetSectionOptions | undefined,
     deleted: DeletionListener,
+    publish?: (snapshot?: WorkspaceStateSnapshot) => void,
   ): Promise<WorkspaceStateSnapshot> {
     const workspaceId = getWorkspaceId(workspaceKey, ownerKey)
     if (hasEmbeddedConversations(edit.state.workspaces[workspaceId]?.sections.agentConversations)) {
       await this.migrateCentralEmbeddedConversations(edit, undefined, [workspaceId])
     }
     const current = this.getCentralSnapshot(workspaceKey, ownerKey, edit.state)
+    publish?.(current)
     const convDir = this.getCentralConversationsDirPath(workspaceId)
     return this.applyAgentConversationsMutation({
       deleted,
@@ -3296,6 +3339,7 @@ export class WorkspaceStateService {
     value: unknown,
     options: WorkspaceStateSetSectionOptions | undefined,
     deleted: DeletionListener,
+    publish?: (snapshot?: WorkspaceStateSnapshot) => void,
   ): Promise<WorkspaceStateSnapshot> {
     const local = await this.getLocalIndexSnapshot(
       edit,
@@ -3305,6 +3349,7 @@ export class WorkspaceStateService {
       false,
     )
     const workspaceId = getWorkspaceId(workspacePath, ownerKey)
+    publish?.(local.relocatedFromPaths?.length ? undefined : local.snapshot)
     const useProjectDir = local.storage === 'project' && Boolean(local.projectId)
     const convDir = useProjectDir
       ? this.getProjectConversationsDirPath(workspacePath, ownerKey)

@@ -8,7 +8,7 @@ import { basename, join } from 'node:path'
 
 import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
 import { selectCapability } from './sidebar-entry-lib.mjs'
-import { createFromTabMenu } from './tab-create-menu.mjs'
+import { createFromTabMenu, openTabCreateMenu } from './tab-create-menu.mjs'
 
 const studio = createDevelopmentSmoke(import.meta.url)
 const { runDir } = studio
@@ -108,7 +108,7 @@ function tabByTitle(page, title) {
 
 async function openBrowser(page, url, title) {
   await createFromTabMenu(page, '网页')
-  const input = page.locator('input[placeholder="搜索或输入网址"]').first()
+  const input = page.locator('.editor-group.focused .url-input:focus')
   await input.waitFor({ timeout: 10_000 })
   await input.fill(url)
   await input.press('Enter')
@@ -231,7 +231,15 @@ async function main() {
         .catch(() => false)),
       '提示未消失',
     )
-    await createFromTabMenu(page, '最近关闭…')
+    await page.locator('.tab-more-button .recently-closed-dot').waitFor()
+    const more = await openTabCreateMenu(page)
+    await page.locator('.tab-more-button .recently-closed-dot').waitFor({ state: 'detached' })
+    const batch = more
+      .locator('.tab-create-menu-item')
+      .filter({ has: page.locator('.tab-batch-count') })
+      .first()
+    await batch.waitFor()
+    await more.getByRole('menuitem', { name: '全部关闭记录与浏览历史…', exact: true }).click()
     const popover = page.locator('.recently-closed-popover')
     await popover.waitFor({ timeout: 5_000 })
     const batchTitle = await popover.locator('.recently-closed-batch-title').first().innerText()
@@ -239,7 +247,10 @@ async function main() {
     const historyText = await popover.innerText()
     assert(historyText.includes('浏览历史'), '下拉里没有浏览历史')
     await page.screenshot({ path: join(screenshotDir, '2-recently-closed-popover.png') })
-    await popover.locator('.recently-closed-restore-all').first().click()
+    await page.keyboard.press('Escape')
+    await popover.waitFor({ state: 'hidden' })
+    await openTabCreateMenu(page)
+    await batch.click()
     await waitForTabs(page, allTabs)
     const cookie = await memberCookieAfterActivate(page)
     assert(cookie?.includes('smoke_login=yes'), `撤销窗口外恢复后登录 Cookie 丢失：${cookie}`)
@@ -260,7 +271,7 @@ async function main() {
     await sleep(1_500)
     page = await restartAndReconnect()
     await page.setViewportSize({ width: 1440, height: 900 })
-    await createFromTabMenu(page, '最近关闭…')
+    await createFromTabMenu(page, '全部关闭记录与浏览历史…')
     const popover = page.locator('.recently-closed-popover')
     await popover.waitFor({ timeout: 10_000 })
     const batchTitle = await popover.locator('.recently-closed-batch-title').first().innerText()
@@ -273,7 +284,7 @@ async function main() {
   })
 
   await check('“查看全部历史”打开左侧浏览器面板的访问历史', async () => {
-    await createFromTabMenu(page, '最近关闭…')
+    await createFromTabMenu(page, '全部关闭记录与浏览历史…')
     await page
       .locator('.recently-closed-popover .recently-closed-text-action', {
         hasText: '查看全部历史',

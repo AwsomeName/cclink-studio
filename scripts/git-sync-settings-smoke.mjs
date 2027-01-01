@@ -1,4 +1,4 @@
-// Real Electron + real Git acceptance for 项目设置 › Git 同步, slice 1
+// Real Electron + real Git acceptance for 项目设置 › 远程与同步, slice 1
 // (docs/features/git-sync-settings.md). Two isolated app homes:
 //   A: a folder that is already a Git repository (手动 Git)
 //   C: a plain folder, then set up project sync against a stubbed GitHub + local bare repository;
@@ -31,7 +31,7 @@ await exec('git', ['init', '--bare', '--initial-branch=main', bare3])
   const seed = join(root, 'others-seed')
   await exec('git', ['clone', '-q', bare3, seed])
   await writeFile(join(seed, '别的项目.md'), '另一个项目')
-  await exec('git', ['add', '.'], { cwd: seed })
+  await exec('git', ['add', '--', '别的项目.md'], { cwd: seed })
   await exec('git', ['-c', 'user.name=o', '-c', 'user.email=o@x', 'commit', '-q', '-m', 'x'], {
     cwd: seed,
   })
@@ -92,7 +92,7 @@ async function connectGitHub(session) {
           headers: { 'content-type': 'application/json' },
         })
       const repos = Object.fromEntries(
-        Object.keys(remotes).map((url) => {
+        Object.keys(remotes).map((url, index) => {
           const name = url
             .split('/')
             .pop()
@@ -100,6 +100,7 @@ async function connectGitHub(session) {
           return [
             name,
             {
+              id: 201 + index,
               name,
               full_name: `tester/${name}`,
               clone_url: url,
@@ -116,7 +117,7 @@ async function connectGitHub(session) {
         if (!u.startsWith('https://api.github.com')) return realFetch(input, init)
         const path = u.slice('https://api.github.com'.length)
         const method = init?.method ?? 'GET'
-        if (path === '/user') return json(200, { login: 'tester' })
+        if (path === '/user') return json(200, { id: 101, login: 'tester' })
         const named = /^\/repos\/tester\/([^/?]+)$/.exec(path)
         if (named && repos[named[1]]) return json(200, repos[named[1]])
         if (path.startsWith('/repos/')) return json(404, { message: 'Not Found' })
@@ -126,8 +127,17 @@ async function connectGitHub(session) {
       }
       const childProcess = process.mainModule.require('node:child_process')
       const realExecFile = childProcess.execFile
-      childProcess.execFile = (file, args, ...rest) =>
-        realExecFile(file, Array.isArray(args) ? args.map((a) => remotes[a] ?? a) : args, ...rest)
+      childProcess.execFile = (file, args, ...rest) => {
+        // Redirect transport only. Keep the real HTTPS origin in the isolated Git config.
+        const remote = Array.isArray(args) && args.find((arg) => Object.hasOwn(remotes, arg))
+        if (remote && args.some((arg) => ['clone', 'fetch', 'push', 'ls-remote'].includes(arg)))
+          return realExecFile(
+            file,
+            ['-c', `url.${remotes[remote]}.insteadOf=${remote}`, ...args],
+            ...rest,
+          )
+        return realExecFile(file, args, ...rest)
+      }
     },
     { remotes: { [REPO_URL]: bare, [REPO2_URL]: bare2, [REPO3_URL]: bare3 } },
   )
@@ -149,9 +159,9 @@ async function openProjectSettings(page) {
 
 const clipboard = (session) => session.app.evaluate(({ clipboard }) => clipboard.readText())
 
-const A = await makeHome(root, 'mac-a')
-const C = await makeHome(root, 'mac-c')
-const D = await makeHome(root, 'mac-d')
+const A = await makeHome(root, 'mac-a', { browserAutomationMode: 'legacy-cdp' })
+const C = await makeHome(root, 'mac-c', { browserAutomationMode: 'legacy-cdp' })
+const D = await makeHome(root, 'mac-d', { browserAutomationMode: 'legacy-cdp' })
 try {
   // ── A: the folder is already a Git repository ─────────────────────────────
   const projectA = await project(A.home, 'neu-risk', { repository: true })
@@ -159,11 +169,17 @@ try {
   const page = await A.launch()
   await dismissFirstRun(page)
   await openProjectSettings(page)
-  for (const name of ['项目基本信息', 'Git 同步设置', '本机工作台偏好'])
+  for (const name of ['项目基本信息', '本地目录', '远程与同步'])
     await page.getByRole('region', { name }).waitFor()
   const sync = page.getByRole('region', { name: '项目同步' })
-  await sync.getByText('Git 同步 · 手动 Git').waitFor()
-  await sync.getByText('未纳入 Git（只在这台电脑）').waitFor()
+  await sync.getByText('手动 Git 仓库').waitFor()
+  const ignored = await exec(
+    'git',
+    ['check-ignore', '--', '.cclink-studio/workspace-settings.json'],
+    { cwd: projectA },
+  )
+  assert.equal(ignored.stdout.trim(), '.cclink-studio/workspace-settings.json')
+  await sync.getByText('未纳入 Git（被忽略规则排除，或尚未保存）').waitFor()
   const body = await page.locator('.workspace-settings-form').innerText()
   assert(!body.includes('仅在本机 · 配置有未提交变更'), 'old contradictory line is gone')
   assert(!body.includes('将项目配置纳入 Git（仅暂存）'), 'old share button is gone')
@@ -181,7 +197,11 @@ try {
     'no stage button once staged',
   )
   const history = page.getByLabel('最近同步记录')
-  await history.getByText(/手动 Git · 暂存项目配置 · 完成/).waitFor()
+  await history.locator('summary').click()
+  await history
+    .locator('li')
+    .filter({ hasText: /手动 Git · 暂存项目配置 · 完成/ })
+    .waitFor()
   console.log('PASS A: staging the config updates the state and is recorded in 最近同步记录')
 
   // A real failure: push without an upstream.
@@ -191,7 +211,10 @@ try {
   }, projectA)
   assert.equal(pushed.success, false)
   await history.getByRole('button', { name: '刷新' }).click()
-  await history.getByText(/手动 Git · 推送 · 失败/).waitFor()
+  await history
+    .locator('li')
+    .filter({ hasText: /手动 Git · 推送 · 失败/ })
+    .waitFor()
   await page.screenshot({ path: join(shots, 'a-history.png') })
 
   await history.getByRole('button', { name: '复制同步诊断' }).click()
@@ -214,6 +237,9 @@ try {
   await page.getByText('运行状态与诊断').first().waitFor()
   await page.screenshot({ path: join(shots, 'a-diagnostics.png') })
   console.log('PASS A: 查看排查日志 opens 运行状态与诊断')
+  // Studio now restores its dedicated settings space across restarts.
+  await page.getByRole('button', { name: '返回工作台' }).click()
+  await page.getByRole('button', { name: '项目设置', exact: true }).first().waitFor()
   await A.close()
 
   // Restart: the project's last records survive.
@@ -222,7 +248,8 @@ try {
   await openProjectSettings(A.page)
   await A.page
     .getByLabel('最近同步记录')
-    .getByText(/推送 · 失败/)
+    .locator('li')
+    .filter({ hasText: /推送 · 失败/ })
     .waitFor()
   console.log('PASS A: the history survives a restart')
   await A.close()
@@ -236,7 +263,7 @@ try {
   await openProjectSettings(pageC)
   const syncC = pageC.getByRole('region', { name: '项目同步' })
   await syncC.getByText('第一次会上传什么').waitFor()
-  await pageC.getByLabel('最近同步记录').getByText('暂无同步记录').waitFor()
+  await pageC.getByLabel('最近同步记录').locator('summary').getByText('暂无同步记录').waitFor()
   assert.equal(await pageC.getByRole('button', { name: /加入 Git 暂存|纳入 Git/ }).count(), 0)
   await pageC.screenshot({ path: join(shots, 'c-not-repository.png') })
   console.log('PASS C: a plain folder shows setup and no Git staging button')
@@ -244,9 +271,13 @@ try {
   await syncC.getByRole('radio', { name: /在 GitHub 新建私有仓库/ }).check()
   await syncC.getByLabel('GitHub 仓库名').fill('notes')
   await syncC.getByRole('button', { name: '保存并同步' }).click()
-  await syncC.getByText('同步位置').waitFor({ timeout: 60000 })
+  await syncC
+    .locator('.workspace-settings-badge')
+    .filter({ hasText: /^已同步 ·/ })
+    .waitFor({ timeout: 60000 })
   await pageC
     .getByLabel('最近同步记录')
+    .locator('summary')
     .getByText(/项目同步 · 同步 · 首次设置 · 完成/)
     .waitFor()
   assert.equal(await pageC.getByRole('button', { name: /加入 Git 暂存|纳入 Git/ }).count(), 0)
@@ -263,12 +294,14 @@ try {
       .split('\n')
       .filter(Boolean)
   const options = syncC.getByLabel('项目同步设置')
+  await options.locator('summary').click()
+  await syncC.locator('summary').filter({ hasText: '同步范围' }).click()
   const excludes = options.getByLabel('额外不上传')
   const apply = options.getByRole('button', { name: '应用并刷新同步范围' })
   await excludes.fill('!/.env\n../a')
   await options
     .getByRole('alert')
-    .getByText(/不能用 ! 把已排除的内容加回来/)
+    .filter({ hasText: /不能用 ! 把已排除的内容加回来/ })
     .waitFor()
   assert(await apply.isDisabled(), 'a rule that adds files back cannot be applied')
   await mkdir(join(projectC, 'exports'), { recursive: true })
@@ -296,7 +329,11 @@ try {
     0,
     'changing the schedule started a round',
   )
-  const manualRounds = () => historyC.getByText(/项目同步 · 同步 · 手动 · 完成/).count()
+  const manualRounds = () =>
+    historyC
+      .locator('li')
+      .filter({ hasText: /项目同步 · 同步 · 手动 · 完成/ })
+      .count()
   const before = await manualRounds()
   await syncC.getByRole('button', { name: '立即同步' }).click()
   await pageC.waitForFunction(
@@ -351,7 +388,7 @@ try {
   await change.getByRole('button', { name: '更换并同步' }).click()
   await change
     .getByRole('alert')
-    .getByText(/未更换：新仓库里已有和这个项目无关的内容/)
+    .filter({ hasText: /未更换：新仓库里已有和这个项目无关的内容/ })
     .waitFor({ timeout: 60000 })
   assert.equal(await syncC.getByRole('heading', { name: '同步暂停' }).count(), 0)
   assert.equal(await pageC.getByText('同步暂停 · 查看原因').count(), 0)
@@ -378,7 +415,10 @@ try {
   await syncC.getByRole('button', { name: '更换私有仓库地址…' }).click()
   await change.getByLabel('新的仓库地址').fill('https://github.com/tester/notes2')
   await change.getByRole('button', { name: '更换并同步' }).click()
-  await syncC.getByText(/github\.com\/(tester\/)?notes2（私有）/).waitFor({ timeout: 60000 })
+  await syncC
+    .getByRole('button', { name: 'https://github.com/tester/notes2', exact: true })
+    .waitFor({ timeout: 60000 })
+  await syncC.locator('.project-sync-kv').getByText('私有', { exact: true }).waitFor()
   await pageC.waitForFunction(
     () => !document.querySelector('[aria-label="更换私有仓库地址"]'),
     null,
@@ -416,7 +456,7 @@ try {
     join(projectD, '旧章节.md'),
     Array.from({ length: 600 }, (_, i) => `第 ${i} 行`).join('\n'),
   )
-  await gitD(['add', '-A'])
+  await gitD(['add', '--', '旧章节.md', '.cclink-studio/workspace-settings.json'])
   await gitD(['commit', '-m', 'handbook'])
   const upstream = join(D.home, 'handbook.git')
   await exec('git', ['init', '--bare', '--initial-branch=main', upstream])
@@ -467,7 +507,11 @@ try {
     (await gitD(['rev-parse', 'origin/main'])).stdout.trim(),
   )
   const historyD = pageD.getByLabel('最近同步记录')
-  await historyD.getByText(/手动 Git · 拉取 · 手动 · 完成/).waitFor()
+  if (!(await historyD.evaluate((el) => el.open))) await historyD.locator('summary').click()
+  await historyD
+    .locator('li')
+    .filter({ hasText: /手动 Git · 拉取 · 手动 · 完成/ })
+    .waitFor()
   await historyD
     .getByText(/手动 Git · 检查远端 · 手动 · 完成/)
     .first()
@@ -485,8 +529,10 @@ try {
 
   // Big deletion: the commit needs an explicit 「我已核对」.
   await rm(join(projectD, '旧章节.md'))
-  // Let the status bar pick up the deletion before opening the panel.
-  await pageD.waitForFunction(() => document.body.innerText.includes('-600'))
+  await pageD
+    .locator('#project-sync .project-sync-kv')
+    .getByText(/行数 \+0 −600/)
+    .waitFor()
   await pageD.getByRole('button', { name: '打开 Git 面板' }).click()
   await pageD.getByRole('button', { name: '提交与推送' }).click()
   const dialog = pageD.getByLabel('Git 提交')
@@ -508,6 +554,7 @@ try {
   assert.equal(await D.page.getByLabel('自动检查远端更新').inputValue(), 'workspace-enter')
   await D.page
     .getByLabel('最近同步记录')
+    .locator('summary')
     .getByText(/检查远端 · 进入项目 · 完成/)
     .waitFor()
   console.log('PASS D: the preference survives a restart and checks the upstream on entering')

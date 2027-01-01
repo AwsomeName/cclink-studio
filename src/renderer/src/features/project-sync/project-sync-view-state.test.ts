@@ -48,6 +48,14 @@ it('pauses project shortcuts, old address copying and automatic retries while a 
     localChanges: '',
     diverged: false,
   }
+  const ready = { ...snapshot, pendingRemoteUrl: undefined }
+  expect(projectSyncLabel({ loaded: true, snapshot: ready })).toContain('已同步 ·')
+  expect(projectSyncLabel({ loaded: true, snapshot: { ...ready, checkedAt: '' } })).toBe(
+    '尚未完成首次同步',
+  )
+  expect(
+    projectSyncLabel({ loaded: true, pending: true, snapshot: { ...ready, checkedAt: '' } }),
+  ).toBe('尚未完成首次同步')
   const state = { loaded: true, snapshot }
   expect(isProjectSyncPaused(state)).toBe(true)
   expect(projectSyncLabel(state)).toContain('暂停')
@@ -195,3 +203,37 @@ it.each([
     expect(setSection).not.toHaveBeenCalled()
   },
 )
+
+it('does not copy a stale address or replace a more recent origin warning', async () => {
+  const path = '/demo'
+  const remoteUrl = 'https://github.com/example/check.git'
+  let resolve!: (value: object) => void
+  const previewProjectSync = vi
+    .fn()
+    .mockImplementationOnce(
+      () =>
+        new Promise((done) => {
+          resolve = done
+        }),
+    )
+    .mockResolvedValueOnce({
+      workspacePath: path,
+      originIssue: { kind: 'removed', message: '已移除' },
+    })
+  const transfer = vi.fn()
+  vi.stubGlobal('window', {
+    cclinkStudio: {
+      workspaceState: {
+        get: async () => ({ sections: { [PROJECT_SYNC_SECTION]: { remoteUrl } } }),
+      },
+      git: { previewProjectSync, transfer },
+    },
+  })
+  const verifying = verifyProjectLocation(path, remoteUrl)
+  await vi.waitFor(() => expect(previewProjectSync).toHaveBeenCalledOnce())
+  await loadProjectSyncPreview(path)
+  resolve({ workspacePath: path, gitManaged: false })
+  expect(await verifying).toBe(false)
+  expect(stopProjectSync(target, remoteUrl)).toBeNull()
+  expect(transfer).not.toHaveBeenCalled()
+})

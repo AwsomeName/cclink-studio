@@ -273,10 +273,7 @@ try {
   assert.equal(await page.getByLabel('本机侧栏设置').count(), 0)
   assert((await pinnedNames(page)).includes('浏览器'))
   await page.locator('.activity-all').click()
-  await page
-    .locator('.activity-popup')
-    .getByRole('button', { name: '终端记录', exact: true })
-    .waitFor()
+  await page.locator('.activity-popup').getByRole('button', { name: '终端', exact: true }).waitFor()
   await page.keyboard.press('Escape')
   const mdPath = join(engineering, '说明.md')
   await writeFile(mdPath, '# 工程说明\n独立工程原文\n')
@@ -333,10 +330,7 @@ try {
   await page.locator('.workspace-brief').getByRole('button', { name: '生产检查' }).waitFor()
   assert((await pinnedNames(page)).includes('浏览器'))
   await page.locator('.activity-all').click()
-  await page
-    .locator('.activity-popup')
-    .getByRole('button', { name: '终端记录', exact: true })
-    .waitFor()
+  await page.locator('.activity-popup').getByRole('button', { name: '终端', exact: true }).waitFor()
   await page.keyboard.press('Escape')
   await page.locator('.workspace-brief').getByRole('button', { name: '生产检查' }).click()
   await page.locator('.activity-panel[data-panel="production"]').waitFor()

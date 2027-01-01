@@ -12,16 +12,30 @@ export function createComputeView<Input extends { action: string }, Snapshot>(
         >
       }
     | undefined,
+  revision?: (snapshot: Snapshot) => number | undefined,
 ) {
   const useView = create<{ snapshot?: Snapshot; unavailable?: string }>(() => ({}))
   let sequence = 0
+  let generation = 0
   let applied = 0
   let lastAction = 0
   async function request(input: Input) {
     const id = ++sequence
+    const startedIn = generation
     // Notifications can race the action that produced them. Its final reply supersedes
     // intermediate reads, while a target change invalidates both kinds of requests.
-    function accept() {
+    function accept(snapshot?: Snapshot) {
+      if (startedIn !== generation) return false
+      // A background update can be produced *after* an action completed in
+      // main but delivered before its reply. Prefer the producer's ordering.
+      const next = snapshot && revision?.(snapshot)
+      const current = useView.getState().snapshot
+      if (typeof next === 'number') {
+        if (current && next <= (revision?.(current) ?? -1)) return false
+        applied = Math.max(applied, id)
+        lastAction = Math.max(lastAction, id)
+        return true
+      }
       if (input.action === 'snapshot') {
         if (id <= applied) return false
         applied = id
@@ -36,7 +50,7 @@ export function createComputeView<Input extends { action: string }, Snapshot>(
       const client = api()
       if (!client) throw Error(service + ' 服务不可用')
       const result = await client.request(input)
-      if (accept()) {
+      if (accept(result.snapshot)) {
         useView.setState({ snapshot: result.snapshot, unavailable: undefined })
       }
       return result
@@ -53,6 +67,7 @@ export function createComputeView<Input extends { action: string }, Snapshot>(
     return result.snapshot
   }
   function clear() {
+    generation++
     lastAction = applied = ++sequence
     useView.setState({ snapshot: undefined, unavailable: undefined })
   }

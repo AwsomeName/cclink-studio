@@ -120,6 +120,7 @@ export function registerRemotePromotion(
         ref,
         remoteFiles(ref, service, check).absolute(name),
         64 * 1024 * 1024,
+        check,
       )
       check()
       return { hash: sha(bytes), size: bytes.byteLength }

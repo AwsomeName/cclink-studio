@@ -33,10 +33,12 @@ let service: ModalComputeService | undefined
 
 beforeEach(() => {
   snapshot = {
+    config: { guardrail: { maxMinutes: 15, defaultBudgetUsd: 1, spendLimitConfirmed: false } },
     profiles: [profile, 'team'],
     profile,
     ready: true,
     account: 'example',
+    accountRevision: 'a'.repeat(24),
     environment: 'dev',
     jobs: [],
   }
@@ -52,7 +54,15 @@ beforeEach(() => {
   )
   mode.setMode('full')
   host = new McpToolHost(mode)
-  service = { profileSnapshot: () => snapshot, request } as unknown as ModalComputeService
+  service = {
+    profileSnapshot: (name: string) => ({ ...snapshot, profile: name }),
+    prepareMutation: async (name: string) => ({
+      snapshot: { ...snapshot, profile: name },
+      directory: 'original',
+    }),
+    resolveProfile: async () => snapshot.config.defaultProfile ?? profile,
+    request,
+  } as unknown as ModalComputeService
   host.registerModule(modalComputeModule(() => service))
 })
 afterEach(() => host.stop())
@@ -95,7 +105,7 @@ it.each(['codex', 'claude-code', 'opencode', 'agy'] as const)(
       expect(tools.map((tool) => tool.name)).toEqual(names)
       expect(JSON.stringify(tools)).not.toContain('workspaceId')
       expect(tools.find((t) => t.name === 'modal_run_job')?.inputSchema.required).toEqual(
-        expect.arrayContaining(['profile', 'script', 'gpu', 'minutes', 'output']),
+        expect.arrayContaining(['script', 'gpu', 'output']),
       )
       request.mockClear()
       const quote = await call(token, 'modal_estimate', { gpu: 'T4', minutes: 5 })
@@ -112,14 +122,26 @@ it.each(['codex', 'claude-code', 'opencode', 'agy'] as const)(
       )
       expect(JSON.parse((await call(token, 'modal_run_job', job)).text).ok).toBe(true)
       expect(request).toHaveBeenLastCalledWith(
-        { action: 'run', ...job },
+        {
+          action: 'run',
+          ...job,
+          expectedGuardrail: snapshot.config.guardrail,
+          budgetUsd: 1,
+          accountRevision: snapshot.accountRevision,
+        },
         rootPath,
         expect.any(AbortSignal),
+        { directory: 'original', implicit: false },
       )
       for (const action of ['stop', 'fetch', 'clean']) {
         const args = { profile, action, id }
         expect((await call(token, 'modal_job_manage', args)).error).toBeFalsy()
-        expect(request).toHaveBeenLastCalledWith(args, rootPath, expect.any(AbortSignal))
+        expect(request).toHaveBeenLastCalledWith(
+          { ...args, accountRevision: snapshot.accountRevision },
+          rootPath,
+          expect.any(AbortSignal),
+          { directory: 'original', implicit: false },
+        )
       }
       expect(request).toHaveBeenCalledTimes(5)
       expect(confirm).not.toHaveBeenCalled()
@@ -338,11 +360,14 @@ it('uses the shared service to isolate jobs by project and verified profile with
     const submit = async (extra: object) =>
       JSON.parse((await call(original, 'modal_run_job', { ...args, ...extra })).text)
     expect((await submit({ uploads: ['link.txt'] })).ok).toBe(false)
-    expect((await submit({ budgetUsd: 0.01 })).ok).toBe(false)
-    const result = await submit({})
+    expect((await call(original, 'modal_run_job', { ...args, budgetUsd: 0.01 })).text).toContain(
+      '超过本次预算',
+    )
+    expect(JSON.parse((await call(original, 'modal_status')).text).snapshot.profile).toBe(profile)
+    const result = await submit({ profile: undefined, minutes: undefined })
     expect(result.ok).toBe(true)
     const [record] = result.snapshot.jobs
-    expect(record.status).toBe('running')
+    expect(record).toMatchObject({ profile, minutes: 15, budgetUsd: 1, status: 'running' })
     expect(record.workspaceId).toBeUndefined()
     const count = bridge.mock.calls.length
     const read = issue({
@@ -386,6 +411,16 @@ it('uses the shared service to isolate jobs by project and verified profile with
       })
       expect(JSON.parse(attempt.text)).toMatchObject({ ok: false, snapshot: { jobs: [] } })
     }
+    await local.request({ action: 'setDefault', profile: 'team' })
+    expect(JSON.parse((await call(read, 'modal_status')).text).snapshot).toMatchObject({
+      profile: 'team',
+      jobs: [],
+    })
+    const denied = await call(original, 'modal_job_manage', { action: 'stop', id: record.id })
+    expect(JSON.parse(denied.text)).toMatchObject({
+      ok: false,
+      snapshot: { profile: 'team', jobs: [] },
+    })
     expect(bridge.mock.calls.filter(([input]) => input.action === 'run')).toHaveLength(1)
     expect(bridge.mock.calls.some(([input]) => input.action === 'stop')).toBe(false)
     expect(confirm).not.toHaveBeenCalled()
@@ -396,5 +431,109 @@ it('uses the shared service to isolate jobs by project and verified profile with
       await rm(dir, { recursive: true, force: true })
       await expect(stat(dir)).rejects.toMatchObject({ code: 'ENOENT' })
     }
+  }
+})
+
+it('fills omitted profile and limits from main, never accepts model-provided approval metadata', async () => {
+  snapshot.config = {
+    defaultProfile: 'team',
+    guardrail: { maxMinutes: 7, defaultBudgetUsd: 0.3, spendLimitConfirmed: true },
+  }
+  const token = issue()
+  const input = { script: 'train.py', gpu: 'T4', output: 'result' }
+  expect((await call(token, 'modal_run_job', input)).error).toBeFalsy()
+  expect(request).toHaveBeenLastCalledWith(
+    expect.objectContaining({ profile: 'team', minutes: 7, budgetUsd: 0.3 }),
+    rootPath,
+    expect.any(AbortSignal),
+    { directory: 'original', implicit: true },
+  )
+  await call(token, 'modal_job_manage', { action: 'stop', id })
+  expect(request).toHaveBeenLastCalledWith(
+    expect.objectContaining({ profile: 'team', action: 'stop' }),
+    rootPath,
+    expect.any(AbortSignal),
+    { directory: 'original', implicit: true },
+  )
+  expect(
+    (await call(token, 'modal_run_job', { ...input, expectedGuardrail: snapshot.config.guardrail }))
+      .error,
+  ).toBe(true)
+  expect((await call(token, 'modal_run_job', { ...input, gpu: 'A100-80GB' })).text).toContain(
+    '超过本次预算',
+  )
+  expect(request).toHaveBeenCalledTimes(2)
+})
+
+it.each([{ minutes: 16 }, { budgetUsd: 2 }])(
+  'requires one explicit host decision for an exception %j',
+  async (extra) => {
+    const input = { ...job, ...extra }
+    const full = issue()
+    expect((await call(full, 'modal_run_job', input)).text).toContain('超出默认护栏')
+    expect(request).not.toHaveBeenCalled()
+    for (const permissionMode of ['strict', 'auto'] as const) {
+      const token = issue({ permissionMode })
+      request.mockClear()
+      confirm.mockClear()
+      confirm.mockReturnValueOnce(false)
+      expect((await call(token, 'modal_run_job', input)).error).toBe(true)
+      expect(request).not.toHaveBeenCalled()
+      const card = parseAgentConfirmationRequest(confirm.mock.calls[0][0])
+      expect(card?.summary[0].label).toBe('超出默认护栏')
+      expect(card?.allowAlways).toBe(false)
+      expect((await call(token, 'modal_run_job', input)).error).toBeFalsy()
+      expect(request).toHaveBeenCalledOnce()
+      expect(confirm).toHaveBeenCalledTimes(2)
+    }
+  },
+)
+
+it('does not retarget an implicit profile while approval is pending', async () => {
+  confirm.mockImplementationOnce(() => {
+    snapshot.config.defaultProfile = 'team'
+    return true
+  })
+  const result = await call(issue({ permissionMode: 'strict' }), 'modal_run_job', {
+    ...job,
+    profile: undefined,
+  })
+  expect(result.text).toContain('默认计费工作区已变化')
+  expect(request).not.toHaveBeenCalled()
+})
+
+it('binds even a cold first approval to the verified account and refuses a same-name CLI change', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'modal-first-approval-'))
+  let owner = 'first'
+  const bridge = vi.fn(async (input: Record<string, unknown>) => {
+    if (input.action === 'profiles') return { profiles: [profile], profile }
+    if (input.action === 'probe') return { account: 'workspace', owner, environment: 'main' }
+    if (input.action === 'run') return { sandboxId: 'sb-1' }
+    throw Error('unexpected')
+  })
+  const local = new ModalComputeService(join(dir, 'state'), () => {}, bridge)
+  try {
+    const path = await realpath(dir)
+    await writeFile(join(path, 'train.py'), 'print(42)')
+    service = local
+    const token = issue({
+      permissionMode: 'strict',
+      trustedWorkspace: { kind: 'local', workspaceKey: path, rootPath: path },
+    })
+    confirm.mockImplementationOnce(() => {
+      owner = 'different'
+      return true
+    })
+    const result = await call(token, 'modal_run_job', {
+      script: 'train.py',
+      gpu: 'T4',
+      output: 'out',
+    })
+    expect(confirm.mock.calls[0][0].summary?.[0].value).toContain('workspace · main')
+    expect(result.text).toContain('账号已变化')
+    expect(bridge.mock.calls.filter(([args]) => args.action === 'run')).toHaveLength(0)
+  } finally {
+    await local.stop()
+    await rm(dir, { recursive: true, force: true })
   }
 })

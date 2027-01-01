@@ -30,7 +30,7 @@ import type {
   CompanyAccountsUpdateSettingsInput,
 } from '../../shared/company-accounts/company-accounts-types'
 
-const DATABASE_VERSION = 1
+export const DATABASE_VERSION = 1
 const DEFAULT_CURRENCY = 'CNY'
 const MAX_IMPORT_FILE_BYTES = 50 * 1024 * 1024
 const MAX_IMPORT_BATCH_BYTES = 500 * 1024 * 1024

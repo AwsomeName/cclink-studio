@@ -30,7 +30,11 @@ import { gitBackupIpc } from '../../shared/ipc/git-backup'
 import { hardwareIpc } from '../../shared/ipc/hardware'
 import { projectOpsIpc } from '../../shared/ipc/project-ops'
 import { wechatIpc } from '../../shared/ipc/wechat'
-import { workspaceStateIpc } from '../../shared/ipc/workspace-state'
+import {
+  CONVERSATION_CHUNK_BYTES,
+  MAX_CONVERSATION_TRANSFER_BYTES,
+  workspaceStateIpc,
+} from '../../shared/ipc/workspace-state'
 import {
   cadIpcContracts,
   editorIpcContracts,
@@ -535,12 +539,26 @@ describe('IPC invoke contracts', () => {
     const { parseArgs } = workspaceStateIpcContracts.get
     const digest = 'ab'.repeat(32)
     const known = [['conversation-1', digest]]
-    expect(parseArgs(['/workspace', undefined])).toStrictEqual(['/workspace', undefined, undefined])
+    expect(parseArgs(['/workspace', undefined])).toStrictEqual([
+      '/workspace',
+      undefined,
+      undefined,
+      undefined,
+    ])
     expect(parseArgs(['/workspace', undefined, known])).toStrictEqual([
       '/workspace',
       undefined,
       known,
+      undefined,
     ])
+    const live = ['conversation-1']
+    expect(parseArgs(['/workspace', undefined, known, live])).toStrictEqual([
+      '/workspace',
+      undefined,
+      known,
+      live,
+    ])
+    expect(() => parseArgs(['/workspace', undefined, known, []])).toThrow()
 
     for (const invalid of [
       [['', digest]],
@@ -551,6 +569,24 @@ describe('IPC invoke contracts', () => {
     ]) {
       expect(() => parseArgs(['/workspace', undefined, invalid])).toThrow()
     }
+  })
+
+  it('accepts histories above 1 GiB only with bounded frames covering the complete upload', () => {
+    const { parseArgs } = workspaceStateIpcContracts.saveConversationChunk
+    const limit = MAX_CONVERSATION_TRANSFER_BYTES
+    const chunk = {
+      transferId: crypto.randomUUID(),
+      offset: 0,
+      totalBytes: limit + 64,
+      data: new Uint8Array(CONVERSATION_CHUNK_BYTES),
+    }
+    const parse = (frameBytes?: number[], offset = 0) =>
+      parseArgs([null, null, { ...chunk, frameBytes, offset }])
+    expect(() => parse([limit, 64])).not.toThrow()
+    expect(() => parse()).toThrow()
+    expect(() => parse([limit + 1, 63])).toThrow()
+    expect(() => parse([limit, 63])).toThrow()
+    expect(() => parse([limit, 64], CONVERSATION_CHUNK_BYTES)).toThrow()
   })
 
   it('binds every Agent and MCP definition to a bounded runtime parser', () => {

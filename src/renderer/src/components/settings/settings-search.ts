@@ -39,6 +39,7 @@ export interface SettingHit {
   provider?: ModelProvider
   service?: ConnectionServiceId
 }
+const driveAliases = ['google drive', '云盘', '其他服务连接', '素材与云服务']
 const SETTINGS_SEARCH_INDEX: SettingHit[] = [
   {
     sectionId: 'browser',
@@ -344,7 +345,7 @@ const SETTINGS_SEARCH_INDEX: SettingHit[] = [
   {
     sectionId: 'agent-capabilities',
     label: '下一句建议',
-    description: '在空输入框显示 Codex 或 Claude 给出的下一句建议。',
+    description: '在空输入框显示 Codex、Claude 或 agy 给出的下一句建议。',
     keywords: ['输入', '预测', '提示', '补全', 'suggestion', 'tab', 'enter', '回车'],
   },
   {
@@ -379,7 +380,7 @@ const SETTINGS_SEARCH_INDEX: SettingHit[] = [
     service: 'google-drive',
     label: 'Google Drive 云盘',
     description: '连接个人 Google Drive，核验全盘访问与容量。',
-    keywords: ['google drive', '云盘', '其他服务连接', '素材与云服务', 'oauth', 'colab'],
+    keywords: [...driveAliases, 'oauth', 'colab'],
   },
   {
     sectionId: 'connections',
@@ -506,7 +507,8 @@ const SETTINGS_SEARCH_INDEX: SettingHit[] = [
   {
     sectionId: 'connections',
     label: '素材与云服务',
-    description: '配置 Meshy、即梦、Pexels 与 Cloudflare 连接密钥。',
+    service: 'meshy',
+    description: '连接 Google Drive、Meshy、即梦、Pexels 与 Cloudflare。',
     keywords: ['credential', 'secret', 'token', 'key', '素材', '云服务', '其他服务连接'],
   },
   {
@@ -526,6 +528,8 @@ const SETTINGS_SEARCH_INDEX: SettingHit[] = [
 export function searchSettings(value: string): SettingHit[] {
   const query = value.trim().toLowerCase()
   if (!query) return SETTINGS_SEARCH_INDEX.filter((item) => item.key)
+  if (driveAliases.includes(query))
+    return SETTINGS_SEARCH_INDEX.filter((item) => item.service === 'google-drive')
   const rank = (item: SettingHit) => {
     if ([item.label, item.key].some((v) => v?.toLowerCase() === query)) return 0
     if ([item.label, ...item.keywords].some((v) => v.toLowerCase().includes(query))) return 1

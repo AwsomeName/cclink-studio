@@ -233,6 +233,16 @@ describe('text-only ACP runtime (agy)', () => {
     await backend.destroy()
   })
 
+  it('rejects an isolated tool_call_update even without a preceding tool_call', async () => {
+    const { backend, events } = await fakeBackend()
+    try {
+      await expect(backend.sendMessage('UPDATE', textOnly)).rejects.toThrow(/调用了工具/)
+      expect(events.some((e) => e.type === 'complete')).toBe(false)
+    } finally {
+      await backend.destroy()
+    }
+  })
+
   it('rejects permission requests and stops the turn', async () => {
     const { backend } = await fakeBackend()
     await expect(backend.sendMessage('WRITE', textOnly)).rejects.toThrow(/调用了工具（edit/)
@@ -316,6 +326,9 @@ lines.on('line', (line) => {
         ]
       } })
       return
+    }
+    if (text.includes('UPDATE')) {
+      update(sid, { sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed' })
     }
     if (text.includes('USAGE')) {
       update(sid, { sessionUpdate: 'usage_update', used: 16000, size: 200000 })

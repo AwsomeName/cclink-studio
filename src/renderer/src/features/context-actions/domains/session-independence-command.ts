@@ -1,10 +1,7 @@
 import type { Command } from '../../../stores/command-store'
 import { useUIStore } from '../../../stores/ui-store'
 import { captureActiveWorkspaceTarget } from '../../../stores/workspace-store'
-import {
-  revealSession,
-  useSessionGroupExpansion,
-} from '../../agent-conversations/session-group-view'
+import { useSessionGroupExpansion } from '../../agent-conversations/session-group-view'
 import type { LogicalSession } from '../../agent-conversations/session-groups'
 import { sessionPinKey } from '../../agent-conversations/session-pins'
 import type { CommandContext } from '../context-target'
@@ -41,11 +38,7 @@ export function sessionIndependenceCommands(
     const at = Date.now()
     const apply = (keys: string[], independent: boolean) => {
       useUIStore.getState().setIndependentSessions(keys, independent ? at : null)
-      if (!independent) {
-        const returned = current(context)
-        if (returned) revealSession(returned.session)
-      }
-      useSessionGroupExpansion.getState().markMoved(key)
+      useSessionGroupExpansion.getState().markMoved(keys[0]!)
     }
     apply(item.keys, promote)
     offerSessionUndo(

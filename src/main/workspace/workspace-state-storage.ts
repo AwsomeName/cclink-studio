@@ -1,3 +1,4 @@
+import { stripLiveTerminalRecord } from '../../shared/tab-workspace'
 import { updateCclinkStudioExcludeBlock } from '../git/cclink-studio-path-policy'
 import { copyFile, mkdir, readFile, rename, stat, writeFile } from 'fs/promises'
 import { dirname, join, resolve } from 'path'
@@ -12,6 +13,7 @@ import {
   type FileReadResult,
   PROJECT_FILE_VERSION,
   assertSupportedVersion,
+  isPlainObject,
   decodeCentralState,
   getOwnerStateFileName,
   normalizeSnapshot,
@@ -79,6 +81,14 @@ export function getProjectStateFilePath(workspacePath: string, ownerKey?: string
   )
 }
 
+// Other sections can trigger a rewrite of legacy tabs before the renderer saves them again.
+function snapshotForStorage(snapshot: WorkspaceStateSnapshot): WorkspaceStateSnapshot {
+  const section = snapshot.sections.tabs
+  if (!isPlainObject(section) || !Array.isArray(section.tabs)) return snapshot
+  const tabs = section.tabs.map((tab) => (isPlainObject(tab) ? stripLiveTerminalRecord(tab) : tab))
+  return { ...snapshot, sections: { ...snapshot.sections, tabs: { ...section, tabs } } }
+}
+
 export async function writeProjectSnapshot(
   workspacePath: string,
   ownerKey: string | null | undefined,
@@ -91,7 +101,7 @@ export async function writeProjectSnapshot(
   const payload: ProjectWorkspaceStateFile = {
     version: PROJECT_FILE_VERSION,
     projectId,
-    snapshot: normalizeSnapshot(snapshot, ownerKey, workspacePath),
+    snapshot: snapshotForStorage(normalizeSnapshot(snapshot, ownerKey, workspacePath)),
   }
 
   await ensureProjectStateGitExclude(workspacePath)
@@ -213,6 +223,9 @@ export async function writeStateFile(
     await rename(backupTemp, backupFilePath)
   }
   await mkdir(dirname(stateFilePath), { recursive: true })
-  await writeFile(tempFilePath, JSON.stringify(state, null, 2), 'utf8')
+  const workspaces = Object.fromEntries(
+    Object.entries(state.workspaces).map(([id, snapshot]) => [id, snapshotForStorage(snapshot)]),
+  )
+  await writeFile(tempFilePath, JSON.stringify({ ...state, workspaces }, null, 2), 'utf8')
   await rename(tempFilePath, stateFilePath)
 }

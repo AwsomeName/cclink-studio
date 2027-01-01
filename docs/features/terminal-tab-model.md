@@ -26,7 +26,7 @@ Terminal 是当前工作空间里的高风险 Tab 类型，不是全局黑箱，
 - CCLink 远程工作空间打开对应 Agent 的远程 Terminal。CodexHost 仅在支持该能力的直连主机上提供[交互终端](../decisions/0091-codexhost-terminal.md)，Relay v2 和共享目录不可用。
 - Terminal 默认从当前工作空间路径启动。
 - Terminal 跟 Markdown、Browser、Android、Conversation 一样，是工作空间内的工作现场。
-- 活进程才叫可恢复；已退出或 App 重启后的 session 只能作为只读记录查看。
+- 后台进程可接回。已结束会话保留只读画面，点「继续」会创建新 Shell。
 
 它不应该成为：
 
@@ -34,6 +34,26 @@ Terminal 是当前工作空间里的高风险 Tab 类型，不是全局黑箱，
 - 没有权限确认的 Agent 执行通道。
 - 没有审计的后台任务系统。
 - 脱离 CCLink 远程工作空间和统一权限审计的通用网络 root shell。
+
+## 终端列表与 L1 续接
+
+左侧「终端」打开当前工作空间的列表。点「已打开」切换标签，点「后台运行」接回原进程。历史按更新时间倒序展示，每次显示 20 条，已被续接的来源折叠。点历史行只读查看画面和命令记录，点「继续」或只读页的「继续此终端」才启动新会话。「新建空白终端」跳过历史。远端不支持 PTY 时仍能查历史，列表提示原因并禁用新建和继续。
+
+- 新进程使用独立的会话和审计标识。默认从原始工作目录启动，符合 L2 条件时优先恢复上次目录。不会恢复 Shell 变量、运行中的命令或重跑消息代码块。CodexHost 只提供「另开终端」。
+- 应用退出前标记仍存活的会话，启动时清理崩溃遗留进程并标记已结束的记录。只有切到应用结束的普通本地项目 Shell 才自动续接，每个来源尝试一次。首次挂载时，若非空闲标签既没有恢复快照，也没有本次运行的输出投影，先按会话 ID 单独核对。记录已淘汰或核对失败时保留错误状态，禁止按旧 ID 启动。失败可手动继续。用户自行退出、SSH、ADB、Colab、CCLink 和消息代码块只手动继续。
+- 列表用 `listSessionSummaries`，打开时用 `readSession` 取单条快照。只读页优先用 `readHistory`，记录淘汰或当前段输出已清空时使用只读标签快照。主进程逐段校验工作空间和运行环境，最多读取 50 个会话、取最近 2 MiB 输出。读取超过 2 秒时提示失败并继续启动。
+- 画面只回放到 xterm。复位屏幕模式、写完历史分隔线后再启动。有最近目录时根据启动回执在同一行补充实际目录，然后才接入输入和新输出。Agent 挂载只允许读取当前会话的输出。清屏移除当前标签的历史引用，保留主进程中的关联。主进程单会话最多 1200 块，加载和结束时按 32 MiB 总预算清空最旧的终态输出，保留元数据。活跃输出本身超出预算时，等会话结束再清理。会话数量另有 300 条保留上限，优先保留活跃会话。
+
+## L2 本地 Shell Integration
+
+在 macOS、Linux 的普通本地 zsh 或 Bash 中，执行 `cd` 回到提示符后，侧栏会显示最后目录和最近命令。打开只读历史页可查看续接链最近 300 条命令。点「继续」或重启后激活可自动续接的标签，新进程优先从最近一次上报的绝对目录启动。目录已删除或变成文件时，回到工作空间根目录，分隔线显示「原目录已不存在，已回到 …」。新建空白终端仍从原始目录启动。
+
+- `runtime.cwd` 保持工作空间根目录。主进程沿已校验的来源链查找 `lastCwd`，读取历史时检查目录，启动时重新核对。只有启动参数 `startCwd` 影响新进程。旧记录缺少这些字段时沿用 L1。
+- zsh 在执行前上报命令，Bash 在下次提示符按历史编号上报。Bash 关闭历史、忽略命令或命令没有返回提示符时，记录可能不完整。Studio 不改 `HISTFILE`，↑ 和 Ctrl+R 仍使用用户原生历史。
+- 不从键盘输入猜测命令。前导空格命令和 `read -s` 的密码输入不进入结构化记录。常见密钥在写入命令记录前遮罩。终端回显、程序输出、原生历史仍可能包含敏感内容，避免直接在命令行输入密钥。
+- SSH、ADB、Colab、CCLink、CodexHost、指定程序和消息代码块不注入，代码块仍由 `submitCommand` 记录。Windows、其他 Shell、脚本准备失败或设置 `CCLINK_STUDIO_SHELL_INTEGRATION=0` 后启动 Studio 时，沿用原启动方式。
+
+实现边界见 [ADR 0112](../decisions/0112-terminal-shell-integration.md)。验证时可创建含空格、分号和中文的子目录，进入该目录运行 `pwd`，退出并点「继续」，核对分隔线和 `pwd`。再次退出，在外部删除该空目录后继续，核对回退提示和实际目录。
 
 ## 共享模型
 
@@ -48,6 +68,7 @@ interface TerminalTabRef {
   status: TerminalStatus
   closePolicy: TerminalClosePolicy
   sessionId?: string
+  resumedFromSessionId?: string
   processId?: string | number
   auditLogId?: string
 }
@@ -148,19 +169,7 @@ permissionPolicy
 
 ## 关闭策略
 
-关闭 Tab 不等于一定结束进程。
-
-| closePolicy         | 行为                                      | 适用场景             |
-| ------------------- | ----------------------------------------- | -------------------- |
-| `close-view`        | 只关闭视图，进程继续运行                  | 长任务               |
-| `terminate-process` | 显式终止时结束进程；关闭 Tab 仍只关闭视图 | 普通交互 shell 默认  |
-| `keep-running`      | 明确后台保留，并进入任务/会话列表         | 长任务或用户明确选择 |
-
-当前规则：
-
-- 关闭 Terminal Tab 不弹确认，默认只关闭视图。
-- `starting / running / blocked` 状态关闭 Tab 时，进程继续运行，session 标记为可恢复。
-- 终止本地 shell 必须走显式终止入口；终止会杀掉本机子进程。
+关闭空闲本地终端时结束进程。仍有命令运行或活动状态未确认时，用户可选择「结束并关闭」「留在后台」或「取消」。远端按协议及输入权确认终止或释放只读视图。结束会话不会删除历史。
 
 ## Session 状态机
 
@@ -210,13 +219,13 @@ idle
 - `exited / error` 是终态，不能恢复为 `running`。
 - 一个 Terminal session ID 只对应一次 PTY 生命周期；进入 `exited / error` 后不得再次用该
   session ID 启动 PTY。新进程必须创建新的 session ID，并由此生成新的远程 Terminal ID。
-- `exited / error` 状态在 Terminal 工具栏显示“重新启动 / 重试启动”；终态没有活跃进程，
+- `exited / error` 状态在 Terminal 工具栏显示「继续」（CodexHost 显示「另开终端」）；终态没有活跃进程，
   单击后直接创建新 session，不再对旧 session 发送终止请求或重复确认。
-- `running / blocked` 状态的“重启 Terminal”仍需确认并先终止活跃进程；`idle / starting`
+- `running / blocked` 状态的「重新启动」仍需确认并先终止活跃进程；`idle / starting`
   状态禁止重复重启，避免并发创建多个 PTY。
 - 同状态迁移允许，用于刷新 `processId / lastCommand / updatedAt` 等元信息。
 - `idle -> blocked -> idle` 只用于 shell 进程尚未启动前先请求命令确认。
-- 应用重启后，旧活跃进程降级为不可 attach 的只读记录。
+- 应用重启后，旧活跃进程降级为不可 attach 的记录。符合自动续接条件的标签激活时另建会话。
 
 ## 远程 PTY 断线与 Terminal ID 复用缺陷
 
@@ -230,7 +239,7 @@ adapter 会把 session ID、endpoint、workspace 和 path 确定性映射为同�
 - `TerminalSessionRegistry / TerminalSessionStore` 继续是 session 状态事实源。
 - 临时断线只能对仍存活的原 Terminal ID 执行 `attach`，不能创建第二个 PTY。
 - `exited / error` session 是只读终态；renderer 挂载、窗口重建和项目切换不得再次启动它。
-- 用户明确执行“重启 Terminal”时结束旧生命周期并创建新 session；新 session 才能 `open`。
+- 用户明确执行「重新启动」时结束旧生命周期并创建新 session；新 session 才能 `open`。
 - Agent tombstone 是防止迟到或重复请求误建 PTY 的安全边界，不通过删除 tombstone、放宽
   冲突或每次请求随机换 ID 来掩盖 Studio 生命周期错误。
 - 远程失败只降级当前 Terminal，不阻断本地工作区、编辑器、Agent、浏览器或本地 Terminal。
@@ -241,7 +250,7 @@ adapter 会把 session ID、endpoint、workspace 和 path 确定性映射为同�
 2. 短暂中断并恢复 IM transport，确认 Studio attach 原 PTY，命令和输出从断点继续。
 3. 让远端 PTY 确实退出或超过 lease，确认旧 Tab 保持 `exited / error` 且只读，不再发送
    `terminal_pty_open`，也不再出现 Terminal ID 冲突。
-4. 明确执行“重启 Terminal”，确认 Studio 创建新 session/Terminal ID 并成功得到新 shell；
+4. 明确执行「重新启动」，确认 Studio 创建新 session/Terminal ID 并成功得到新 shell；
    旧输出仍保留为审计记录。
 5. 对旧终态 Tab 执行窗口重建、项目切换和反复挂载，确认均不会复用旧 Terminal ID。
 
@@ -272,7 +281,7 @@ chatcc restart
 失败应按该主机的编译环境处理，Studio 不自动安装依赖或提升权限。
 
 真人验收：先在缺少依赖的远程主机打开 Terminal，确认报错和诊断都说明缺少独立依赖；
-安装后确认 doctor 输出 `terminal_workspace_pty: true`，重启 Agent，在 Studio 点“重试启动”，
+安装后确认 doctor 输出 `terminal_workspace_pty: true`，重启 Agent，在 Studio 点「继续」，
 运行 `pwd` 确认路径为远程工作空间，再运行交互命令确认输入、输出和 resize。当前变更只能
 证明原因传递与能力门禁的工程行为；上述远端安装及真实 Terminal 操作尚待现场验收。
 
@@ -363,7 +372,7 @@ Terminal 使用统一 execution error；CCLink adapter 额外保留脱敏、结�
 - 命令权限判定、确认服务、审计写入。
 - preload API：`window.cclinkStudio.terminal.*`。
 - Terminal Tab 受控命令输入和输出面板。
-- 终态 Terminal 工具栏一键重新启动，并与上下文菜单复用统一重启命令。
+- 终态 Terminal 工具栏、列表、历史页及上下文菜单共用续接流程。
 - 活跃 Terminal 关闭确认。
 - 设置页 Terminal 审计诊断。
 - 单元测试覆盖权限、确认、审计、session、orchestrator、本地 shell、PTY、IPC、renderer store 和 Tab 生命周期。

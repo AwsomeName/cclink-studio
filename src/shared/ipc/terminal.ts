@@ -45,7 +45,40 @@ export interface TerminalLifecycleAuditInput {
   closePolicy?: TerminalClosePolicy
 }
 
+export interface TerminalSessionSummary {
+  sessionId: string
+  runtime: TerminalRuntimeRef
+  status: TerminalStatus
+  attachable: boolean
+  createdAt: number
+  updatedAt: number
+  exitCode?: number
+  errorMessage?: string
+  lastCommand?: string
+  lastCwd?: string
+  resumedFromSessionId?: string
+  endedByApp?: true
+  fromCodeBlock: boolean
+}
+
+export interface TerminalHistory {
+  commandHistory?: TerminalSessionCommandRecord[]
+  segments: Array<{
+    sessionId: string
+    endedAt?: number
+    status: TerminalStatus
+    output: string
+  }>
+  truncated: boolean
+  lastCwd?: string
+  lastCwdExists?: boolean
+}
+
 export interface TerminalSessionSnapshot {
+  resumedFromSessionId?: string
+  endedByApp?: true
+  hasInput?: boolean
+  lastCwd?: string
   codeBlockSource?: TerminalCodeBlockSource
   sessionId: string
   runtime: TerminalRuntimeRef
@@ -157,6 +190,12 @@ export function parseTerminalExecutionEvent(value: unknown): TerminalExecutionEv
   if (!isBoundedString(event.sessionId, 256) || !Number.isFinite(event.timestamp)) return null
 
   switch (event.kind) {
+    case 'shell':
+      return (event.cwd !== undefined || event.command !== undefined) &&
+        (event.cwd === undefined || isBoundedString(event.cwd, 65536)) &&
+        (event.command === undefined || isBoundedString(event.command, 4000))
+        ? (value as TerminalExecutionEvent)
+        : null
     case 'started':
       return event.processId === undefined || ['string', 'number'].includes(typeof event.processId)
         ? (value as TerminalExecutionEvent)
@@ -200,6 +239,7 @@ export type TerminalAccessInput =
   | { action: 'clear'; sessionId: string }
 
 export interface TerminalPtyStartInput {
+  resumedFromSessionId?: string
   tabId?: string
   terminalSessionId: string
   runtime: TerminalRuntimeRef
@@ -217,6 +257,8 @@ export interface TerminalPtyResizeInput {
 }
 
 export interface TerminalPtyStartResult extends TerminalOperationResult {
+  launchCwd?: string
+  cwdMissing?: boolean
   processId?: string | number
 }
 
@@ -259,6 +301,9 @@ export interface TerminalApiContract {
   resizePty(input: TerminalPtyResizeInput): Promise<TerminalOperationResult>
   terminatePty(input: TerminalPtyCloseInput): Promise<TerminalOperationResult>
   inspectActivity(terminalSessionId: string): Promise<TerminalActivity>
+  listSessionSummaries(): Promise<TerminalSessionSummary[]>
+  readSession(input: { sessionId: string }): Promise<TerminalSessionSnapshot | null>
+  readHistory(input: { sessionId: string }): Promise<TerminalHistory>
   listSessions(): Promise<TerminalSessionSnapshot[]>
   listAuditEvents(filter?: TerminalAuditListFilter): Promise<TerminalAuditEvent[]>
   clearAuditSession(terminalSessionId: string): Promise<TerminalOperationResult>
@@ -295,6 +340,18 @@ export const terminalIpc = {
   ),
   inspectActivity: defineIpcCall<[terminalSessionId: string], TerminalActivity>(
     'terminal:inspectActivity',
+  ),
+  listSessionSummaries: defineIpcCall<[], TerminalSessionSummary[]>(
+    'terminal:listSessionSummaries',
+    'session',
+  ),
+  readSession: defineIpcCall<[input: { sessionId: string }], TerminalSessionSnapshot | null>(
+    'terminal:readSession',
+    'session',
+  ),
+  readHistory: defineIpcCall<[input: { sessionId: string }], TerminalHistory>(
+    'terminal:readHistory',
+    'session',
   ),
   listSessions: defineIpcCall<[], TerminalSessionSnapshot[]>('terminal:listSessions'),
   listAuditEvents: defineIpcCall<[filter?: TerminalAuditListFilter], TerminalAuditEvent[]>(

@@ -59,6 +59,7 @@ interface TerminalState {
   /** reset 用这一行替换已有输出（远端屏幕快照）。 */
   appendOutputLine: (line: Omit<TerminalOutputLine, 'id'>, reset?: boolean) => void
   appendExecutionEvent: (event: TerminalExecutionEvent) => void
+  restoreOutput: (sessionId: string, record: TerminalSessionSnapshot) => void
   clearOutput: (sessionId: string) => void
 }
 
@@ -122,6 +123,7 @@ export const useTerminalStore = create<TerminalState>((set) => ({
     }),
 
   appendExecutionEvent: (event) => {
+    if (event.kind === 'shell') return
     set((state) => {
       const current = state.accessBySessionId[event.sessionId]
       const next = projectTerminalAccess(current, event)
@@ -146,13 +148,28 @@ export const useTerminalStore = create<TerminalState>((set) => ({
         )
   },
 
+  restoreOutput: (sessionId, record) =>
+    set((state) => {
+      if (
+        sessionId !== record.sessionId ||
+        state.outputBySessionId[sessionId] ||
+        !record.outputBuffer
+      )
+        return state
+      const lines = record.outputBuffer.flatMap((line) =>
+        line.kind === 'input' ? [] : [{ ...line, kind: line.kind, sessionId }],
+      )
+      return { outputBySessionId: { ...state.outputBySessionId, [sessionId]: lines } }
+    }),
+
   clearOutput: (sessionId) => {
     void window.cclinkStudio.terminal.access({ action: 'clear', sessionId }).catch(() => {
       useToastStore.getState().show('终端读取范围未能同步清空，请移除会话中的终端挂载', 'error')
     })
     set((state) => {
       const next = { ...state.outputBySessionId }
-      delete next[sessionId]
+      // An explicit clear must suppress the Tab snapshot on the next mount.
+      next[sessionId] = []
       return { outputBySessionId: next }
     })
   },

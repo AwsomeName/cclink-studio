@@ -247,7 +247,10 @@ function createRuntime(
       directory = null
     }
   }
-  async function launch(profile = join(runDir, 'user-data'), { freerouting } = {}) {
+  async function launch(
+    profile = join(runDir, 'user-data'),
+    { freerouting, shell = '/bin/sh' } = {},
+  ) {
     assert.equal(dirname(profile), runDir)
     assert.match(basename(profile), /^user-data(?:-other-computer)?$/)
     await stopChild()
@@ -274,7 +277,7 @@ function createRuntime(
           env: {
             HOME: home,
             PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
-            SHELL: '/bin/sh',
+            SHELL: shell,
             LANG: 'en_US.UTF-8',
             GIT_CONFIG_NOSYSTEM: '1',
             GIT_CONFIG_GLOBAL: '/dev/null',

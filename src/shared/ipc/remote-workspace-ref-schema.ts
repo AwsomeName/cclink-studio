@@ -38,3 +38,16 @@ function isAbsoluteRemotePath(path: string): boolean {
   if (/^\\\\[^\\/]+\\[^\\/]+(?:\\.*)?$/u.test(path)) return !path.includes('/')
   return false
 }
+
+// Shared by renderer-facing product types and the main project read contracts.
+export const projectRefSchema = z.union([
+  z
+    .object({
+      kind: z.literal('local'),
+      path: boundedTextSchema(32768)
+        .min(1)
+        .refine((path) => path.startsWith('/') && !path.includes('\0')),
+    })
+    .strict(),
+  anyRemoteWorkspaceRefSchema,
+])

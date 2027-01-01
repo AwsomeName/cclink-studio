@@ -38,7 +38,7 @@ def redact(text):
     return re.sub(r"(?is)-----BEGIN [^-]*PRIVATE KEY-----.*", "[已隐藏]", text)
 
 
-def identity():
+def identity(probe=False):
     # Exactly the RPC used by Modal 1.7.1's 'modal token info'. Use its client
     # and event loop so that lookup and subsequent SDK actions share credentials.
     from modal._utils.async_utils import synchronizer
@@ -49,14 +49,26 @@ def identity():
     @synchronizer.create_blocking
     async def info():
         client = await _Client.from_env()
-        return await client._stub.TokenInfoGet(api_pb2.TokenInfoGetRequest())
+        token = await client._stub.TokenInfoGet(api_pb2.TokenInfoGetRequest())
+        visibility = {}
+        if probe:
+            # Only a boolean crosses the bridge. Member enumeration may be restricted.
+            try:
+                import asyncio
+                from google.protobuf.empty_pb2 import Empty
+                members = (await asyncio.wait_for(client._stub.WorkspaceMembersList(Empty()), 3)).members
+                if members:
+                    visibility["shared"] = len(members) > 1
+            except Exception:
+                pass
+        return token, visibility
 
-    token = info()
+    token, visibility = info()
     env = Environment.from_context().hydrate()
     require(token.workspace_id and token.workspace_name and token.token_id and env.name and env.object_id,
             "无法核实 Modal 工作区、环境或凭证，请检查本机配置")
-    return dict(account=token.workspace_name, environment=env.name,
-                owner=fingerprint(token.workspace_id, env.object_id, token.token_id))
+    return dict(account=redact(token.workspace_name), environment=redact(env.name) if probe else env.name,
+                owner=fingerprint(token.workspace_id, env.object_id, token.token_id), **visibility)
 
 
 def relative(name):
@@ -403,9 +415,9 @@ def dispatch(request):
     profiles = [p for p in config_profiles() if 0 < len(p) <= 128 and p.isprintable() and redact(p) == p]
     if request["action"] == "profiles":
         default = _config_active_profile()
-        return {"profiles": profiles, **({"profile": default} if default in profiles else {})}
+        return {"profiles": profiles, "version": modal.__version__, **({"profile": default} if default in profiles else {})}
     require(profile in profiles, "指定的 Modal 配置不存在，请刷新")
-    target = identity()
+    target = identity(request["action"] == "probe")
     if request["action"] == "probe":
         return target
     require(request.get("owner") == target["owner"], "工作区、环境或凭证已变化，请切回原配置")

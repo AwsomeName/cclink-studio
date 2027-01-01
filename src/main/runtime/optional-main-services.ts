@@ -208,6 +208,7 @@ async function bootstrapTerminalServices(runtime: CclinkStudioRuntimeState): Pro
     tempPath: app.getPath('temp'),
   })
   const localTerminalExecutionAdapter = new PtyExecutionAdapter({
+    userData: app.getPath('userData'),
     browserEnvironment: terminalBrowserEnvironment,
   })
   const remoteTerminalExecutionAdapter = runtime.cclinkRemoteService

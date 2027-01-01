@@ -188,3 +188,19 @@ describe('createTabCommands', () => {
     }
   })
 })
+
+it('desktop.newTab reuses the desktop while desktop.connectOther always opens an unbound form', async () => {
+  const local = localWorkspaceRef('/workspace/project')
+  useWorkspaceStore.setState({ activeWorkspaceRef: local })
+  useTabStore.setState({ tabs: [], activeTabId: null, tabScope: undefined })
+  const commands = createTabCommands()
+  const invoke = (id: string) => commands.find((command) => command.id === id)!.action()
+  await invoke('desktop.newTab')
+  const id = useTabStore.getState().activeTabId
+  await invoke('desktop.connectOther')
+  expect(useTabStore.getState().getActiveTab()?.desktopMode).toBe('vnc')
+  expect(useTabStore.getState().getActiveTab()?.desktopTarget).toBeUndefined()
+  await invoke('desktop.newTab')
+  expect(useTabStore.getState().activeTabId).toBe(id)
+  expect(useTabStore.getState().tabs).toHaveLength(2)
+})

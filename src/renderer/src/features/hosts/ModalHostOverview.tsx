@@ -7,9 +7,8 @@ import {
   type ModalSnapshot,
 } from '@shared/modal-compute'
 import { useToastStore } from '../../components/common/Toast'
-import { currentTabWorkspace } from '../../stores/tab-store'
-import { openDefaultBrowserTab } from '../web-resources/open-default-browser-tab'
-import { useHostProjects } from './host-entries'
+import { ModalSettings } from './ModalSettings'
+import { useHostProjects, type HostProject } from './host-entries'
 import { hostErrorText } from './hosts-store'
 import { ComputeJobs, ComputeMetrics, useTime, type ComputeActions } from './ComputeJobs'
 import { ModalTaskDialog, type ModalDraft } from './ModalTaskDialog'
@@ -18,8 +17,7 @@ import {
   modalSummary,
   needsCheck,
   pendingResult,
-  rememberModalTarget,
-  selectModalTarget,
+  restoreModalTarget,
   useModalSnapshot,
   useModalTarget,
   useModalView,
@@ -57,195 +55,156 @@ function JobStatus({ job, ready }: { job: ModalJob; ready: boolean }) {
   )
 }
 
-async function billing() {
-  const result = await openDefaultBrowserTab(currentTabWorkspace(), {
-    initialUrl: 'https://modal.com/settings/usage',
-    title: 'Modal 账单',
-  })
-  if (!result.tabId) throw Error(result.error ?? '未打开 Modal 账单')
-}
-
 export function ModalHostOverview({ busy, run }: ComputeActions) {
-  const projects = useHostProjects({ local: true }).filter(
-    (project) => project.open && project.ref.kind === 'local',
-  )
+  const projects = useHostProjects({ local: true }).filter((p) => p.open && p.ref.kind === 'local')
   const target = useModalTarget()
   const state = useModalSnapshot()
   const unavailable = useModalView((s) => s.unavailable)
-  const workspaceId = projects.find((p) => p.path === target.workspaceId)?.path
-  const onlyProject = projects.length === 1 ? projects[0].path : undefined
   const [checking, setChecking] = useState(false)
-  const [error, setError] = useState('')
   const [draft, setDraft] = useState<ModalDraft>()
   const [selected, setSelected] = useState<string>()
-  const profile = target.profile ?? state?.profile
-  const ready =
-    !!workspaceId && !!profile && !!state?.ready && state.profile === profile && !unavailable
+  const [filter, setFilter] = useState('')
+  const ready = !!state?.ready && !!state.profile
   const disabled = busy || checking
   useEffect(() => {
-    if (ready && workspaceId && profile) rememberModalTarget(workspaceId, profile)
-  }, [ready, workspaceId, profile])
-  useEffect(() => {
-    if (!target.workspaceId && onlyProject) selectModalTarget(onlyProject, target.profile)
-  }, [onlyProject, target])
-  useEffect(() => {
-    if (!workspaceId) {
-      setDraft(undefined)
-      setChecking(false)
-      return
-    }
     let alive = true
     setChecking(true)
-    setError('')
     setSelected(undefined)
+    setFilter('')
     void modal({
       action: 'refresh',
-      workspaceId,
-      profile: target.profile ?? useModalView.getState().snapshot?.profile,
+      profile: useModalView.getState().snapshot?.profile ?? target.profile,
     })
-      .catch((e) => {
-        if (alive) setError(hostErrorText(e))
-      })
+      .catch(() => {}) // snapshot carries the diagnostic, including CLI failures
       .finally(() => {
         if (alive) setChecking(false)
       })
     return () => {
       alive = false
     }
-  }, [target, workspaceId])
-
-  function change(path: string, nextProfile?: string) {
-    setDraft(undefined)
-    setError('')
-    selectModalTarget(path || undefined, nextProfile)
-  }
+  }, [target])
   function create(source?: ModalJob, cache?: string) {
-    if (!ready || !workspaceId || !profile || !state) return
+    if (!ready || !state?.profile) return
+    const last = restoreModalTarget().workspaceId
+    const workspaceId =
+      source?.workspaceId ??
+      projects.find((p) => p.path === last)?.path ??
+      (projects.length === 1 ? projects[0].path : '')
     setDraft({
       workspaceId,
-      profile,
+      profile: state.profile,
       account: state.account,
       accountRevision: state.accountRevision,
       environment: state.environment,
       source,
       cache,
+      guardrail: state.config.guardrail,
     })
   }
-  function refresh() {
-    setError('')
-    run(async () => {
-      try {
-        await modal({ action: 'refresh', workspaceId, profile })
-      } catch (e) {
-        setError(hostErrorText(e))
-      }
-    })
-  }
-  const message = unavailable || error || state?.diagnostic
+  const jobs = state?.jobs ?? []
+  const volumes = jobs.filter((j) => !j.cleaned && !j.unsubmitted)
+  const total = jobs.reduce(
+    (sum, j) => sum + (j.unsubmitted ? 0 : estimateModalGpu(j.gpu, j.minutes)),
+    0,
+  )
+  const version = state?.cliVersion ? ' · CLI v' + state.cliVersion : ''
   return (
     <>
       <header className="hosts-hero">
         <div>
           <h1>{MODAL_TITLE}</h1>
           <p className={ready ? 'hosts-ok' : 'hosts-warn'} role="status">
-            {!workspaceId
-              ? '请选择本地项目'
-              : checking
-                ? '正在核实工作区与任务…'
-                : ready
-                  ? '● 已验证'
-                  : '工作区待核实'}
-            {workspaceId && state?.account && ' · ' + state.account}
-            {workspaceId && state?.environment && ' · ' + state.environment}
+            {checking
+              ? '正在核实工作区与任务…'
+              : ready
+                ? '● 已就绪 · ' +
+                  state.account +
+                  ' · ' +
+                  state.environment +
+                  version +
+                  (state.shared === true
+                    ? ' · 共享工作区'
+                    : state.shared === false
+                      ? ' · 个人工作区'
+                      : '')
+                : state?.cliInstalled === false
+                  ? '● 未检测到 Modal CLI'
+                  : state?.cliInstalled
+                    ? '请登录或指定默认计费工作区' + version
+                    : '工作区待核实'}
           </p>
         </div>
         <div className="hosts-buttons">
           <button
             className="hosts-btn primary"
-            disabled={!ready || disabled}
+            disabled={!ready || disabled || !!state.configWarning}
             onClick={() => create()}
           >
             ＋ 新建任务
           </button>
-          <button className="hosts-btn" disabled={!workspaceId || disabled} onClick={refresh}>
+          <button
+            className="hosts-btn"
+            disabled={disabled}
+            onClick={() => run(() => modal({ action: 'refresh', profile: state?.profile }))}
+          >
             重新检测
           </button>
         </div>
       </header>
-      <section className="hosts-card">
-        <div className="hosts-form">
-          <label>
-            本地项目
-            <select
-              value={workspaceId ?? ''}
-              disabled={busy || !projects.length}
-              onChange={(e) => change(e.target.value, profile)}
-            >
-              <option value="" disabled>
-                请选择已打开的本地项目
-              </option>
-              {projects.map((p) => (
-                <option key={p.path} value={p.path}>
-                  {p.name} · {p.path}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            计费工作区（Modal CLI 配置）
-            <select
-              value={profile ?? ''}
-              disabled={!workspaceId || busy || !state?.profiles.length}
-              onChange={(e) => change(workspaceId!, e.target.value)}
-            >
-              {!state?.profiles.includes(profile ?? '') && (
-                <option disabled value={profile ?? ''}>
-                  {profile || '待验证'}
-                </option>
-              )}
-              {state?.profiles.map((name) => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-        {!workspaceId && (
-          <p className="hosts-muted">
-            {target.workspaceId
-              ? '请重新打开原项目或选择其他本地项目。'
-              : '先打开并选择本地项目，再核对计费工作区。'}
-          </p>
-        )}
-        {workspaceId && message && (
-          <p role="alert" className="hosts-error">
-            {message}
-          </p>
-        )}
-        <div className="colab-row">
-          <small className="hosts-muted">
-            套餐赠额和已确认用量未知，费用以平台账单为准。
-            <br />
-            个人和共享工作区均使用本机配置。接受邀请并配置后，请重新检测。共享成员可能访问上传的数据。
-          </small>
-          <button className="hosts-link" disabled={disabled} onClick={() => run(billing)}>
-            查看 Modal 账单
-          </button>
-        </div>
-      </section>
-      {workspaceId && state && (ready || !!state.jobs.length) && (
+      {state?.configWarning && (
+        <p className="hosts-warn" role="alert">
+          {state.configWarning}
+        </p>
+      )}
+      {(unavailable || state?.diagnostic) && (
+        <p className="hosts-error" role="alert">
+          {unavailable || state?.diagnostic}
+        </p>
+      )}
+      {state && state.cliInstalled !== undefined && (
+        <ModalSettings state={state} run={run} busy={disabled} />
+      )}
+      <ComputeMetrics
+        values={{
+          '活跃 GPU 任务':
+            ready && !jobs.some(needsCheck) ? jobs.filter((j) => !j.released).length : '待核实',
+          待取回结果: state?.profile ? jobs.filter(pendingResult).length : '—',
+          云端持久化卷: state?.profile ? volumes.length + ' 项' : '—',
+          本机估算累计: state?.profile ? '$' + total.toFixed(2) : '—',
+        }}
+        hints={{
+          '活跃 GPU 任务': '跨全部本地项目',
+          待取回结果: '重试取回不会重开 GPU',
+          云端持久化卷: '未清理卷可能产生存储费',
+          本机估算累计: '仅估算 GPU · 余额以平台账单为准',
+        }}
+      />
+      {state && (ready || jobs.length > 0) && (
         <ModalTasks
-          {...{ state, workspaceId, ready, run, create, selected, setSelected }}
+          {...{
+            state,
+            projects,
+            ready,
+            run,
+            create,
+            selected,
+            setSelected,
+            filter,
+            setFilter,
+            volumes,
+          }}
           busy={disabled}
         />
       )}
-      {draft && draft.workspaceId === workspaceId && state && (
+      {draft && state && (
         <ModalTaskDialog
-          {...{ draft, state, busy, run }}
+          {...{ draft, state, projects, busy, run }}
           close={(id) => {
             setDraft(undefined)
-            if (id) setSelected(id)
+            if (id) {
+              setSelected(id)
+              setFilter('')
+            }
           }}
         />
       )}
@@ -255,25 +214,38 @@ export function ModalHostOverview({ busy, run }: ComputeActions) {
 
 function ModalTasks({
   state,
-  workspaceId,
+  projects,
   ready,
   busy,
   run,
   create,
   selected,
   setSelected,
+  filter,
+  setFilter,
+  volumes,
 }: ComputeActions & {
   state: ModalSnapshot
-  workspaceId: string
+  projects: HostProject[]
   ready: boolean
-  create: (source?: ModalJob, cache?: string) => void
+  create: (source: ModalJob, cache?: string) => void
   selected?: string
   setSelected: (id: string) => void
+  filter: string
+  setFilter: (path: string) => void
+  volumes: ModalJob[]
 }) {
   const { jobs } = state
-  const job = jobs.find((j) => j.id === selected) ?? jobs[0]
-  const now = useTime(ready && jobs.some((j) => j.status === 'running'))
-  const volumes = jobs.filter((j) => !j.cleaned && !j.unsubmitted)
+  const paths = new Set([
+    ...projects.map((p) => p.path),
+    ...jobs.map((j) => j.workspaceId).filter((p): p is string => !!p),
+  ])
+  const open = (path?: string) => projects.some((p) => p.path === path)
+  const projectName = (path?: string) => path?.split('/').at(-1) || path || '未知项目'
+  const activeFilter = paths.has(filter) ? filter : ''
+  const filtered = jobs.filter((j) => !activeFilter || j.workspaceId === activeFilter)
+  const job = filtered.find((j) => j.id === selected) ?? filtered[0]
+  const now = useTime(ready && filtered.some((j) => j.status === 'running'))
   const blocked = busy || !ready
   const [pending, setPending] = useState<string>()
   async function operate(action: 'stop' | 'fetch' | 'clean', item: ModalJob) {
@@ -286,7 +258,7 @@ function ModalTasks({
         detail: [
           state.account,
           item.profile,
-          workspaceId,
+          item.workspaceId,
           item.script,
           item.id,
           '清理后无法从此卷恢复，已取回的本地结果会保留。',
@@ -317,38 +289,59 @@ function ModalTasks({
     }
     setPending(item.id + ' · ' + label[action])
     try {
-      await modal({ action, workspaceId, profile: item.profile, id: item.id })
+      await modal({
+        action,
+        profile: item.profile,
+        id: item.id,
+        accountRevision: state.accountRevision,
+      })
     } finally {
       setPending(undefined)
     }
   }
   return (
     <>
-      <ComputeMetrics
-        values={{
-          活跃任务:
-            ready && !jobs.some(needsCheck) ? jobs.filter((j) => !j.released).length : '待核实',
-          剩余额度: '未知',
-          待取回结果: jobs.filter(pendingResult).length,
-          持久化缓存: volumes.filter((j) => j.cacheReady).length + ' 项',
-        }}
-      />
       <section className="hosts-card colab-audit modal-jobs">
-        <h2>
-          GPU 短任务列表 <small>点击脚本查看详情和日志</small>
-        </h2>
+        <div className="colab-row">
+          <h2>
+            GPU 短任务列表 <small>点击脚本查看详情和日志</small>
+          </h2>
+          <select
+            aria-label="按所属项目筛选"
+            value={activeFilter}
+            onChange={(e) => setFilter(e.target.value)}
+          >
+            <option value="">全部本地项目（{jobs.length} 条）</option>
+            {[...paths].map((path) => (
+              <option key={path} value={path}>
+                {projectName(path)}
+                {open(path) ? '' : '（未打开）'} · {path}（
+                {jobs.filter((j) => j.workspaceId === path).length}）
+              </option>
+            ))}
+          </select>
+        </div>
         {pending && (
           <p role="status" className="hosts-warn">
             {pending}
           </p>
         )}
         <ComputeJobs
-          jobs={jobs}
+          jobs={filtered}
+          project={(j) => (
+            <span title={j.workspaceId}>
+              {projectName(j.workspaceId)}
+              <br />
+              <small className={open(j.workspaceId) ? 'hosts-ok' : 'hosts-warn'}>
+                {open(j.workspaceId) ? '已打开' : '未打开'}
+              </small>
+            </span>
+          )}
           now={ready ? now : undefined}
-          column="GPU 估算"
+          column="GPU 与估算"
           value={(j) => (
             <>
-              ${estimateModalGpu(j.gpu, j.minutes).toFixed(4)}
+              {j.gpu} · ${estimateModalGpu(j.gpu, j.minutes).toFixed(4)}
               <br />
               最长 {j.minutes} 分钟
             </>
@@ -376,24 +369,35 @@ function ModalTasks({
                 {job.released && pendingResult(job) && (
                   <button
                     className="hosts-btn primary"
-                    disabled={blocked}
+                    disabled={blocked || !open(job.workspaceId)}
                     onClick={() => run(() => operate('fetch', job))}
                   >
-                    {job.error ? '重试取回' : '取回结果'}
+                    {!open(job.workspaceId)
+                      ? '打开原项目后取回'
+                      : job.error
+                        ? '重试取回'
+                        : '取回结果到项目'}
                   </button>
                 )}
-                {job.released && !job.fetched && !pendingResult(job) && (
+                {job.released && (
                   <button
                     className="hosts-btn"
-                    disabled={blocked}
+                    disabled={blocked || !!state.configWarning || !open(job.workspaceId)}
                     onClick={() => create(job, job.cacheReady && !job.cleaned ? job.id : undefined)}
                   >
-                    {job.cacheReady && !job.cleaned ? '复用缓存重跑' : '从头重跑'}
+                    {job.cacheReady && !job.cleaned ? '复用缓存重跑' : '再次运行'}
                   </button>
                 )}
               </div>
             </div>
+            {!open(job.workspaceId) && (
+              <p className="hosts-warn">请先打开原项目再取回或重跑，取回结果不会重跑 GPU。</p>
+            )}
             <dl>
+              <div>
+                <dt>所属本地项目</dt>
+                <dd>{job.workspaceId}</dd>
+              </div>
               <div>
                 <dt>计费工作区 · 环境</dt>
                 <dd>
@@ -443,7 +447,12 @@ function ModalTasks({
           return (
             <div className="colab-row colab-instance" key={item.id}>
               <div>
-                <b>{item.script}</b> · {item.cacheReady ? '缓存可用' : statusText[item.status]}
+                <b>{item.script}</b> ·{' '}
+                <span title={item.workspaceId}>
+                  {projectName(item.workspaceId)}
+                  {!open(item.workspaceId) && '（未打开）'}
+                </span>{' '}
+                · {item.cacheReady ? '缓存可用' : statusText[item.status]}
                 <br />
                 <small className="hosts-muted">
                   {item.id} {lock}
@@ -452,8 +461,9 @@ function ModalTasks({
               {item.cacheReady && item.released && (
                 <button
                   className="hosts-btn"
-                  disabled={blocked}
-                  onClick={() => create(undefined, item.id)}
+                  disabled={blocked || !!state.configWarning || !open(item.workspaceId)}
+                  title={!open(item.workspaceId) ? '请先打开原项目' : undefined}
+                  onClick={() => create(item, item.id)}
                 >
                   复用至新任务
                 </button>
@@ -463,7 +473,7 @@ function ModalTasks({
                 disabled={blocked || !!lock}
                 onClick={() => run(() => operate('clean', item))}
               >
-                清理
+                清理卷
               </button>
             </div>
           )

@@ -1,5 +1,5 @@
 import type { DiagnosticLogSnapshot } from '@shared/diagnostics'
-import { sanitizeDiagnosticText } from '@shared/diagnostics'
+import { formatRecentDiagnosticEntries, sanitizeDiagnosticText } from '@shared/diagnostics'
 import { APP_VERSION } from '../../app-metadata'
 import { GIT_SYNC_DIAGNOSTIC_TITLE, collectGitSyncDiagnostic } from './git-sync-diagnostic-report'
 import { collectCodexDiagnostic } from './codex-diagnostic-report'
@@ -25,7 +25,6 @@ interface DiagnosticSection {
 }
 
 const MAX_SECTION_LENGTH = 100_000
-const MAX_LOG_ENTRIES = 100
 
 export async function collectUnifiedDiagnosticReport(
   input: UnifiedDiagnosticReportInput,
@@ -155,11 +154,7 @@ function formatLogSnapshot(snapshot: DiagnosticLogSnapshot): string {
     lines.push('- 暂无日志')
     return lines.join('\n')
   }
-  for (const entry of snapshot.entries.slice(-MAX_LOG_ENTRIES)) {
-    lines.push(
-      `- ${entry.timestamp} · ${entry.level} · ${entry.source} · ${entry.message.replace(/\s+/g, ' ')}`,
-    )
-  }
+  lines.push(...formatRecentDiagnosticEntries(snapshot.entries, snapshot.capturedAt))
   return lines.join('\n')
 }
 

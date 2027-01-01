@@ -1,4 +1,4 @@
-import { remoteScopes, remoteTitle } from '../promotion/remote-binding'
+import { remoteScopes, remoteTitle } from '../remote-session/project-session-bindings'
 import {
   CODEXHOST_HARNESS_LABEL,
   type CodexHostLinkState,

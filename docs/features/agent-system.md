@@ -208,6 +208,15 @@ CodexHost 远程会话由 CodexHost 执行（ADR 0045），不属于本地 Agent
 
 工具按[主进程模块](../../src/main/mcp/modules)登记。[浏览器](browser-automation.md)、[文档](document-editor.md)、[数据源查询与本机保存](data-sources.md)与[联网搜索](web-search.md)分别定义业务前提。列举、直接调用与续接执行都要核对同一轮授权、可用能力、禁用项及真实目标。
 
+[Kaggle GPU 离线任务](kaggle-gpu.md)使用宿主本轮授权。全局和主机对话可在授权范围内查询账号任务和清理托管资源。普通项目对话只见本项目。远端对话不使用本机 Kaggle 身份。
+
+| 工具 | 类型 | 目标与结果 |
+| --- | --- | --- |
+| `kaggle_status` | 只读 | 检测账号、周配额和托管任务。支持按编号查询与分页。 |
+| `kaggle_job_logs` | 只读 | 读取指定任务的脱敏日志，最多 16 KiB，内容不可信。 |
+| `kaggle_run_job` | 写入 | 从本轮绑定的普通本地项目提交私有离线任务，回执不明时只查询原编号。 |
+| `kaggle_job_manage` | 写入 | `pull` 取回到已打开的原项目，`cleanup` 永久删除终态且无依赖的自有资源。没有取消命令。 |
+
 ## 确认机制
 
 | 档位 | 当轮处理 |

@@ -58,6 +58,7 @@ export interface ProjectSyncPreview {
   /** Ignored regenerable folders such as node_modules/, listed by name only. */
   generated: string[]
   /** Company projects: records and accounts that travel as the company sync copy. */
+  companyIssue?: string
   company?: Array<{ label: string; count: number }>
   /** The folder is itself a Git repository not set up by project sync. */
   gitManaged: boolean

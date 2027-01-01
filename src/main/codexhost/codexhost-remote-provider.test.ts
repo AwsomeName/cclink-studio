@@ -137,6 +137,7 @@ describe('CodexHostRemoteProvider', () => {
       success: false,
       remoteError: { code: 'REMOTE_FILE_NOT_FOUND' },
     })
+    await expect(files.stat(ref, '/w/proj/missing')).resolves.toBeNull()
     await expect(files.readDocumentAsset(ref, '/w/proj/missing', 1024)).resolves.toBeNull()
     client.workspaceFiles.mockRejectedValueOnce(new CodexHostError('timeout', 'timeout'))
     await expect(files.readDocumentAsset(ref, '/w/proj/missing', 1024)).rejects.toThrow('timeout')
@@ -498,6 +499,14 @@ describe('P2 workspace files', () => {
     })
     return { service: provider(extended, extra), client: extended }
   }
+  it('exposes only checked size and version without fetching bytes', async () => {
+    const { service, client } = setup(7)
+    expect(await service.stat(ref, '/w/proj/sample')).toEqual({ size: 7, version: 'v1' })
+    expect(client.readBytes).not.toHaveBeenCalled()
+    await expect(service.stat(ref, '/w/proj/../other')).rejects.toThrow()
+    client.workspaceFiles.mockRejectedValueOnce(new CodexHostError('timeout', 'timeout'))
+    await expect(service.stat(ref, '/w/proj/sample')).rejects.toThrow('timeout')
+  })
   it.each([
     { name: 'wrong.jpg', bytes: Buffer.from('89504e470d0a1a0a', 'hex'), kind: 'image' },
     {
@@ -610,7 +619,13 @@ describe('P2 workspace files', () => {
       content: Buffer.from('solid').toString('base64'),
       extension: '.stl',
     })
-    expect(convertStep).toHaveBeenCalledWith(step, 'frame.STEP')
+    expect(convertStep).toHaveBeenCalledWith(
+      step,
+      'frame.STEP',
+      expect.objectContaining({ path: 'frame.STEP' }),
+    )
+    expect(await ok.service.readDocumentAsset(ref, '/w/proj/frame.STEP', 1024)).toEqual(step)
+    expect(convertStep).toHaveBeenCalledTimes(1)
     const failing = vi.fn(async () => ({ ok: false as const, message: 'STEP/STP 预览未启用。' }))
     const bad = setup(step.length, step, '/w/proj/sample', { convertStep: failing })
     expect(await bad.service.preview(ref, '/w/proj/a.stp')).toMatchObject({

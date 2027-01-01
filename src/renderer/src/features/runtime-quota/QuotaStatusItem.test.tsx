@@ -428,6 +428,36 @@ describe('QuotaStatusItem & QuotaPopover interactions', () => {
     expect(host.run).not.toHaveBeenCalled()
   })
 
+  it('主机仅核验过连通、从未读过额度时显示未检查，并只自动读取一次', () => {
+    const show = (node: ComputeSlotNode, link: 'online' | 'checked' = 'online') => {
+      remote.hosts = [{ ...hostViews.quotaHost(node, undefined, NOW, 0, false), status: link }]
+      act(() => useRuntimeQuotaStore.setState({ board: makeBoard([node]) }))
+      renderItem()
+    }
+    const unread = makeNode('codexhost:a', [], { observedAt: null })
+    activate({
+      kind: 'remote',
+      transport: 'codexhost',
+      endpointId: 'a',
+      workspaceId: 'p',
+      path: '/p',
+    })
+    const { refreshIfStale } = useRuntimeQuotaStore.getState()
+    show(unread, 'checked')
+    expect(refreshIfStale).not.toHaveBeenCalled()
+    show(unread)
+    expect(quotaText()).toContain('未检查')
+    expect(quotaText()).not.toContain('暂无额度')
+    // Route verification keeps moving `probedAt`; that must not trigger more reads.
+    show({ ...unread, probedAt: NOW + 30_000 })
+    expect(refreshIfStale).toHaveBeenCalledExactlyOnceWith({ nodeId: 'codexhost:a' })
+    show(makeNode('codexhost:a', [makeRuntime('codex', 'Codex', [makeWindow(47)])]))
+    expect(quotaText()).toContain('47%')
+    show(makeNode('codexhost:a', []))
+    expect(quotaText()).toContain('暂无额度')
+    expect(refreshIfStale).toHaveBeenCalledTimes(1)
+  })
+
   it('在读取中打开详情，快照到达后原位显示该机且不自动探测', () => {
     activate({
       kind: 'remote',

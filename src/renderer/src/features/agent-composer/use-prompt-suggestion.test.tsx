@@ -148,6 +148,17 @@ it('receives suggestions for unmounted background runs registered via lifecycle 
   expect(host.textContent).toBe('后台建议')
 })
 
+it('does not relabel a cached preview when the actual runtime changes to agy', () => {
+  show({ ...turn, completed: false })
+  deliver()
+  act(() => syncPromptSuggestionRuntime('/a', 'c', 'one', 'agy'))
+  show({ ...turn, runtime: 'agy' })
+  expect(host.textContent).toBe('')
+  expect(localStorage.getItem('cclink.composer.suggestions.v1')).toBeNull()
+  deliver({ ...turn, runtime: 'agy' }, '新的建议')
+  expect(host.textContent).toBe('新的建议')
+})
+
 it('keeps registerPromptSuggestionTurn idempotent and never resets a dismissed slot', () => {
   act(() =>
     registerPromptSuggestionTurn({
@@ -294,7 +305,7 @@ it.each(['timeout', 'unavailable', 'empty', 'filtered', 'disabled', 'cancelled']
     await act(async () => agent.replies[0]({ status }))
     expect(host.textContent).toBe(
       status === 'timeout' || status === 'unavailable'
-        ? '建议生成失败，按 Enter 重试'
+        ? '建议生成失败，按 Tab 或 Enter 重试'
         : status === 'empty' || status === 'filtered'
           ? '暂无合适建议'
           : '',

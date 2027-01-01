@@ -1,9 +1,15 @@
+import { isEnoent } from './product-fs-guard'
+import { deadline, check } from '../../shared/project-remote-read'
 import { randomBytes } from 'node:crypto'
-import { lstat, readFile, realpath, stat } from 'node:fs/promises'
-import { extname, join, sep } from 'node:path'
+import type { ProjectFileSource } from './project-file-source'
+import { ProjectFileError } from '../../shared/project-file-error'
+import { extname } from 'node:path'
 
 export const PRODUCT_MOCKUP_SCHEME = 'studio-product-mockup'
 
+const MAX_ASSETS = 512
+const missing = (error: unknown) =>
+  isEnoent(error) || (error instanceof ProjectFileError && error.code === 'not-found')
 const MAX_ASSET_BYTES = 16 * 1024 * 1024
 const SHELL_ROUTE = '/__studio_frame__.html'
 
@@ -59,10 +65,16 @@ const BASE_HEADERS = {
   'Referrer-Policy': 'no-referrer',
 }
 
+type PinnedAsset = Buffer | null | 'too-large'
 interface GrantRecord {
   token: string
   ownerId: number
-  workspacePath: string
+  source: ProjectFileSource
+  binary: boolean
+  html?: Map<string, Buffer>
+  assets: Map<string, PinnedAsset>
+  retryAsset?: boolean
+  assetBytes: number
   isValid?: () => boolean
 }
 
@@ -162,32 +174,102 @@ function validateProductPathname(pathname: string): string[] | null {
 
 export class ProductMockupProtocol {
   private readonly byToken = new Map<string, GrantRecord>()
-  private readonly byOwner = new Map<number, GrantRecord>()
 
-  /** 为当前本地工作空间签发或复用只读效果图协议源。工作空间变更或窗口失效时自动吊销。 */
-  grant(ownerId: number, workspacePath: string, isValid?: () => boolean): string {
-    const existing = this.byOwner.get(ownerId)
-    if (existing && existing.workspacePath === workspacePath) {
-      existing.isValid = isValid
-      return `${PRODUCT_MOCKUP_SCHEME}://${existing.token}`
+  // Only the published frame may survive a scan. Recheck the bytes actually
+  // served to it, including dynamic imports not mentioned in the main HTML.
+  async unchanged(
+    ownerId: number,
+    origin: string,
+    source: ProjectFileSource,
+    binary: boolean,
+    html: Map<string, Buffer>,
+    input: AbortSignal,
+  ) {
+    const grant = this.byToken.get(new URL(origin).hostname)
+    if (
+      !grant ||
+      grant.ownerId !== ownerId ||
+      grant.source !== source ||
+      grant.binary !== binary ||
+      !grant.html ||
+      grant.html.size !== html.size ||
+      grant.isValid?.() === false
+    )
+      return false
+    for (const [path, bytes] of html) if (!grant.html.get(path)?.equals(bytes)) return false
+    const signal = source.scope(deadline(input))
+    const current = () => {
+      check(signal)
+      source.project.assertCurrent()
+      if (this.byToken.get(grant.token) !== grant || grant.isValid?.() === false)
+        throw new ProjectFileError('stale')
     }
-    this.revoke(ownerId)
+    // Iterate the live set so first loads completed during verification are
+    // covered too. Pins never mutate and their number is bounded per grant.
+    const compare = async (path: string, pinned: PinnedAsset) => {
+      let bytes: Buffer
+      try {
+        bytes = await source.readBytes(path, MAX_ASSET_BYTES, signal)
+      } catch (error) {
+        current()
+        if (missing(error)) return pinned === null
+        if (error instanceof ProjectFileError && error.code === 'too-large')
+          return pinned === 'too-large'
+        if (error instanceof ProjectFileError && error.code === 'denied')
+          this.byToken.delete(grant.token)
+        throw error
+      }
+      current()
+      return Buffer.isBuffer(pinned) && pinned.equals(bytes)
+    }
+    const batch: Promise<boolean>[] = []
+    let count = 0
+    for (const [path, pinned] of grant.assets) {
+      batch.push(compare(path, pinned))
+      count++
+      if (batch.length === 4 || count === grant.assets.size) {
+        const matches = await Promise.all(batch)
+        current()
+        if (!matches.every(Boolean)) return false
+        batch.length = 0
+      }
+    }
+    return !grant.retryAsset
+  }
+
+  /** A changed preview receives a new token until the renderer accepts it. */
+  grant(
+    ownerId: number,
+    source: ProjectFileSource,
+    isValid?: () => boolean,
+    binary = true,
+    html?: Map<string, Buffer>,
+    publishedOrigin?: string,
+  ): string {
+    this.revoke(ownerId, publishedOrigin)
     const token = randomBytes(16).toString('hex')
-    const record: GrantRecord = { token, ownerId, workspacePath, isValid }
-    this.byOwner.set(ownerId, record)
+    const record: GrantRecord = {
+      token,
+      ownerId,
+      source,
+      isValid,
+      binary,
+      html,
+      assets: new Map(),
+      assetBytes: 0,
+    }
     this.byToken.set(token, record)
     return `${PRODUCT_MOCKUP_SCHEME}://${token}`
   }
 
-  revoke(ownerId: number): void {
-    const existing = this.byOwner.get(ownerId)
-    if (!existing) return
-    this.byOwner.delete(ownerId)
-    this.byToken.delete(existing.token)
+  revoke(ownerId: number, keepOrigin?: string): void {
+    for (const [token, grant] of this.byToken) {
+      if (grant.ownerId === ownerId && keepOrigin !== `${PRODUCT_MOCKUP_SCHEME}://${token}`)
+        this.byToken.delete(token)
+    }
   }
 
   reset(): void {
-    this.byOwner.clear()
     this.byToken.clear()
   }
 
@@ -208,8 +290,16 @@ export class ProductMockupProtocol {
     if (!grant) {
       return new Response(null, { status: 404, headers: BASE_HEADERS })
     }
-    if (grant.isValid && !grant.isValid()) {
-      this.revoke(grant.ownerId)
+    const valid = () => {
+      try {
+        grant.source.project.assertCurrent()
+        return this.byToken.get(grant.token) === grant && (!grant.isValid || grant.isValid())
+      } catch {
+        return false
+      }
+    }
+    if (!valid()) {
+      this.byToken.delete(grant.token)
       return new Response(null, { status: 404, headers: BASE_HEADERS })
     }
 
@@ -236,35 +326,34 @@ export class ProductMockupProtocol {
       return new Response(null, { status: 403, headers: BASE_HEADERS })
     }
 
-    let workspaceReal: string
-    let productRootReal: string
-    let targetReal: string
+    const path = parts.join('/')
     try {
-      const productPath = join(grant.workspacePath, 'product')
-      const productLinkInfo = await lstat(productPath)
-      if (productLinkInfo.isSymbolicLink() || !productLinkInfo.isDirectory()) {
-        return new Response(null, { status: 403, headers: BASE_HEADERS })
-      }
-      workspaceReal = await realpath(grant.workspacePath)
-      productRootReal = await realpath(productPath)
-      if (productRootReal !== join(workspaceReal, 'product')) {
-        return new Response(null, { status: 403, headers: BASE_HEADERS })
-      }
-      targetReal = await realpath(join(grant.workspacePath, ...parts))
-    } catch {
-      return new Response(null, { status: 404, headers: BASE_HEADERS })
-    }
-    if (targetReal !== productRootReal && !targetReal.startsWith(productRootReal + sep)) {
-      return new Response(null, { status: 403, headers: BASE_HEADERS })
-    }
-
-    try {
-      const info = await stat(targetReal)
-      if (!info.isFile() || info.size > MAX_ASSET_BYTES) {
+      const ext = extname(path).toLowerCase()
+      if (!grant.binary && !['.html', '.htm', '.svg', '.css', '.js', '.mjs', '.json'].includes(ext))
+        return new Response('当前连接不支持读取图片', { status: 415, headers: BASE_HEADERS })
+      // The verified HTML set is closed. Dynamic dependencies cannot all be
+      // discovered statically. Pin each on first use for the life of the grant.
+      let bytes = grant.html?.get(path) ?? grant.assets.get(path)
+      if (bytes === 'too-large') return new Response(null, { status: 413, headers: BASE_HEADERS })
+      if (bytes === null || (!bytes && grant.html && (ext === '.html' || ext === '.htm')))
         return new Response(null, { status: 404, headers: BASE_HEADERS })
+      if (!bytes) {
+        const loaded = await grant.source.readBytes(path, MAX_ASSET_BYTES, request.signal)
+        if (!valid()) return new Response(null, { status: 404, headers: BASE_HEADERS })
+        bytes = grant.assets.get(path)
+        if (bytes === 'too-large') return new Response(null, { status: 413, headers: BASE_HEADERS })
+        if (bytes === null) return new Response(null, { status: 404, headers: BASE_HEADERS })
+        if (!bytes) {
+          if (
+            grant.assets.size >= MAX_ASSETS ||
+            grant.assetBytes + loaded.length > 64 * 1024 * 1024
+          )
+            return new Response(null, { status: 413, headers: BASE_HEADERS })
+          grant.assets.set(path, loaded)
+          grant.assetBytes += loaded.length
+          bytes = loaded
+        }
       }
-      const bytes = await readFile(targetReal)
-      const ext = extname(targetReal).toLowerCase()
       const contentType = MIME_BY_EXT[ext] ?? 'application/octet-stream'
       const headers: Record<string, string> = {
         ...BASE_HEADERS,
@@ -274,8 +363,17 @@ export class ProductMockupProtocol {
         headers['Content-Security-Policy'] = MOCKUP_CSP
       }
       return new Response(new Uint8Array(bytes), { status: 200, headers })
-    } catch {
-      return new Response(null, { status: 404, headers: BASE_HEADERS })
+    } catch (error) {
+      const code = error instanceof ProjectFileError ? error.code : undefined
+      if (valid() && !grant.assets.has(path) && grant.assets.size < MAX_ASSETS) {
+        if (missing(error)) grant.assets.set(path, null)
+        else if (code === 'too-large') grant.assets.set(path, 'too-large')
+        else if (code !== 'denied' && !request.signal.aborted) grant.retryAsset = true
+      }
+      return new Response(null, {
+        status: code === 'denied' ? 403 : code === 'too-large' ? 413 : 404,
+        headers: BASE_HEADERS,
+      })
     }
   }
 }

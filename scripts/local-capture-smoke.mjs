@@ -29,7 +29,7 @@ await withDesktopSmoke(async ({ s, launch }) => {
   await launcher.waitFor()
   assert.equal(await launcher.count(), 1)
   assert.equal(
-    await launcher.evaluate((el) => el.nextElementSibling.classList.contains('tab-strip-plus')),
+    await launcher.evaluate((el) => el.nextElementSibling.classList.contains('tab-more-button')),
     true,
   )
   const button = (name) => page.getByRole('button', { name, exact: true })

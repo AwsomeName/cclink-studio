@@ -363,19 +363,24 @@ token_secret = "as-shared"
         return api_pb2.TokenInfoGetResponse(token_id=config.get("token_id"),
                                              workspace_name="example", workspace_id="ws-unit")
     async def client():
-        return NS(_stub=NS(TokenInfoGet=token_info))
+        async def members(req):
+            return NS(members=["private-member", "second"] if config.get("environment") == "team" else ["one"])
+        return NS(_stub=NS(TokenInfoGet=token_info, WorkspaceMembersList=members))
     _Client.from_env = client
     Environment.from_context = lambda: NS(hydrate=lambda: NS(name=config.get("environment"), object_id="en-unit"))
 """
 
     def test_cli_profile_and_identity(self):
         initial = self.config.read_bytes()
-        self.assertEqual(self.call(dict(action="profiles")),
+        profiles = self.call(dict(action="profiles"))
+        self.assertRegex(profiles.pop("version"), r"^\d+\.")
+        self.assertEqual(profiles,
                          dict(profiles=["personal", "shared"], profile="personal"))
         probe = self.call(dict(action="probe", profile="shared"), self.transport)
-        self.assertEqual(probe, dict(account="example", environment="team",
+        self.assertEqual(probe, dict(account="example", environment="team", shared=True,
                                      owner=bridge.fingerprint("ws-unit", "en-unit", "ak-shared")))
         self.assertIn("error", self.call(dict(action="probe", profile="missing")))
+        self.assertFalse(self.call(dict(action="probe", profile="personal"), self.transport)["shared"])
         mismatch = self.call(dict(action="clean", id=JOB, profile="personal", owner=probe["owner"]), self.transport)
         self.assertIn("已变化", mismatch["error"])
         self.assertEqual(initial, self.config.read_bytes())

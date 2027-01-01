@@ -1,7 +1,15 @@
+import {
+  recordFullSave,
+  recordRejectedSave,
+  recordConversationTransfer,
+} from '../features/diagnostics/conversation-save-stats'
 import { conversationJsonParts } from '@shared/conversation-json'
 import {
   CONVERSATION_CHUNK_BYTES,
   CONVERSATION_IPC_BYTES,
+  MAX_CONVERSATION_FRAMES,
+  MAX_CONVERSATION_TRANSFER_BYTES,
+  MAX_CONVERSATION_TRANSFER_NODES,
   type WorkspaceStatePersistenceFailureCode,
   type WorkspaceStateSection,
   type WorkspaceStateSetSectionOptions,
@@ -14,8 +22,10 @@ import { create } from 'zustand'
 import { RENDERER_WORK_SECTION_SERIALIZE_PREFIX } from '@shared/runtime-lag'
 import { recordRendererWork } from '../features/diagnostics/renderer-work-stats'
 import {
-  buildConversationSaveBatches,
-  type AgentConversationSaveBatch,
+  planConversationSave,
+  MAX_CONVERSATION_SAVE_BATCH_NODES,
+  type ConversationTransfer,
+  conversationRevision,
   type ConversationSaveBatchLimits,
 } from '../features/agent-conversations/conversation-save-batches'
 import type { AgentConversationWorkspaceSnapshot } from '../features/agent-conversations/conversation-workspace-state'
@@ -316,11 +326,16 @@ export function persistWorkspaceSectionNow(
   }
 }
 
-function* encodeConversation(batch: AgentConversationSaveBatch): Generator<Uint8Array> {
+function* transferParts(transfer: ConversationTransfer) {
+  if (!transfer.frames) return yield* conversationJsonParts(transfer.batch)
+  for (const frame of transfer.frames) yield* conversationJsonParts(frame.value)
+}
+
+function* encodeConversation(transfer: ConversationTransfer): Generator<Uint8Array> {
   const encoder = new TextEncoder()
   let block = new Uint8Array(CONVERSATION_CHUNK_BYTES)
   let used = 0
-  for (const piece of conversationJsonParts(batch)) {
+  for (const piece of transferParts(transfer)) {
     const input = encoder.encode(piece)
     for (let i = 0; i < input.length; ) {
       const count = Math.min(input.length - i, block.length - used)
@@ -337,28 +352,66 @@ function* encodeConversation(batch: AgentConversationSaveBatch): Generator<Uint8
   if (used) yield block.slice(0, used)
 }
 
+const rejectedHistories = new WeakMap<
+  object,
+  {
+    bytes: number
+    nodes: number
+    result: WorkspaceStateSetSectionResult
+  }
+>()
+
 async function saveConversationBatch(
   request: SectionWriteRequest,
-  batch: AgentConversationSaveBatch,
+  transfer: ConversationTransfer,
   options?: WorkspaceStateSetSectionOptions,
 ): Promise<WorkspaceStateSetSectionResult> {
   const { workspaceKey, ownerKey, section } = request
   assertWorkspaceWritable(workspaceKey, ownerKey)
   const api = window.cclinkStudio.workspaceState
   const start = performance.now()
-  const conversations = Object.values(batch.conversations)
-  // Only a single indivisible message can exceed the ordinary batch budget.
-  let totalBytes = 0
-  if (conversations.length === 1 && conversations[0]?.messages.length === 1) {
-    const encoder = new TextEncoder()
-    for (const piece of conversationJsonParts(batch)) totalBytes += encoder.encode(piece).length
+  const { batch, count, nodes, bytes: totalBytes } = transfer
+  const frames = transfer.frames ?? [transfer]
+  const structureLimit =
+    frames.length > MAX_CONVERSATION_FRAMES ||
+    frames.some((frame) => frame.nodes > MAX_CONVERSATION_TRANSFER_NODES)
+  if (structureLimit || frames.some((frame) => frame.bytes > MAX_CONVERSATION_TRANSFER_BYTES)) {
+    return {
+      success: false,
+      rejectionReason: structureLimit ? 'structure' : 'size',
+      errorCode: 'agent_conversations_too_large',
+      error:
+        frames.length > MAX_CONVERSATION_FRAMES
+          ? '会话保存批次数超出上限，未写入磁盘'
+          : structureLimit
+            ? '单批会话超过 100 万节点，未写入磁盘'
+            : '单批会话超过 1 GiB，未写入磁盘',
+    }
   }
-  if (totalBytes <= CONVERSATION_IPC_BYTES) {
+  if (
+    count === 1 &&
+    nodes <= MAX_CONVERSATION_SAVE_BATCH_NODES &&
+    totalBytes <= CONVERSATION_IPC_BYTES
+  ) {
     const normalized = normalizeWorkspaceStateValue(batch, section)
+    recordConversationTransfer(count, totalBytes)
     return options
       ? api.setSection(workspaceKey, section, normalized, ownerKey, options)
       : api.setSection(workspaceKey, section, normalized, ownerKey)
   }
+  const entry = Object.values(batch.conversations)[0]
+  const revision =
+    entry && !entry.messageDelta && !options ? conversationRevision(entry) : undefined
+  if (revision) {
+    const rejected = rejectedHistories.get(revision)
+    if (rejected && rejected.bytes === totalBytes && rejected.nodes === nodes)
+      return rejected.result
+    for (const frame of transfer.frames ?? []) {
+      const prior = frame.isolatedMessage && rejectedHistories.get(frame.isolatedMessage)
+      if (prior && prior.bytes === frame.bytes && prior.nodes === frame.nodes) return prior.result
+    }
+  }
+  recordConversationTransfer(count, totalBytes)
   recordRendererWork(
     `${RENDERER_WORK_SECTION_SERIALIZE_PREFIX}${section}`,
     performance.now() - start,
@@ -366,14 +419,22 @@ async function saveConversationBatch(
   )
   const transferId = crypto.randomUUID()
   let offset = 0
-  for (const data of encodeConversation(batch)) {
+  for (const data of encodeConversation(transfer)) {
     const end = offset + data.length
     const last = end === totalBytes
     assertWorkspaceWritable(workspaceKey, ownerKey)
     const reply = await api.saveConversationChunk(
       workspaceKey,
       ownerKey,
-      { transferId, offset, totalBytes, data },
+      {
+        transferId,
+        offset,
+        totalBytes,
+        data,
+        ...(offset === 0 && transfer.frames
+          ? { frameBytes: transfer.frames.map((frame) => frame.bytes) }
+          : {}),
+      },
       last ? options : undefined,
     )
     if ('receivedBytes' in reply) {
@@ -381,7 +442,24 @@ async function saveConversationBatch(
         offset = end
         continue
       }
-    } else if (!reply.success || last) return reply
+    } else if (!reply.success || last) {
+      if (
+        revision &&
+        !reply.success &&
+        reply.errorCode === 'agent_conversations_too_large' &&
+        (reply.rejectionReason === 'size' || reply.rejectionReason === 'structure')
+      ) {
+        const failed = transfer.frames?.[reply.rejectedFrameIndex ?? -1]
+        if (failed?.isolatedMessage)
+          rejectedHistories.set(failed.isolatedMessage, {
+            bytes: failed.bytes,
+            nodes: failed.nodes,
+            result: reply,
+          })
+        else rejectedHistories.set(revision, { bytes: totalBytes, nodes, result: reply })
+      }
+      return reply
+    }
     throw Error('会话分块确认不完整')
   }
   throw Error('会话分块未完成')
@@ -417,18 +495,26 @@ async function executeAgentConversationBatches(
   }
   const versions: SavedConversationVersion[] = []
 
-  const batches = buildConversationSaveBatches(
+  const plan = planConversationSave(
     request.value,
     conversationBatchLimitsOverride,
     allowDelta && !request.options,
+    (reason) => recordFullSave(allowDelta ? reason : 'missing-base'),
   )
+  let step = plan.next()
+  while (!step.done) {
+    await new Promise<void>((resolve) => setTimeout(resolve, 0))
+    assertWorkspaceWritable(request.workspaceKey, request.ownerKey)
+    step = plan.next()
+  }
+  const { transfers } = step.value
   const mutation = request.options?.conversationHistoryMutation
   let mutationBatchIndex = -1
   if (mutation) {
     if (mutation.type === 'delete-conversation') {
       mutationBatchIndex = 0
     } else {
-      const found = batches.findIndex((batch) =>
+      const found = transfers.findIndex(({ batch }) =>
         Object.prototype.hasOwnProperty.call(batch.conversations, mutation.conversationId),
       )
       mutationBatchIndex = found >= 0 ? found : 0
@@ -439,8 +525,9 @@ async function executeAgentConversationBatches(
   let firstErrorMessage: string | null = null
   let failureCode: WorkspaceStatePersistenceFailureCode = 'workspace_flush_failed'
 
-  for (let index = 0; index < batches.length; index += 1) {
-    const batch = batches[index]!
+  for (let index = 0; index < transfers.length; index += 1) {
+    const transfer = transfers[index]!
+    const { batch } = transfer
     const includeClearActive =
       index === 0 && request.options?.clearActiveConversationId !== undefined
     const includeMutation = index === mutationBatchIndex && mutation !== undefined
@@ -455,16 +542,34 @@ async function executeAgentConversationBatches(
         : undefined
 
     try {
-      const result = await saveConversationBatch(request, batch, batchOptions)
+      const result = await saveConversationBatch(request, transfer, batchOptions)
+      if (!result.success)
+        recordRejectedSave(
+          result.retryFullConversationSnapshot
+            ? 'missing-base'
+            : (result.rejectionReason ??
+                (result.errorCode === 'agent_conversations_too_large' ? 'size' : 'storage')),
+        )
       if (
         !result.success &&
         allowDelta &&
         !request.options &&
         Object.values(batch.conversations).some((c) => c.messageDelta) &&
-        (result.retryFullConversationSnapshot ||
-          result.errorCode === 'agent_conversations_too_large')
+        result.retryFullConversationSnapshot
       ) {
-        return executeAgentConversationBatches(request, false)
+        // Retry only the rejected group once. Previously committed conversations
+        // keep their versions and later groups still get a chance to save.
+        const original = request.value.conversations
+        const conversations = Object.fromEntries(
+          Object.keys(batch.conversations).map((id) => [id, original[id]!]),
+        )
+        versions.push(
+          ...(await executeAgentConversationBatches(
+            { ...request, value: { ...request.value, conversations } },
+            false,
+          )),
+        )
+        continue
       }
       if (!result.success) {
         throw new WorkspaceStatePersistenceError(
@@ -475,6 +580,7 @@ async function executeAgentConversationBatches(
       // One conversation may span batches. Only its final file version matches.
       versions.push(...(result.conversationVersions ?? []))
     } catch (batchError) {
+      if (!(batchError instanceof WorkspaceStatePersistenceError)) recordRejectedSave('ipc')
       if (
         batchError instanceof WorkspaceStatePersistenceError &&
         batchError.code === 'agent_conversations_too_large'
@@ -486,11 +592,16 @@ async function executeAgentConversationBatches(
           batchError instanceof Error ? batchError.message : `保存 ${request.section} 失败`
       }
       for (const id of Object.keys(batch.conversations)) {
-        failedConversationIds.add(id)
+        if (
+          !(batchError instanceof WorkspaceStatePersistenceError) ||
+          !batchError.failedConversationIds.length ||
+          batchError.failedConversationIds.includes(id)
+        )
+          failedConversationIds.add(id)
       }
       if (includeMutation) {
-        for (let rest = index + 1; rest < batches.length; rest += 1) {
-          for (const id of Object.keys(batches[rest]!.conversations)) {
+        for (let rest = index + 1; rest < transfers.length; rest += 1) {
+          for (const id of Object.keys(transfers[rest]!.batch.conversations)) {
             failedConversationIds.add(id)
           }
         }
@@ -574,18 +685,34 @@ async function drainSectionWriteQueue(queueKey: string, queue: SectionWriteQueue
   }
 }
 
-/** 切换前等待目标分区写入。会话按调用时的队尾等待，其余分区等到空闲。 */
+/** Return retained IDs only when every queued snapshot is covered by the live store. */
 export async function flushPendingWorkspaceSectionWrites(
   section: WorkspaceStateSection,
   workspaceKey: string | null,
   ownerKey: string | null,
-): Promise<void> {
+  live?: ReadonlySet<string>,
+): Promise<string[] | undefined> {
   const queueKey = JSON.stringify([ownerKey, workspaceKey, section])
   if (section === 'agentConversations') {
     // 后台流可能一直续写。恢复时 AgentStore 会合并运行中或更新的内存会话。
     // 跟随已入队的最后一次写入（含合并与重试），失败仍由原调用方和持久化状态处理。
     const queue = sectionWriteQueues.get(queueKey)
     const tail = queue?.pending.at(-1) ?? queue?.current
+    if (
+      queue &&
+      tail &&
+      live?.size &&
+      live.size <= 1024 &&
+      [queue.current, ...queue.pending].every(
+        (entry) =>
+          !entry ||
+          (!entry.options &&
+            isBatchableConversationSnapshot(entry.value) &&
+            entry.value.conversationOrder.every((id) => live.has(id)) &&
+            Object.keys(entry.value.conversations).every((id) => live.has(id))),
+      )
+    )
+      return [...live]
     if (tail) {
       await new Promise<void>((resolve) => {
         tail.waiters.push({ resolve: () => resolve(), reject: () => resolve() })

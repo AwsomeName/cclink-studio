@@ -1,3 +1,4 @@
+import { remoteViewOnly } from '@shared/project-view'
 import { productNodeRefSchema } from '@shared/app-development'
 import { isOwnerConversationId } from '@shared/legacy-owner'
 import { insertCurrentReference } from '../../agent-composer/current-reference'
@@ -32,7 +33,7 @@ function liveNode(t: AppDevelopmentTarget) {
 type Operation = 'current' | 'other' | 'locate' | 'edit'
 function reason(t: AppDevelopmentTarget | undefined, op: Operation) {
   const workspace = useWorkspaceStore.getState().activeWorkspaceRef
-  if (workspace.kind === 'remote') return REMOTE_REASON
+  if (workspace.kind === 'remote') return op === 'edit' ? remoteViewOnly : REMOTE_REASON
   if (workspace.kind !== 'local' || !t || workspace.path !== t.workspaceKey)
     return '请先打开当前本地项目'
   const view = useProduct.getState()

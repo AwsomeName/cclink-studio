@@ -1,3 +1,4 @@
+import { useChangeView } from '../remote-session/project-change'
 import { sameWorkspaceIdentity, type ProjectRef } from '@shared/workspace-ref'
 import { openRemoteFile } from '../cclink-remote/remote-file-navigation'
 import { useEffect, useRef, useState } from 'react'
@@ -10,6 +11,7 @@ import { useFloatingSurfaceRegistration } from '../../components/common/floating
 import { useCapabilitySlot } from './use-capability-slot'
 import {
   runCapabilityAction,
+  refreshCapabilityList,
   previewSnapshot,
   closeDialog,
   dismiss,
@@ -235,14 +237,21 @@ export function CapabilityMain({ tab }: { tab: Tab }) {
 }
 
 export function CapabilityDialog() {
-  const { root, dialog, operation, sending } = useCapabilities()
+  const { root, dialog } = useCapabilities()
+  const { view, resume, end, reveal } = useChangeView(
+    root?.kind === 'remote' ? root : undefined,
+    'capability',
+    refreshCapabilityList,
+  )
   if (!root) return null
   if (!dialog)
-    return operation ? (
+    return view ? (
       <div className="cc-operation cc-panel" role="status">
-        {operation}
-        {!sending && (
-          <button onClick={() => useCapabilities.setState({ operation: undefined })}>关闭</button>
+        {view.message}
+        {reveal && <button onClick={reveal}>查看会话</button>}
+        {!view.busy && view.marker && <button onClick={() => void resume()}>重新核对</button>}
+        {!view.busy && (
+          <button onClick={() => void end()}>{view.marker ? '结束核对' : '关闭'}</button>
         )}
       </div>
     ) : null

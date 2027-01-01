@@ -108,14 +108,6 @@ export const customCapabilityIpcEvents = {
   designFinished: 'customCapability:designFinished',
 } as const
 export const customCapabilityIpc = {
-  plan: defineIpcCall<
-    [CapabilityInputs['plan']],
-    { id: string; marker: string; text: string; name: string }
-  >('customCapability:plan', 'workspace-ref'),
-  verify: defineIpcCall<[CapabilityInputs['verify']], CapabilityDetailDto | null>(
-    'customCapability:verify',
-    'workspace-ref',
-  ),
   preview: defineIpcCall<[CapabilityInputs['preview']], void>(
     'customCapability:preview',
     'workspace-ref',

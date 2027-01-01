@@ -1,5 +1,15 @@
 // @vitest-environment jsdom
 import React, { act } from 'react'
+import { webcrypto } from 'node:crypto'
+import { useAgentStore } from '../../stores/agent-store'
+import { createProjectConversation } from '../agent-conversations/project-conversations'
+import { useBoundTabNavigation } from '../agent-conversations/use-bound-tab-agent'
+import {
+  boundMessage,
+  editableBoundText,
+  useBoundTab,
+} from '../agent-conversations/bound-tab-context'
+import { boundConversationId } from '../../utils/conversation-workspace'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import type { TopicSnapshot, TopicCommand } from '@shared/promotion-topics'
@@ -77,6 +87,7 @@ const snapshot = (...statuses: string[]) => ({
 function Shell() {
   const ref = useProjectNavigationScope().projectRef
   const tab = useTabStore((s) => s.tabs.find((item) => item.id === s.activeTabId))
+  useBoundTabNavigation(tab)
   return (
     <PublishingHistoryProvider workspaceRef={ref}>
       <ActivityBar />
@@ -120,6 +131,8 @@ function openProject(ref: typeof workspace) {
 
 beforeEach(() => {
   vi.stubGlobal('React', React)
+  vi.stubGlobal('crypto', webcrypto)
+  useAgentStore.setState(useAgentStore.getInitialState(), true)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal(
     'ResizeObserver',
@@ -191,6 +204,7 @@ beforeEach(() => {
       resolveLocalFile: async (path: string) => ({ path, workspacePath: workspace.path, size: 4 }),
     },
   })
+  useWorkspaceStore.setState((s) => ({ generation: s.generation + 1 }))
   openProject(workspace)
   useUIStore.setState(useUIStore.getInitialState())
   for (const { panelId } of promotionStages) useUIStore.getState().pinCapability(panelId, true)
@@ -495,7 +509,17 @@ it('keeps the active editor on snapshot restoration and opens assets only on exp
   expect(useUIStore.getState().agentPanelMode).toBe('right')
 })
 
-it('opens a single asset tab and keeps it across sidebar-only stage changes', async () => {
+it('switches among four project chats, then returns to the original file and draft', async () => {
+  const agent = useAgentStore.getState
+  const ordinary = createProjectConversation(workspace)
+  agent().setInput('普通草稿', ordinary)
+  getSnapshot.mockResolvedValue(snapshot('waiting-human', 'running'))
+  topics.mockResolvedValue(
+    reply({
+      ...snapshotPlan(),
+      scheduled: [{ ...candidate, date: '2026-12-30', status: 'ready' }],
+    }),
+  )
   await act(async () => root.render(<Shell />))
   const editor = active()
   await click(entry)
@@ -507,11 +531,48 @@ it('opens a single asset tab and keeps it across sidebar-only stage changes', as
   await stage(3)
   expect(find('.file-tree').textContent).toContain('稿.markdown')
   expect(find('.file-tree').textContent).not.toMatch(/index.ts|cover.png|任务.work.md/)
-  for (const n of [1, 2, 3, 4]) {
-    await stage(n)
-    expect(useUIStore.getState().activePanel).toBe(promotionStages[n - 1].panelId)
-    expect(active()?.id).toBe(assetTab?.id)
+  for (const { id, name, label, panelId } of promotionStages) {
+    await click(`[data-capability="${panelId}"]`)
+    const chat = await boundConversationId(workspace, id, id)
+    await vi.waitFor(() =>
+      expect(useBoundTab.getState()).toMatchObject({ phase: 'ready', conversationId: chat }),
+    )
+    expect(useUIStore.getState()).toMatchObject({
+      activePanel: panelId,
+      agentPanelMode: 'right',
+      agentContentMode: 'chat',
+    })
+    expect(active()).toMatchObject({ promotionStage: id, title: id === 'assets' ? name : label })
+    expect(agent().activeConversationId).toBe(chat)
+    expect(agent().conversations[chat].title).toBe(name + ' · 项目')
+    const binding = useBoundTab.getState()
+    if (id === 'topics') {
+      await press('已排期主题')
+      await press('预览', '.topic-side nav button')
+      expect(boundMessage('检查', chat, workspace)).toMatch(
+        /已排期主题.*预览.*预览指南.*2026-12-30/,
+      )
+    }
+    if (id === 'publish') {
+      await click('.submission-summary button:nth-child(2)')
+      expect(boundMessage('检查', chat, workspace)).toMatch(/published.*1 项.*文章 waiting-human/)
+    }
+    expect(useBoundTab.getState()).toBe(binding)
+    const wire = boundMessage('检查', chat, workspace)
+    expect(editableBoundText(wire, chat)).toBe('检查')
+    if (id !== 'drafts') {
+      expect(wire).toContain(name + '上下文')
+      act(() => {
+        const key = agent().enqueueMessage(wire, chat)!
+        expect(agent().editQueuedMessage(key, chat)).toBe(true)
+      })
+      expect(agent().input).toBe('检查')
+    }
   }
+  const publishTab = active()
+  await act(async () => useTabStore.getState().activateTab(editor!.id))
+  expect(agent().activeConversationId).toBe(ordinary)
+  expect(agent().input).toBe('普通草稿')
   await stage(4)
   expect(useUIStore.getState().activePanel).toBe('promotion-publish')
   act(() => useUIStore.getState().showProjectNav())
@@ -520,14 +581,14 @@ it('opens a single asset tab and keeps it across sidebar-only stage changes', as
   expect(useUIStore.getState().activePanel).toBe('promotion-publish')
   await click('[aria-label="切回项目文件树"]')
   expect(find('.file-tree').textContent).toContain('index.ts')
-  expect(active()?.id).toBe(assetTab?.id)
+  expect(active()?.id).toBe(publishTab?.id)
   await click(entry)
   await stage(3)
   await click('.file-tree-children .file-tree-item.file')
   expect(active()).toMatchObject({ type: 'editor', filePath: '/demo/docs/稿.markdown' })
   await click('[data-capability="files"]')
   await click('.file-tree-children .file-tree-item.file')
-  expect(useTabStore.getState().tabs).toHaveLength(3)
+  expect(useTabStore.getState().tabs).toHaveLength(6)
   expect(useTabStore.getState().tabs).toContainEqual(editor)
 })
 
@@ -572,6 +633,7 @@ it('counts only actionable article executions, updates from WebAffair and opens 
   await stage(4)
   expect(find('.promotion-sidebar .sidebar-header').textContent).toContain('待我处理 4')
   expect(getSnapshot).toHaveBeenCalledTimes(1)
+  await click('.submission-platforms [aria-label="CSDN"]')
   await click('.article-publishing-history-row')
   expect(active()).toMatchObject({
     type: 'article-publishing',
@@ -632,7 +694,7 @@ async function enterTopics() {
   await act(async () => root.render(<Shell />))
   await click(entry)
   await stage(2)
-  expect(active()?.promotionStage).toBe('assets')
+  expect(active()?.promotionStage).toBe('topics')
   await press('今日自动出题', '.topic-side nav button')
   expect(active()?.promotionStage).toBe('topics')
 }
@@ -962,6 +1024,8 @@ it.each(['codexhost', 'cclink'] as const)(
     await stage(3)
     expect(find('.remote-file-tree')).toBeTruthy()
     await stage(4)
+    expect(active()?.promotionStage).toBe('publish')
+    await click('.submission-platforms [aria-label="CSDN"]')
     expect(container.textContent).toContain('本机快照项目')
     expect(listFileTree).toHaveBeenCalled()
     expect(topics).not.toHaveBeenCalled()

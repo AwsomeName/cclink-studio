@@ -312,3 +312,51 @@ it('单条超预算增量保留完整顺序且不重发已确认的历史', () =
   const replay = buildConversationSaveBatches(snapshot, { maxBytes: 4096 }, false)
   expect(replay.flatMap((batch) => batch.conversations.a!.messages)).toEqual(conversation.messages)
 })
+
+it.each([{ maxBytes: 4000 }, { maxNodes: 10 }])(
+  'splits only changed messages and retains all omitted IDs with %o',
+  (limits) => {
+    const snapshot = makeSnapshot([
+      { id: 'chat', messages: ['old', 'x', 'y'].map((id) => ({ id, text: id.repeat(5000) })) },
+    ])
+    const chat = snapshot.conversations.chat!
+    markConversationDelta(chat, chat.messages, () => chat.messages.slice(0, 1))
+    const full = vi.fn()
+    const batches = buildConversationSaveBatches(snapshot, limits, true, full)
+    expect(full).not.toHaveBeenCalled()
+    expect(batches).toHaveLength(2)
+    expect(batches.flatMap((b) => b.conversations.chat!.messages.map((m) => m.id))).toEqual([
+      'x',
+      'y',
+    ])
+    for (const batch of batches)
+      expect(batch.conversations.chat).toMatchObject({
+        messageDelta: true,
+        messageOrder: ['old', 'x', 'y'],
+      })
+  },
+)
+
+it.each([
+  ['duplicate-id', 'first'],
+  ['invalid-id', ''],
+  ['no-baseline', 'next'],
+] as const)('reports %s and preserves every message', (reason, id) => {
+  const snapshot = makeSnapshot([
+    {
+      id: 'chat',
+      messages: [
+        { id: 'first', text: 'one' },
+        { id, text: 'two' },
+      ],
+    },
+  ])
+  const chat = snapshot.conversations.chat!
+  markConversationDelta(chat, chat.messages, () =>
+    reason === 'no-baseline' ? undefined : [chat.messages[0]!],
+  )
+  const full = vi.fn()
+  const batches = buildConversationSaveBatches(snapshot, { maxBytes: 1 }, true, full)
+  expect(full).toHaveBeenCalledExactlyOnceWith(reason)
+  expect(batches.flatMap((b) => b.conversations.chat!.messages)).toEqual(chat.messages)
+})

@@ -42,3 +42,54 @@
   border-radius: var(--radius-md);
   font-size: 12px;
 }
+.modal-settings {
+  overflow-wrap: anywhere;
+}
+.hosts-form.modal-config {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  align-items: end;
+}
+.modal-command {
+  background: var(--bg-workbench);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 6px 9px;
+  margin-bottom: 0;
+  color: var(--text-primary);
+}
+.modal-meta {
+  border-top: 1px solid var(--border-color);
+  padding-top: 9px;
+}
+.modal-jobs select {
+  max-width: min(100%, 320px);
+}
+.modal-jobs tr[aria-selected] {
+  cursor: pointer;
+}
+.modal-jobs tr[aria-selected]:hover {
+  background: var(--bg-hover);
+}
+.modal-jobs tr[aria-selected='true'] {
+  background: var(--bg-active);
+}
+.modal-detail dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr));
+  gap: 10px;
+}
+.modal-detail dt {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.modal-detail dd {
+  margin: 3px 0;
+}
+.hosts-form label.modal-check {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.hosts-form .modal-check input {
+  width: auto;
+}

@@ -1,5 +1,3 @@
-import { useBoundTab } from '../agent-conversations/bound-tab-context'
-import { revealChatLayout, showBoundChat } from '../agent-conversations/project-conversations'
 import { confirmTrashDrafts } from '../../utils/confirm-trash-drafts'
 import { remoteAssets } from './remote-commands'
 import { sameWorkspaceIdentity } from '@shared/workspace-ref'
@@ -16,11 +14,10 @@ import {
 } from '@shared/promotion-assets'
 import { MAX_PASTE_FILES } from '@shared/local-open'
 import { useWorkspaceStore, isWorkspaceTargetCurrent } from '../../stores/workspace-store'
-import { useUIStore } from '../../stores/ui-store'
 import { useTabStore } from '../../stores/tab-store'
 import { getWorkspaceOwnerRevision } from '../../utils/workspace-state'
 import { createPromotionProjection } from './promotion-store'
-import { panelForStage, promotionPage, type PromotionStage } from './promotion-stages'
+import { activatePromotion } from './promotion-navigation'
 
 type Command = PromotionAssetsInput['command']
 type Draft = { file: LibraryFile; content: string; expectedHash: string }
@@ -51,18 +48,6 @@ export const filters = {
   pdf: 'PDF',
   other: '其他',
 } as const
-
-export function openPromotionPage(workspaceRef: ProjectRef, stage: PromotionStage) {
-  const page = promotionPage(stage)
-  if (page)
-    useTabStore.getState().openTab({
-      type: 'promotion',
-      promotionStage: page.id,
-      workspaceRef,
-      title: stage === 'assets' ? page.name : page.label,
-      icon: '◉',
-    })
-}
 
 // The receiver can mount after stage navigation. Keep only the source identity for this activation.
 export const topicSourceEvent = 'promotion:topic-source'
@@ -99,31 +84,13 @@ export function goToTopics(ref: ProjectRef, featureId: string) {
     relativePath: ASSET_LIBRARY + '/' + featureId,
   }
   pendingSources.set(activeWorkspaceRef, { generation, ownerRevision, source })
-  const ui = useUIStore.getState()
-  ui.showPanel(panelForStage('topics'))
-  openPromotionPage(ref, 'topics')
+  activatePromotion(ref, 'topics')
   window.dispatchEvent(new CustomEvent(topicSourceEvent, { detail: source }))
 }
 
 // Keep only unsaved edits in renderer memory. A new activation must rescan the disk
 // and compare it with the draft's original hash, never reuse an old IPC result.
 const retainedEdits = new Map<string, { path: string; drafts: Map<string, Draft> }>()
-
-// Explicit navigation only. Restoring a tab or selecting another file must not steal chat.
-export function revealAssetsChat(tabId: string | null) {
-  const tab = useTabStore.getState().getActiveTab()
-  if (tab?.id !== tabId || tab.type !== 'promotion' || tab.promotionStage !== 'assets') return
-  revealChatLayout()
-  showBoundChat()
-  const binding = useBoundTab.getState()
-  if (binding?.tabId === tabId && binding.phase === 'left' && binding.current()) binding.retry()
-}
-
-export function activateAssets(ref: ProjectRef) {
-  useUIStore.getState().showPanel('promotion-assets', 'user')
-  openPromotionPage(ref, 'assets')
-  revealAssetsChat(useTabStore.getState().activeTabId)
-}
 
 function createLibrary(
   ref: ProjectRef,
@@ -295,7 +262,8 @@ function createLibrary(
       if (!current()) return
       selection++
       set({ file })
-      if (useTabStore.getState().getActiveTab()?.promotionStage !== 'assets') activateAssets(ref)
+      if (useTabStore.getState().getActiveTab()?.promotionStage !== 'assets')
+        activatePromotion(ref, 'assets')
     },
     async pick(folder = '', defaultPath) {
       if (ref.kind !== 'local' || !current() || get().busy) return
@@ -308,7 +276,8 @@ function createLibrary(
         if (!current() || choice.canceled || !choice.filePaths.length) return
         if (choice.filePaths.length > MAX_PASTE_FILES)
           throw Error(`一次最多添加 ${MAX_PASTE_FILES} 个文件`)
-        if (useTabStore.getState().getActiveTab()?.promotionStage !== 'assets') activateAssets(ref)
+        if (useTabStore.getState().getActiveTab()?.promotionStage !== 'assets')
+          activatePromotion(ref, 'assets')
         await get().run({ action: 'import', folder, paths: choice.filePaths })
       } catch (error) {
         if (current()) set({ error: message(error) })

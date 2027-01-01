@@ -47,7 +47,7 @@ function ItemList({ job }: { job: Transfer }) {
     return () => {
       active = false
     }
-  }, [job.taskId, start, job.state])
+  }, [job.taskId, start, job.state, job.items?.verified, job.items?.failed, job.items?.skipped])
   const go = (n?: number) => {
     show(undefined)
     page(n)
@@ -124,7 +124,21 @@ export function TransferPanel({ root }: { root: string }) {
             </b>
             {labels[t.state]} · {cloudSize(t.offset)} / {cloudSize(t.size)}
             {t.verified && ' · 摘要一致'}
-            {t.message ?? t.reason}
+            {t.remoteWrite && !t.verified && ' · 云端已写入'}
+            {t.message ??
+              (t.reason === 'user'
+                ? ''
+                : t.reason === 'connection_changed'
+                  ? '连接已变化，请核对账号后续传'
+                  : t.reason === 'disabled'
+                    ? 'Agent 工具已停用'
+                    : t.reason)}
+            {t.reason === 'offline' && ' · 网络恢复后请点断点续传'}
+            {t.candidates?.map((f) => (
+              <small key={f.id}>
+                {f.name} · {f.id}
+              </small>
+            ))}
             {t.observedFreeBytes && ' · 当前可用 ' + cloudSize(t.observedFreeBytes)}
             {t.moveToTrash && t.localTrash === 'retained' && ' · 本机保留'}
             {spaceDetail(t.space)}

@@ -93,3 +93,69 @@ it('copies exactly what is displayed and reports clipboard refusal', async () =>
     vi.unstubAllGlobals()
   }
 })
+
+it('projects the same task and refreshes metadata after a write or trash, not per chunk', async () => {
+  vi.stubGlobal('React', React)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const view = createRoot(host)
+  const tab = { id: 'drive', type: 'cloud-storage' as const, title: 'Drive', icon: '☁' }
+  let changed!: () => void
+  const status = {
+    authorized: true,
+    connected: true,
+    revision: 1,
+    contentRevision: 0,
+    activeCount: 1,
+  }
+  const task = {
+    taskId: 'agent-upload-id',
+    name: 'clip.mp4',
+    localPath: '/work/clip.mp4',
+    direction: 'upload',
+    state: 'running',
+    offset: '0',
+    size: '12',
+  }
+  const list = vi.fn(() =>
+    status.contentRevision === 1
+      ? [{ id: 'clip', name: task.name, mimeType: 'video/mp4', size: '12' }]
+      : [],
+  )
+  vi.stubGlobal('cclinkStudio', {
+    cloudStorage: {
+      onChanged(fn: () => void) {
+        changed = fn
+        return () => {}
+      },
+      query: async ({ action }: { action: string }) => ({
+        ok: true,
+        status: { ...status },
+        transfers: action === 'transfers' ? [{ ...task }] : undefined,
+        files: action === 'list' ? list() : undefined,
+      }),
+    },
+  })
+  try {
+    await act(async () => view.render(<CloudStoragePage tab={tab} root="/work" />))
+    expect(host.querySelector('.drive-transfers')?.textContent).toContain(task.taskId)
+    expect(list).toHaveBeenCalledOnce()
+    task.offset = '6'
+    await act(async () => changed())
+    expect(host.querySelector('.drive-transfers')?.textContent).toContain('6 B / 12 B')
+    expect(list).toHaveBeenCalledOnce()
+    task.offset = '12'
+    task.state = 'done'
+    status.activeCount = 0
+    status.contentRevision++
+    await act(async () => changed())
+    expect(host.querySelector('tbody')?.textContent).toContain(task.name)
+    status.contentRevision++
+    await act(async () => changed())
+    expect(host.querySelector('tbody')?.textContent).not.toContain(task.name)
+    expect(list).toHaveBeenCalledTimes(3)
+  } finally {
+    act(() => view.unmount())
+    vi.unstubAllGlobals()
+  }
+})

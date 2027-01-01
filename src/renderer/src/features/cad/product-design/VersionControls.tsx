@@ -9,6 +9,7 @@ import { StepPicker } from './StepEntry'
 import type { Point } from './assembly-view'
 
 export function VersionControls({
+  readOnly,
   root,
   path,
   hash,
@@ -22,6 +23,7 @@ export function VersionControls({
   section,
   show,
 }: {
+  readOnly?: boolean
   root: string
   path: string
   hash: string
@@ -118,7 +120,9 @@ export function VersionControls({
           <button
             key={v.file}
             aria-pressed={current === v.file && !section}
-            title="已锁定，只读回看。修改工作副本后可采纳为下一版本。"
+            title={
+              readOnly ? (v.detail ?? v.file) : '已锁定，只读回看。修改工作副本后可采纳为下一版本。'
+            }
             onClick={() => {
               show('')
               review(v.file)
@@ -173,6 +177,13 @@ export function VersionControls({
             </details>
           ))}
         </>
+      ) : readOnly ? (
+        <div>
+          {active?.detail}
+          {doc.notes.map((text, i) => (
+            <div key={i}>{text}</div>
+          ))}
+        </div>
       ) : current ? (
         <small>已采纳版本不可覆盖，返回工作副本修改后可采纳为 {next}</small>
       ) : (

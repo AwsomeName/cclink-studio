@@ -2,6 +2,8 @@ import { runFields, unreported, unknownRun, type ProductRuns } from './product-r
 import { basename, join } from 'node:path'
 import { parseDocument } from 'yaml'
 import type {
+  ProductCasesSnapshot,
+  ProductIterateSnapshot,
   ProductDevelopJob,
   ProductFeatureWorkflow,
   ProductNode,
@@ -25,7 +27,16 @@ import {
 import { projectCases } from './product-cases-service'
 import { projectIterate, type EvidenceReader } from './product-iterate-service'
 
-type ProductFiles = Pick<FileService, 'readDir' | 'readFile' | 'stat'>
+import { isEnoent } from './product-fs-guard'
+import { readSignoffs } from './product-signoffs'
+import { ProjectFileError } from '../../shared/project-file-error'
+export type ProductDetails = Map<
+  string,
+  { cases: ProductCasesSnapshot; iteration: ProductIterateSnapshot }
+>
+type ProductFiles = Pick<FileService, 'readDir' | 'readFile'> & {
+  stat(path: string): Promise<{ type: string; size: number }>
+}
 type Entry = Awaited<ReturnType<ProductFiles['readDir']>>[number]
 type YamlRecord = Record<string, unknown>
 type YamlResult = { ok: true; data: YamlRecord; raw: string } | { ok: false; reason: string }
@@ -78,12 +89,12 @@ const SHARED_DIR = '_shared'
 
 export { MAX_DEPTH } from './product-deliverables'
 export const MAX_SCREEN_DEPTH = 8
-const MAX_ENTRIES = 10_000
-const MAX_YAML_FILES = 3_000
+export const MAX_ENTRIES = 10_000
+export const MAX_YAML_FILES = 3_000
 export const MAX_YAML_BYTES = 256 * 1024
-const MAX_TOTAL_BYTES = 16 * 1024 * 1024
-const MAX_AUX_FILE_BYTES = 2 * 1024 * 1024
-const MAX_AUX_TOTAL_BYTES = 64 * 1024 * 1024
+export const MAX_TOTAL_BYTES = 16 * 1024 * 1024
+export const MAX_AUX_FILE_BYTES = 2 * 1024 * 1024
+export const MAX_AUX_TOTAL_BYTES = 64 * 1024 * 1024
 const MAX_GLOBAL_ISSUES = 100
 const MAX_ID_LENGTH = 200
 const MAX_DESCRIPTION_LENGTH = 300
@@ -100,8 +111,10 @@ export async function scanProduct(
   workspacePath: string,
   signal?: AbortSignal,
   runs?: ProductRuns,
+  details?: ProductDetails,
+  requireValidRecords = false,
 ): Promise<ProductSnapshot> {
-  return new ProductScanner(files, workspacePath, signal, runs).scan()
+  return new ProductScanner(files, workspacePath, signal, runs, details, requireValidRecords).scan()
 }
 
 class ProductScanner {
@@ -129,6 +142,8 @@ class ProductScanner {
     private readonly workspacePath: string,
     private readonly signal?: AbortSignal,
     private readonly runs?: ProductRuns,
+    private readonly details?: ProductDetails,
+    private readonly requireValidRecords = false,
   ) {}
 
   async scan(): Promise<ProductSnapshot> {
@@ -372,6 +387,8 @@ class ProductScanner {
       if (altBEntry) {
         draft.hasAltSpec = true
         const altRes = await this.readYaml(`${directory}/${altBEntry.name}`, altBEntry)
+        if (!altRes.ok && this.requireValidRecords)
+          this.incomplete(`${directory}/${altBEntry.name} ${altRes.reason}`)
         if (altRes.ok) {
           const altSpec = readScreenSpec(altRes.data)
           if (altSpec) draft.node.alternativeSpec = altSpec
@@ -590,6 +607,7 @@ class ProductScanner {
         valid = false
         owner.node.issues.push(`轮次 ${entry.name} 的标识、所属功能或前序无效`)
       } else if (featureId.value !== owner.node.id) {
+        // Explicitly foreign records are not part of this feature's chain.
         owner.node.issues.push(`轮次 ${entry.name} 属于其他功能，未采用`)
       } else {
         rounds.push({
@@ -601,6 +619,7 @@ class ProductScanner {
 
     const current = valid ? resolveCurrentRound(rounds) : { id: null, issue: '记录不完整' }
     if (current.issue) {
+      if (this.requireValidRecords) this.incomplete(`${path} 轮次待核对：${current.issue}`)
       owner.roundBlocked = true
       owner.node.issues.push(`轮次待核对：${current.issue}`)
     } else {
@@ -823,6 +842,7 @@ class ProductScanner {
       }
 
       const evidence: EvidenceReader = {
+        requireValidRecords: this.requireValidRecords,
         read: (segments, name) => this.readAuxText([draft.node.path, ...segments, name].join('/')),
         list: async (segments, type) =>
           ((await this.list([draft.node.path, ...segments].join('/'))) ?? [])
@@ -844,9 +864,11 @@ class ProductScanner {
           caseTexts,
           indexText,
           evidence,
+          details: this.details,
         })
         draft.node.featureWorkflow = featureWorkflow
-      } catch {
+      } catch (error) {
+        if (this.details || error instanceof ProjectFileError) throw error
         this.signal?.throwIfAborted()
         draft.node.issues.push('工作流资料无法核验，请检查规格与用例')
       }
@@ -943,29 +965,45 @@ class ProductScanner {
 
   /** 只读读取效果图 HTML 或站内状态 JSON/Markdown，受独立限额保护，缺失返回 null。 */
   private async readAuxText(path: string): Promise<string | null> {
-    if (this.stopped) return null
-    if (this.auxByteCount >= MAX_AUX_TOTAL_BYTES) return null
+    this.signal?.throwIfAborted()
     const absolute = this.absolute(path)
-    const info = await this.attempt(() => this.files.stat(absolute))
-    if (!info || info.type !== 'file' || info.size > MAX_AUX_FILE_BYTES) return null
-    if (this.auxByteCount + info.size > MAX_AUX_TOTAL_BYTES) return null
-    const file = await this.attempt(() => this.files.readFile(absolute))
-    if (!file || file.encoding !== 'utf-8') return null
+    let info
+    try {
+      info = await this.files.stat(absolute)
+    } catch (error) {
+      this.signal?.throwIfAborted()
+      if (isEnoent(error)) return null
+      throw new ProjectFileError('unavailable', path + ' 读取失败')
+    }
+    this.signal?.throwIfAborted()
+    const validate = (size: number) => {
+      if (size > MAX_AUX_FILE_BYTES || this.auxByteCount + size > MAX_AUX_TOTAL_BYTES)
+        throw new ProjectFileError('too-large', path + ' 超过资料读取上限')
+    }
+    if (info.type !== 'file') throw new ProjectFileError('invalid', path + ' 不是普通文件')
+    validate(info.size)
+    const file = await this.files.readFile(absolute).catch(() => {
+      throw new ProjectFileError('unavailable', path + ' 读取失败')
+    })
+    this.signal?.throwIfAborted()
     const bytes = Buffer.byteLength(file.content, 'utf8')
-    if (bytes > MAX_AUX_FILE_BYTES || this.auxByteCount + bytes > MAX_AUX_TOTAL_BYTES) return null
+    if (file.encoding !== 'utf-8' || bytes !== info.size)
+      throw new ProjectFileError('conflict', path + ' 未完整读取')
+    validate(bytes)
     this.auxByteCount += bytes
     return file.content
   }
 
   private async readAuxJson(path: string): Promise<YamlRecord | null> {
     const text = await this.readAuxText(path)
-    if (!text) return null
+    if (text === null) return null
     try {
       const data: unknown = JSON.parse(text)
-      return isRecord(data) ? data : null
+      if (isRecord(data)) return data
     } catch {
-      return null
+      /* incomplete JSON must not clear confirmations */
     }
+    throw new ProjectFileError('invalid', path + ' 格式损坏')
   }
 
   /** 普通读取失败返回 null，取消始终向外抛出。 */
@@ -974,7 +1012,8 @@ class ProductScanner {
     let result: T | null
     try {
       result = await operation()
-    } catch {
+    } catch (error) {
+      if (this.details) throw error
       result = null
     }
     this.signal?.throwIfAborted()
@@ -1000,6 +1039,7 @@ class ProductScanner {
 
   private stop(message: string): void {
     if (this.stopped) return
+    if (this.details) throw new ProjectFileError('too-large', message)
     this.stopped = true
     this.incomplete(message)
   }
@@ -1051,6 +1091,7 @@ interface ComputeWorkflowInput {
   caseTexts: Map<string, string>
   indexText: string | null
   evidence: EvidenceReader
+  details?: ProductDetails
 }
 
 async function computeWorkflow(input: ComputeWorkflowInput): Promise<ProductFeatureWorkflow> {
@@ -1319,21 +1360,30 @@ async function computeWorkflow(input: ComputeWorkflowInput): Promise<ProductFeat
     pages,
     caseTexts,
     indexText,
-    strictRead: false,
+    strictRead: !!evidence.requireValidRecords,
     issues: [],
   })
   const { designDone, developmentDone, stationPassed: casesConfirmed } = cases
   const casesStatus = cases.authoringStatus
   const iterateStatus =
     typeof iterateStationJson?.status === 'string' ? iterateStationJson.status : undefined
-  // 未签收时不扫描实测证据。已有签收必须复用第四站完整门禁核验。
+  // 详情和已有签收共用第四站证据。仅计算摘要且未签收时可跳过。
   const checkEvidence = !!(iterateState.final || iterateState.screenSignoffs)
   const iteration = await projectIterate(
     cases,
     iterateState,
-    checkEvidence ? evidence : null,
-    false,
+    checkEvidence || input.details ? evidence : null,
+    !!evidence.requireValidRecords,
   )
+  if (input.details) {
+    iteration.signoffs = await readSignoffs(
+      evidence,
+      iteration.featureId,
+      iterateState,
+      iteration.issues,
+    )
+    input.details.set(draft.node.path, { cases, iteration })
+  }
   const finalSigned = iteration.accepted
   let signedScreens = 0
   for (const block of iteration.blocks) {
@@ -1624,6 +1674,16 @@ function blockDependents(
 
 function flatten(drafts: Draft[]): Draft[] {
   return drafts.flatMap((draft) => [draft, ...flatten(draft.children)])
+}
+
+// Discovery only. Look up an existing directory entry by name, never resolve
+// a path supplied by YAML. Legacy product books can use the filename as id.
+export function screenMockupName(content: string, stem: string) {
+  const spec = parseYaml(content)
+  if (!spec.ok) return
+  const id = readId(spec.data.id)
+  if (id.state === 'invalid') return
+  return (id.state === 'valid' ? id.value : stem) + '.html'
 }
 
 function parseYaml(content: string): YamlResult {

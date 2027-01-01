@@ -1,5 +1,6 @@
 import { cloudStorageIpcEvents } from '../../shared/ipc/cloud-storage'
 import { modalIpcEvents } from '../../shared/ipc/modal-compute'
+import { kaggleIpcEvents } from '../../shared/ipc/kaggle-compute'
 import { colabIpcEvents } from '../../shared/ipc/colab-compute'
 import { localBackendsIpcEvents } from '../../shared/ipc/local-backends'
 import { voiceBarIpcEvents } from '../../shared/voice-bar'
@@ -154,6 +155,19 @@ export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
     producerFiles: ['src/main/modal-compute/runtime.ts'],
     bridgeFiles: ['src/preload/modal-api.ts'],
     consumerFiles: ['src/renderer/src/features/hosts/modal-view.ts'],
+    payloadBoundary: 'no-payload',
+    evidenceTerms: ['onChanged'],
+  }),
+  ...expandEventGroup({
+    keys: ['changed'],
+    definitions: kaggleIpcEvents,
+    owner: 'KaggleCompute',
+    definitionFile: 'src/shared/ipc/kaggle-compute.ts',
+    definitionName: 'kaggleIpcEvents',
+    direction: 'main-to-renderer',
+    producerFiles: ['src/main/kaggle-compute/runtime.ts'],
+    bridgeFiles: ['src/preload/kaggle-api.ts'],
+    consumerFiles: ['src/renderer/src/features/hosts/kaggle-view.ts'],
     payloadBoundary: 'no-payload',
     evidenceTerms: ['onChanged'],
   }),

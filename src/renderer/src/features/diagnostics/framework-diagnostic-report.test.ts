@@ -1,3 +1,5 @@
+import { persistWorkspaceSectionNow } from '../../utils/workspace-state'
+import { markConversationDelta } from '../agent-conversations/conversation-save-batches'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { localWorkspaceRef, remoteWorkspaceRef } from '@shared/workspace-ref'
 import {
@@ -39,6 +41,33 @@ describe('collectFrameworkDiagnosticReport', () => {
     })
     useTabStore.setState({ tabs: [], activeTabId: null })
     useUpdateStore.setState(useUpdateStore.getInitialState(), true)
+  })
+
+  it('includes cumulative save counters and rejection categories without chat data in copied framework logs', async () => {
+    const setSection = vi
+      .fn()
+      .mockResolvedValue({ success: false, rejectionReason: 'structure', error: 'private-error' })
+    vi.stubGlobal('window', { cclinkStudio: { workspaceState: { setSection } } })
+    const chat = createAgentConversationState('private-chat')
+    chat.title = 'private-title'
+    const message = { ...chat.messages[0]!, id: 'same', rawText: 'private-body' }
+    chat.messages = [message, message]
+    markConversationDelta(chat, chat.messages, () => [message])
+    const value = {
+      conversations: { [chat.id]: chat },
+      conversationOrder: [chat.id],
+      activeConversationId: chat.id,
+    }
+    await expect(
+      persistWorkspaceSectionNow('agentConversations', value, '/private-path'),
+    ).rejects.toThrow('private-error')
+    expect(setSection).toHaveBeenCalledOnce()
+    const bytes = Buffer.byteLength(JSON.stringify(setSection.mock.calls[0]![2]))
+    const report = await collectFrameworkDiagnosticReport()
+    expect(report).toContain(`[会话保存] 本窗口累计 1 批，1 次传输，${bytes} 字节`)
+    expect(report).toContain('全量会话原因及次数 duplicate-id × 1')
+    expect(report).toContain('拒收原因及次数 structure × 1')
+    expect(report).not.toMatch(/private-(chat|title|body|error|path)/)
   })
 
   it('includes account diagnostics when a file preview is in front and the browser is in the background', async () => {

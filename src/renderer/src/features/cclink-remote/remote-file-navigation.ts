@@ -7,7 +7,7 @@ export { resolveRemoteWorkspaceFilePath } from '@shared/remote-file-path'
 export function openRemoteFile(
   workspaceRef: RemoteWorkspaceRef,
   candidate: string,
-  line?: number,
+  line?: number | { viewOnly: true },
   icon = '📄',
 ): boolean {
   const filePath = resolveRemoteWorkspaceFilePath(workspaceRef, candidate)
@@ -22,7 +22,7 @@ export function openRemoteFile(
     filePath,
     workspaceRef,
     remoteFile: {
-      ...(line ? { line } : {}),
+      ...(typeof line === 'object' ? { viewOnly: true } : line ? { line } : {}),
       serverId: workspaceRef.endpointId,
       workspaceId: workspaceRef.workspaceId,
       workspacePath: workspaceRef.path,

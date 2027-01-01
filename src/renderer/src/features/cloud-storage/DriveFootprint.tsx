@@ -7,6 +7,7 @@ import { refreshDrive, useDriveStatus, useTransfers } from './cloud-storage-stor
 const useFootprint = create<{
   available?: string
   capacity?: string
+  revision?: number
   change: number
   root?: string
   verified: string[]
@@ -17,11 +18,13 @@ export const invalidateFootprint = () => {
   useFootprint.setState((s) => ({ change: s.change + 1, verified: [] }))
 }
 export function DriveMark({ node }: { node: FileTreeNode }) {
-  const latest = useTransfers().find((t) => t.localPath === node.path)
+  const latest = useTransfers().find(
+    (t) => t.localPath === node.path && (busyTransfer(t) || t.verified),
+  )
   const verified = useFootprint((s) => s.verified.includes(node.path))
   if (!latest) return null
   if (busyTransfer(latest)) return <small title="云盘传输中">☁…</small>
-  return latest.verified && verified ? (
+  return latest.verified && latest.localVerified && verified ? (
     <small title={'云端核验回执 · ' + latest.fileId}>☁✓</small>
   ) : null
 }
@@ -30,11 +33,13 @@ export function DriveFootprint({ root }: { root: string }) {
   const tree = useFsStore((s) => (s.workspacePath === root ? s.tree : undefined))
   const last = useTransfers()
     .filter((t) => t.verified)
-    .map((t) => t.taskId)
+    .map((t) => t.taskId + ':' + t.localTrash)
     .join()
   const change = useFootprint((s) => s.change)
   const { available, capacity } = useFootprint()
-  const label = useFootprint((s) => (s.root === root ? s.label : undefined))
+  const label = useFootprint((s) =>
+    s.root === root && s.revision === status?.revision ? s.label : undefined,
+  )
   const revision = status?.revision,
     authorized = status?.authorized
   useEffect(() => {
@@ -63,6 +68,7 @@ export function DriveFootprint({ root }: { root: string }) {
           const { count, bytes, verified, available, capacity } = r.footprint
           useFootprint.setState({
             root,
+            revision,
             available,
             capacity,
             verified,

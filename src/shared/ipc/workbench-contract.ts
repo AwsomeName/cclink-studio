@@ -6,7 +6,7 @@ import { fixedSpaceRoles } from '../fixed-spaces'
 import { hubAction, hubImageInput, hubDocumentInput } from '../project-hub'
 import { journalCommand } from '../hub-journal'
 import { workspaceRefSchema } from './workspace-ref-schema'
-import { anyRemoteWorkspaceRefSchema } from './remote-workspace-ref-schema'
+import { anyRemoteWorkspaceRefSchema, projectRefSchema } from './remote-workspace-ref-schema'
 import { homeFileRequest } from '../studio-home'
 import { memoryRequest } from '../workspace-memory'
 import { saveBriefSchema } from '../workspace-brief'
@@ -16,6 +16,7 @@ import path from 'node:path'
 import { z, ZodError } from 'zod'
 import {
   bindIpcParser,
+  bindNoArgsIpc,
   ipcArgs,
   type IpcInvokeContract,
   type IpcInvokeDefinition,
@@ -40,6 +41,9 @@ import { inboxRequest, type InboxResult } from '../wechat-inbox'
 import { wechatIpc, type WechatConvertResult } from './wechat'
 import {
   CONVERSATION_CHUNK_BYTES,
+  MAX_CONVERSATION_FRAMES,
+  MAX_CONVERSATION_TRANSFER_BYTES,
+  MAX_CONVERSATION_TRANSFER_NODES,
   CONVERSATION_IPC_BYTES,
   workspaceStateIpc,
   type ActiveLocalWorkspaceResult,
@@ -150,44 +154,60 @@ export const workspaceStateSectionSchema = z.enum([
   'recentlyClosedTabs',
 ])
 export const workspaceStateValueSchema = boundedJsonValueSchema(5 * 1024 * 1024, '工作空间状态')
-export const workspaceStateConversationValueSchema = boundedJsonValueSchema(
-  CONVERSATION_IPC_BYTES,
-  'Agent 会话状态',
-).superRefine((value, context) => {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return
-  const conversations = (value as { conversations?: unknown }).conversations
-  if (conversations === undefined) return
-  if (!conversations || typeof conversations !== 'object' || Array.isArray(conversations)) {
-    context.addIssue({ code: 'custom', message: 'Agent 会话状态 conversations 必须是对象' })
-    return
-  }
-  for (const entry of Object.values(conversations)) {
-    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
-    const order = (entry as { messageOrder?: unknown }).messageOrder
-    if (order === undefined) continue
-    if (
-      !Array.isArray(order) ||
-      order.some((id) => typeof id !== 'string' || id.length > 1_024 || id.includes('\0'))
-    ) {
-      context.addIssue({
-        code: 'custom',
-        message: 'Agent 会话 messageOrder 必须是消息 ID 数组',
-      })
-      return
-    }
-  }
-})
+const conversationSchema = (maxNodes?: number) =>
+  boundedJsonValueSchema(CONVERSATION_IPC_BYTES, 'Agent 会话状态', maxNodes).superRefine(
+    (value, context) => {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return
+      const conversations = (value as { conversations?: unknown }).conversations
+      if (conversations === undefined) return
+      if (!conversations || typeof conversations !== 'object' || Array.isArray(conversations)) {
+        context.addIssue({ code: 'custom', message: 'Agent 会话状态 conversations 必须是对象' })
+        return
+      }
+      for (const entry of Object.values(conversations)) {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+        const order = (entry as { messageOrder?: unknown }).messageOrder
+        if (order === undefined) continue
+        if (
+          !Array.isArray(order) ||
+          order.some((id) => typeof id !== 'string' || id.length > 1_024 || id.includes('\0'))
+        ) {
+          context.addIssue({
+            code: 'custom',
+            message: 'Agent 会话 messageOrder 必须是消息 ID 数组',
+          })
+          return
+        }
+      }
+    },
+  )
+
+export const workspaceStateConversationValueSchema = conversationSchema()
+// Only the bounded, file-backed transport can accept a larger JSON skeleton.
+export const streamedConversationSchema = conversationSchema(MAX_CONVERSATION_TRANSFER_NODES)
 
 const conversationChunkSchema = z
   .object({
     transferId: z.string().uuid(),
     offset: z.number().int().min(0).safe().multipleOf(CONVERSATION_CHUNK_BYTES),
-    totalBytes: z.number().int().gt(CONVERSATION_IPC_BYTES).safe(),
+    totalBytes: z
+      .number()
+      .int()
+      .positive()
+      .max(MAX_CONVERSATION_FRAMES * MAX_CONVERSATION_TRANSFER_BYTES),
+    frameBytes: z
+      .array(z.number().int().positive().max(MAX_CONVERSATION_TRANSFER_BYTES))
+      .min(2)
+      .max(MAX_CONVERSATION_FRAMES)
+      .optional(),
     data: z.instanceof(Uint8Array),
   })
   .strict()
   .refine(
-    ({ offset, totalBytes, data }) =>
+    ({ offset, totalBytes, data, frameBytes }) =>
+      (frameBytes
+        ? offset === 0 && frameBytes.reduce((sum, n) => sum + n, 0) === totalBytes
+        : offset !== 0 || totalBytes <= MAX_CONVERSATION_TRANSFER_BYTES) &&
       data.byteLength > 0 &&
       data.byteLength === Math.min(CONVERSATION_CHUNK_BYTES, totalBytes - offset) &&
       data.buffer.byteLength === data.byteLength,
@@ -196,7 +216,7 @@ const conversationChunkSchema = z
 // The transport has already checked individual string fragments. Apply all
 // normal limits to the remaining structure before binding file-backed strings.
 export function parseAssembledConversation(value: unknown): unknown {
-  const snapshot = workspaceStateConversationValueSchema.parse(value) as {
+  const snapshot = streamedConversationSchema.parse(value) as {
     conversations?: Record<string, { id?: unknown; messages?: unknown[] }>
   } | null
   if (!snapshot?.conversations || typeof snapshot.conversations !== 'object')
@@ -205,11 +225,12 @@ export function parseAssembledConversation(value: unknown): unknown {
   if (!snapshot || entries.length !== 1) throw Error('会话分块必须属于单个会话')
   const [id, conversation] = entries[0]!
   const messages = conversation?.messages
-  if (!id || conversation?.id !== id || !Array.isArray(messages) || messages.length !== 1)
-    throw Error('会话分块必须包含单条消息')
-  const message = messages[0] as { id?: unknown; content?: unknown } | null
-  if (typeof message?.id !== 'string' || !message.id || !Array.isArray(message.content))
-    throw Error('会话分块消息无效')
+  if (!id || conversation?.id !== id || !Array.isArray(messages) || !messages.length)
+    throw Error('会话分块缺少消息')
+  for (const item of messages) {
+    const message = item as { content?: unknown } | null
+    if (!Array.isArray(message?.content)) throw Error('会话分块消息无效')
+  }
   return snapshot
 }
 
@@ -314,6 +335,7 @@ class WorkspaceStateWriteContractError extends Error {
   constructor(
     message: string,
     readonly errorCode: WorkspaceStatePersistenceFailureCode,
+    readonly rejectionReason?: WorkspaceStateSetSectionResult['rejectionReason'],
   ) {
     super(message)
     this.name = 'WorkspaceStateWriteContractError'
@@ -474,6 +496,7 @@ export const workspaceStateIpcContracts = {
           .max(1024)
           .optional()
           .parse(args[2]),
+        z.array(boundedIdentifierSchema(1024)).min(1).max(1024).optional().parse(args[3]),
       ),
     rejectAsync,
   ),
@@ -502,12 +525,23 @@ export const workspaceStateIpcContracts = {
           oversizedConversationSnapshot
             ? 'agent_conversations_too_large'
             : 'workspace_flush_failed',
+          args[1] !== 'agentConversations'
+            ? undefined
+            : oversizedConversationSnapshot
+              ? 'size'
+              : error instanceof ZodError &&
+                  error.issues.some((issue) => issue.message.includes('结构过于复杂'))
+                ? 'structure'
+                : 'contract',
         )
       }
     },
     async (error): Promise<WorkspaceStateSetSectionResult> => ({
       success: false,
       error: error instanceof Error ? error.message : String(error),
+      ...(error instanceof WorkspaceStateWriteContractError && error.rejectionReason
+        ? { rejectionReason: error.rejectionReason }
+        : {}),
       errorCode:
         error instanceof WorkspaceStateWriteContractError
           ? error.errorCode
@@ -527,6 +561,7 @@ export const workspaceStateIpcContracts = {
       success: false,
       errorCode: 'workspace_flush_failed',
       error: '会话分块参数无效',
+      rejectionReason: 'contract',
     }),
   ),
   clear: bindIpcParser(
@@ -606,29 +641,39 @@ export const hardwareIpcContracts = {
 } as const
 
 export const cadIpcContracts = {
-  designStep: bind(cadIpc.designStep, (args) => one(args, designAction)),
+  designStep: bind(cadIpc.designStep, (args) =>
+    one(
+      args,
+      designAction.or(
+        z.strictObject({
+          ref: projectRefSchema,
+          generation: z.number().int().nonnegative(),
+          id: z.uuid(),
+          action: designAction.or(z.strictObject({ kind: z.literal('cancel') })),
+        }),
+      ),
+    ),
+  ),
   getBackendStatus: bindLegacyNoArgs(cadIpc.getBackendStatus),
   getModelSupport: bindIpcParser(cadIpc.getModelSupport, (args) =>
     ipcArgs(cadPathSchema.parse(args[0])),
   ),
   inspectModel: bindIpcParser(cadIpc.inspectModel, (args) => ipcArgs(cadPathSchema.parse(args[0]))),
   getCacheStatus: bindLegacyNoArgs(cadIpc.getCacheStatus),
-  clearCache: bindLegacyNoArgs(cadIpc.clearCache),
-  convertModel: bindIpcParser(cadIpc.convertModel, (args) =>
-    ipcArgs(cadConvertRequestSchema.parse(args[0])),
-  ),
+  clearCache: bindNoArgsIpc(cadIpc.clearCache),
+  convertModel: bindIpcParser(cadIpc.convertModel, (args) => one(args, cadConvertRequestSchema)),
   readPreview: bindIpcParser(cadIpc.readPreview, (args) =>
     ipcArgs(cadPreviewRefSchema.parse(args[0])),
   ),
   listParts: bindLegacyNoArgs(cadIpc.listParts),
   getPart: bindIpcParser(cadIpc.getPart, (args) => ipcArgs(cadPathSchema.parse(args[0]))),
   setPartCurrentVersion: bindIpcParser(cadIpc.setPartCurrentVersion, (args) =>
-    ipcArgs(cadPathSchema.parse(args[0]), partVersionIdSchema.parse(args[1])),
+    z.tuple([cadPathSchema, partVersionIdSchema]).parse(args),
   ),
-  createPart: bindIpcParser(cadIpc.createPart, (args) => ipcArgs(partName.parse(args[0]))),
+  createPart: bindIpcParser(cadIpc.createPart, (args) => one(args, partName)),
   listLegacyPartGroups: bindLegacyNoArgs(cadIpc.listLegacyPartGroups),
   adoptLegacyPartGroup: bindIpcParser(cadIpc.adoptLegacyPartGroup, (args) =>
-    ipcArgs(partVersionIdSchema.parse(args[0]), partName.parse(args[1])),
+    z.tuple([partVersionIdSchema, partName]).parse(args),
   ),
 } as const
 

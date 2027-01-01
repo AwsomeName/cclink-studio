@@ -1,33 +1,25 @@
-import { useLayoutEffect, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { create } from 'zustand'
 import { IconChevronDown, IconChevronRight } from '../../components/common/Icons'
 import {
   delegationSummary,
-  opensByDefault,
   independentText,
   orphanText,
-  projectSessions,
-  sessionAncestors,
   type LogicalSession,
   type SessionBranch,
   type SessionGroup,
   type SessionNode,
   type SessionRelation,
 } from './session-groups'
-import type { useSessionMarks } from './session-pins'
 import './session-groups.css'
 
 let moveTimer: ReturnType<typeof setTimeout> | undefined
 
-/** What the user folded or opened, by the first segment's id; both lists of a project agree. */
+/** What the user folded or opened, by workspace, source and first segment id, shared by both lists. */
 export const useSessionGroupExpansion = create<{
   expanded: Record<string, boolean>
   moved?: string
   markMoved: (key: string) => void
-  /** Opened because a task needed attention. Stays open when it ends, so rows do not jump. */
-  autoOpened: Record<string, true>
-  lastSide?: string
-  lastTab?: string
   setExpanded: (key: string, value: boolean) => void
 }>((set) => ({
   expanded: {},
@@ -39,53 +31,8 @@ export const useSessionGroupExpansion = create<{
       1200,
     )
   },
-  autoOpened: {},
   setExpanded: (key, value) => set((state) => ({ expanded: { ...state.expanded, [key]: value } })),
 }))
-
-export function revealSession(session: LogicalSession) {
-  const ancestors = sessionAncestors(session).slice(0, 64)
-  useSessionGroupExpansion.setState((state) => {
-    if (ancestors.every(({ key }) => state.expanded[key] === true)) return state
-    return {
-      expanded: {
-        ...state.expanded,
-        ...Object.fromEntries(ancestors.map(({ key }) => [key, true])),
-      },
-    }
-  })
-}
-
-/** Observe the unfiltered selection once across both lists. Redraws and opening the
- * second list must not undo a manual fold of an already active conversation. */
-export function useSessionProjection<T extends SessionNode>(
-  rows: readonly T[],
-  marks: ReturnType<typeof useSessionMarks>,
-) {
-  // An archived segment can still supply the mark for a live handoff.
-  const projection = projectSessions<T>(
-    rows.map((row) => ({
-      ...row,
-      pinOrder: row.archived ? 0 : marks.order(row),
-      independentAt: marks.independentAt(row),
-    })),
-  )
-  useLayoutEffect(() => {
-    for (const source of ['active', 'activeTab'] as const) {
-      const row = rows.find((item) => item[source] && !item.archived)
-      const target = row && projection.ownerOf(row.id)
-      const field = source === 'active' ? 'lastSide' : 'lastTab'
-      const selection =
-        row &&
-        target?.parent &&
-        JSON.stringify([row.id, target.key, ...sessionAncestors(target).map((item) => item.key)])
-      if (useSessionGroupExpansion.getState()[field] === selection) continue
-      useSessionGroupExpansion.setState({ [field]: selection })
-      if (target) revealSession(target)
-    }
-  }, [projection, rows])
-  return projection
-}
 
 export const BADGE_CLASS = { 待确认: 'waiting', 运行中: 'running', 新完成: 'completed' } as const
 
@@ -194,32 +141,25 @@ function relationSlots(session: LogicalSession): SessionRowSlots {
 /** Only roots and L2 branches can fold. Both use the same expansion state and controls. */
 export function SessionGroupView<T extends SessionNode>({
   group,
+  keyFor,
   render,
 }: {
   group: (SessionGroup<T> & { open?: boolean }) | SessionBranch<T>
+  keyFor: (id: string) => string
   render: (session: LogicalSession<T>, slots: SessionRowSlots) => ReactNode
 }): React.ReactElement {
   const { children, open } = group
   const isRoot = 'root' in group
   const root = isRoot ? group.root : group.session
-  const chosen = useSessionGroupExpansion((state) =>
-    Object.hasOwn(state.expanded, root.key) ? state.expanded[root.key] : undefined,
-  )
-  const autoOpened = useSessionGroupExpansion((state) => Object.hasOwn(state.autoOpened, root.key))
-  const opens = chosen === undefined && opensByDefault(group)
-  useLayoutEffect(() => {
-    if (opens && !autoOpened)
-      useSessionGroupExpansion.setState((state) => ({
-        autoOpened: { ...state.autoOpened, [root.key]: true },
-      }))
-  }, [opens, autoOpened, root.key])
+  const key = keyFor(root.key)
+  const expanded = useSessionGroupExpansion((state) => state.expanded[key] === true)
   const own = relationSlots(root)
   if (!children.length) {
     const row = render(root, own)
     return isRoot ? <>{row}</> : <div className="session-node-leaf">{row}</div>
   }
-  const shown = open || (chosen ?? (opens || autoOpened))
-  const toggle = () => useSessionGroupExpansion.getState().setExpanded(root.key, !shown)
+  const shown = open || expanded
+  const toggle = () => useSessionGroupExpansion.getState().setExpanded(key, !shown)
   const { badge, text, detail } = delegationSummary(children)
   const Icon = shown ? IconChevronDown : IconChevronRight
   return (
@@ -259,7 +199,12 @@ export function SessionGroupView<T extends SessionNode>({
         <div className={`session-group-children ${isRoot ? 'depth-1' : 'depth-2'}`}>
           {isRoot
             ? group.branches.map((branch) => (
-                <SessionGroupView key={branch.session.key} group={branch} render={render} />
+                <SessionGroupView
+                  key={branch.session.key}
+                  group={branch}
+                  keyFor={keyFor}
+                  render={render}
+                />
               ))
             : children.map((child) => (
                 <div key={child.key}>{render(child, relationSlots(child))}</div>

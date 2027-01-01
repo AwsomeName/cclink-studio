@@ -223,8 +223,7 @@ export function terminalReadModule(runtime: {
       const record = await runtime.terminalSessionStore?.getSession(grant.sessionId)
       if (
         !record ||
-        !sameWorkspaceIdentity(record.runtime.workspaceRef, grant.session.runtime.workspaceRef) ||
-        record.runtime.location !== 'local' ||
+        !sameTerminalRuntime(record.runtime, grant.session.runtime) ||
         signal.aborted ||
         c.abortSignal?.aborted ||
         mounts.resolve(target.key, c.conversationId)?.view !== grant.view ||

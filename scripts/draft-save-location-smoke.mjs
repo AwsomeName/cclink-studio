@@ -39,8 +39,8 @@ try {
     }
   })
   const draft = async (text) => {
-    await page.locator('.tab-create-plus-button').first().click()
-    await page.getByRole('menuitem', { name: 'Markdown', exact: true }).click()
+    await page.locator('.tab-more-button').first().click()
+    await page.getByRole('menuitem', { name: '新建 Markdown', exact: true }).click()
     const editor = page.locator('.ProseMirror:visible').last()
     await editor.click()
     await page.keyboard.type(text)

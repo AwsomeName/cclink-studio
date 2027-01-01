@@ -321,3 +321,37 @@ it('opens Markdown in the body for Agent requests, tree opens and recovered work
   expect(tabs.getActiveTab()?.id).toBe(id)
   expect(tabs.getActiveTab()?.editorPresentation).toBeUndefined()
 })
+
+it.each(['codexhost', 'cclink'] as const)(
+  'restores the %s App development selection only in its own project',
+  async (transport) => {
+    const ref = remoteWorkspaceRef(
+      { endpointId: 'host', workspaceId: 'demo', path: '/demo' },
+      transport,
+    )
+    useWorkspaceStore.getState().commitActiveWorkspace(ref)
+    const tab = {
+      id: 'app',
+      type: 'app-development' as const,
+      title: 'App 开发',
+      icon: '◫',
+      workspaceRef: ref,
+      productSelection: 'feature',
+    }
+    const restore = useTabStore.getState().hydrateFromWorkspaceState
+    restore({ tabs: [tab], activeTabId: tab.id }, { workspaceRef: ref })
+    expect(useTabStore.getState().tabs).toContainEqual(expect.objectContaining(tab))
+    const { captureClosedTabEntry, isNonLocalBatchAllowed } =
+      await import('../features/tab-recovery/recently-closed-model')
+    const entry = captureClosedTabEntry(tab, 0, undefined)!
+    expect(entry.snapshot?.productSelection).toBe('feature')
+    expect(
+      isNonLocalBatchAllowed(
+        { entries: [entry], id: 'batch', activeTabIdBefore: null, closedAt: 1, reason: 'close' },
+        true,
+      ),
+    ).toBe(true)
+    restore({ tabs: [tab], activeTabId: tab.id }, { workspaceRef: { ...ref, path: '/other' } })
+    expect(useTabStore.getState().tabs.some((t) => t.id === tab.id)).toBe(false)
+  },
+)

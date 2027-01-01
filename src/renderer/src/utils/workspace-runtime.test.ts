@@ -813,6 +813,55 @@ describe('workspace-runtime', () => {
     })
   })
 
+  it('saves lightweight live terminals, restores read-only records and reconciles fresh output', async () => {
+    const path = '/workspace/terminal-snapshot'
+    setWorkspaceStatePath(path)
+    const tab = terminalTab('live', path, 'pty')
+    const record = {
+      sessionId: 'pty',
+      runtime: tab.terminal.runtime,
+      status: 'running' as const,
+      createdAt: 1,
+      updatedAt: 2,
+      outputBuffer: [{ id: 'line', kind: 'stdout' as const, text: 'old output', timestamp: 2 }],
+      commandHistory: [{ id: 'cmd', command: 'pwd', actor: 'user' as const, timestamp: 1 }],
+    }
+    const live = { ...tab, terminalRecord: record }
+    const history = {
+      id: 'history',
+      type: 'terminal-record' as const,
+      title: 'Terminal 记录',
+      icon: 'terminal',
+      workspaceRef: tab.workspaceRef,
+      terminalRecord: record,
+    }
+    useTabStore.setState({ tabs: [live, history], activeTabId: tab.id })
+    await flushPendingWorkbenchTabWrites()
+    const delta = vi.mocked(window.cclinkStudio.workbenchTabs.applyDelta)
+    const ordinary = delta.mock.lastCall![0].upserts
+    expect(ordinary[0].terminal).toEqual(tab.terminal)
+    expect(ordinary[0]).not.toHaveProperty('terminalRecord')
+    expect(ordinary[1].terminalRecord).toEqual(record)
+    expect(useTabStore.getState().getActiveTab()?.terminalRecord).toBe(record)
+    delta.mockClear()
+    await persistRuntimeSections(path, undefined, { skipDrafts: true })
+    expect(delta.mock.lastCall![0].upserts).toEqual(ordinary)
+
+    // Even an old, unpruned workspace snapshot must not supply live output.
+    hydrateRuntimeSections(
+      workspaceSnapshot(path, { tabs: { tabs: [live, history], activeTabId: tab.id } }),
+    )
+    expect(useTabStore.getState().getActiveTab()?.terminalRecord).toBeUndefined()
+    const fresh = { ...record, outputBuffer: [{ ...record.outputBuffer[0], text: 'fresh output' }] }
+    vi.mocked(window.cclinkStudio.terminal.listSessions).mockResolvedValueOnce([fresh])
+    await reconcileTerminalRuntimeStatuses(path)
+    expect(useTabStore.getState().getActiveTab()?.terminalRecord).toEqual(fresh)
+    expect(
+      useTabStore.getState().tabs.find((item) => item.id === history.id)?.terminalRecord,
+    ).toEqual(record)
+    await flushPendingWorkbenchTabWrites()
+  })
+
   it('切回项目时用主进程 Terminal session 修正 Tab 的陈旧运行状态', async () => {
     setWorkspaceStatePath('/workspace/a')
     useTabStore.setState({
@@ -851,6 +900,29 @@ describe('workspace-runtime', () => {
       exitCode: 0,
     })
     expect(terminalB.terminal?.status).toBe('running')
+  })
+
+  it('ignores a late running result after exit and refuses another runtime on the same root', async () => {
+    setWorkspaceStatePath('/workspace/a')
+    const tab = terminalTab('a', '/workspace/a', 'same')
+    const current = { ...tab.terminal, status: 'exited' as const }
+    useTabStore.setState({ tabs: [{ ...tab, terminal: current }], activeTabId: 'a' })
+    const snapshot = {
+      sessionId: 'same',
+      runtime: current.runtime,
+      status: 'running' as const,
+      createdAt: 1,
+      updatedAt: 2,
+    }
+    for (const result of [
+      snapshot,
+      { ...snapshot, status: 'exited' as const, runtime: { ...current.runtime, hostId: 'other' } },
+    ]) {
+      vi.mocked(window.cclinkStudio.terminal.listSessions).mockResolvedValueOnce([result])
+      await reconcileTerminalRuntimeStatuses('/workspace/a')
+      expect(useTabStore.getState().getActiveTab()?.terminalRecord).toBeUndefined()
+      expect(useTabStore.getState().getActiveTab()?.terminal?.status).toBe('exited')
+    }
   })
 
   it('ignores a same-id terminal status from a different project', async () => {

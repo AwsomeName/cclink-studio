@@ -299,7 +299,8 @@ export function SettingsPage({
     () =>
       (!initialSection && lastLocation()) || {
         section: settingTarget(initialSection)?.sectionId ?? normalizeSection(initialSection),
-        service: connectionServiceFromSection(initialSection),
+        service:
+          settingTarget(initialSection)?.service ?? connectionServiceFromSection(initialSection),
       },
   )
   const { section: activeSection, service: connectionService, provider: focusProvider } = location
@@ -669,7 +670,21 @@ export function SettingsPage({
     setPendingLeave((pending) => pending ?? { proceed })
     return true
   }, [])
-  useEffect(() => registerSettingsLeaveGuard(guardLeave), [guardLeave])
+  const driveForm = activeSection === 'connections' && connectionService === 'google-drive'
+  useEffect(
+    () =>
+      registerSettingsLeaveGuard((proceed) => {
+        if (driveForm && serviceFormBusy) return true
+        if (
+          driveForm &&
+          connectionDirty &&
+          !window.confirm('放弃尚未保存的输入并离开设置？已保存的配置保持不变。')
+        )
+          return true
+        return guardLeave(proceed)
+      }),
+    [driveForm, serviceFormBusy, connectionDirty, guardLeave],
+  )
 
   const navigateSettings = (
     section: SettingsSectionId,
@@ -1630,7 +1645,7 @@ export function SettingsPage({
                 <strong>{activeSectionMeta.label}</strong>
               </div>
               <span className="studio-settings-scope-note">全局设置，对所有项目生效</span>
-              <button type="button" onClick={shell.onClose}>
+              <button type="button" disabled={driveForm && serviceFormBusy} onClick={shell.onClose}>
                 返回工作台
               </button>
             </header>

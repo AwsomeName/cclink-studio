@@ -269,6 +269,7 @@ export async function dispatchRemote(
       ...(draftChoice?.model && { model: draftChoice.model }),
       text,
     })
+    check()
     if (
       result.success &&
       (result.value.workspacePath !== ref.path || result.value.machineId !== ref.endpointId)
@@ -305,6 +306,7 @@ export async function dispatchRemote(
   enqueueCodexHostMessage(id, text, [], latest.views[id], undefined, [])
   markSubmitted()
   await store.advance(id)
+  check()
 }
 
 type Observation = { unknown?: boolean; message: string; done?: boolean; failed?: boolean }
@@ -317,7 +319,7 @@ export function observe(
   if (ref.transport === 'codexhost') {
     const s = host.getState()
     if (s.links[ref.endpointId] !== 'online' || s.viewErrors[id])
-      return { message: s.viewErrors[id] || '远程连接中断，等待重连核验' }
+      return { unknown: true, message: s.viewErrors[id] || '远程连接中断，等待重连核验' }
     const view = s.views[id]
     if (!view || !codexHostTabSession(s, ref, id)) return { message: '正在核对远程会话' }
     const t = view.turns.find((row) =>
@@ -325,7 +327,8 @@ export function observe(
     )
     if (detailed) {
       if (t?.state === 'unknown') return { unknown: true, message: '投递结果未知，未重发' }
-      if (t?.state === 'interrupted') return { failed: true, message: t.error || '远端已停止' }
+      if (t?.state === 'interrupted')
+        return { failed: true, message: t.error || '远端已停止，操作中断' }
       if (t?.state === 'stopping') return { message: '正在停止' }
       if (t?.state === 'waiting-question' || view.interactions.some((i) => i.questions))
         return { message: '等待回答，请查看远程会话' }
@@ -350,7 +353,7 @@ export function observe(
   const q = s.remoteMessageQueues[key]
   const session = s.sessions.find((row) => row.id === id && sessionMatchesRemoteWorkspace(row, ref))
   if (s.realtime.state !== 'online' || q?.needsReconcile)
-    return { message: '远程连接中断，等待重连核验' }
+    return { unknown: true, message: '远程连接中断，等待重连核验' }
   const messages = s.messages[key] ?? []
   const index = messages.findIndex((m) => m.type === 'user' && m.content.includes(marker))
   if (

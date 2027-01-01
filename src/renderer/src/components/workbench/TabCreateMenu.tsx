@@ -1,40 +1,33 @@
-import { macKeyboard } from '@shared/keybindings'
-import { useSettingsStore } from '../../stores/settings-store'
 import { useCallback, useRef, useState } from 'react'
-import type { TabType } from '../../types'
 import { FloatingSurface } from '../common/FloatingSurface'
-import {
-  IconFile,
-  IconFolder,
-  IconGlobe,
-  IconHistory,
-  IconMonitor,
-  IconPlus,
-  IconReopen,
-  IconTerminal,
-} from '../common/Icons'
+import { IconFile, IconFolder, IconMonitor, IconReopen, IconHistory } from '../common/Icons'
 import { useCommandShortcutLabel } from '../../features/shortcuts/use-command-shortcut-label'
-import { workspaceRefKey } from '@shared/workspace-ref'
 import { useRecentlyClosedStore } from '../../features/tab-recovery/recently-closed-store'
-import { useCommandStore, type Command } from '../../stores/command-store'
-import { useTabStore } from '../../stores/tab-store'
+import { useCommandStore } from '../../stores/command-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
+import { useTabStore } from '../../stores/tab-store'
 import { useToastStore } from '../common/Toast'
 import { RecentlyClosedMenu } from './RecentlyClosedMenu'
+import {
+  EntryIcon,
+  entryFilePath,
+  formatClosedTime,
+  restoreBatch,
+  useClosedBatches,
+} from './closed-tab-menu-items'
+import { resolveCommandAvailability } from './tab-command-availability'
 
-export interface TabCreateHandlers {
+export interface ProjectMenuActions {
   onNewDocument: () => void
-  onNewBrowser: () => void
-  localDesktop?: boolean
-  onNewDesktop: () => void
   onOpenLocalFile: () => void
   onBrowseLocalFolder: () => void
-  onNewTerminal: () => void
 }
-
-export interface TabCreateMenuProps extends TabCreateHandlers {
-  activeTabType?: TabType
-  onFocusGroup?: () => void
+export interface BackgroundAction {
+  id: string
+  label: string
+  subtitle: string
+  icon: React.ReactElement
+  action: () => void
 }
 
 interface CreateMenuItem {
@@ -42,34 +35,32 @@ interface CreateMenuItem {
   label: string
   subtitle?: string
   icon: React.ReactElement
+  batchId?: string
+  badge?: string
   shortcut: string | null
   enabled: boolean
   reason?: string
   action: () => void
 }
 
-function resolveCommandAvailability(
-  commands: readonly Command[],
-  commandId: string,
-): { enabled: boolean; reason?: string } {
-  const command = commands.find((candidate) => candidate.id === commandId)
-  if (!command?.enabled) return { enabled: true }
-  const result = command.enabled({ source: 'toolbar' })
-  return typeof result === 'boolean' ? { enabled: result } : result
-}
-
-/** 切页栏「＋」新建菜单按钮；首页折叠时也在页面顶栏复用。 */
+type MenuProps = {
+  quick?: CreateMenuItem[]
+  onFocusGroup?: () => void
+  hasHost: boolean
+  markdownShortcut: string | null
+} & (
+  | { project: ProjectMenuActions; background?: never; summary?: never }
+  | { project?: never; background: BackgroundAction[]; summary: string }
+)
 export function TabCreateMenu({
-  onNewDocument,
-  onNewBrowser,
-  localDesktop,
-  onNewDesktop,
-  onOpenLocalFile,
-  onBrowseLocalFolder,
-  onNewTerminal,
-  activeTabType,
+  quick = [],
+  project,
+  background,
+  summary,
   onFocusGroup,
-}: TabCreateMenuProps): React.ReactElement {
+  hasHost,
+  markdownShortcut,
+}: MenuProps) {
   const [open, setOpen] = useState(false)
   const [recentOpen, setRecentOpen] = useState(false)
   const buttonRef = useRef<HTMLButtonElement>(null)
@@ -78,39 +69,24 @@ export function TabCreateMenu({
   const commands = useCommandStore((state) => state.commands)
   const executeCommand = useCommandStore((state) => state.executeCommand)
   const showToast = useToastStore((state) => state.show)
-  const activeWorkspaceRef = useWorkspaceStore((state) => state.activeWorkspaceRef)
-  const storeActiveTabType = useTabStore(
-    (state) => state.tabs.find((tab) => tab.id === state.activeTabId)?.type,
+
+  const remote = useWorkspaceStore((s) => s.activeWorkspaceRef.kind === 'remote')
+  const workspaceHistory = useTabStore((s) => s.tabScope === undefined) && !!project
+  const { visibleBatches, missingFiles, restoring, matches, total } = useClosedBatches(
+    open && workspaceHistory,
+    5,
   )
-  const batches = useRecentlyClosedStore((state) => state.batches)
-  const storeWorkspaceKey = useRecentlyClosedStore((state) => state.workspaceKey)
-  const unseen = useRecentlyClosedStore((state) => state.unseen)
-
-  const visibleBatches = storeWorkspaceKey === workspaceRefKey(activeWorkspaceRef) ? batches : []
-  const workspaceHistory = useTabStore((state) => state.tabScope === undefined)
-  const showUnseenDot = workspaceHistory && unseen && visibleBatches.length > 0
-
-  const newTabShortcut = useCommandShortcutLabel('workbench.newTab')
-  const newBrowserShortcut = useCommandShortcutLabel('browser.newTab')
-  const newMarkdownShortcut = useCommandShortcutLabel('editor.newMarkdown')
-  const newTerminalShortcut = useCommandShortcutLabel('terminal.newTab')
-  const newDesktopShortcut = useCommandShortcutLabel('desktop.newTab')
+  const unseen = useRecentlyClosedStore((s) => s.unseen)
+  const showUnseenDot = workspaceHistory && unseen && total > 0
   const reopenShortcut = useCommandShortcutLabel('workbench.reopenClosedTab')
-
-  const effectiveTabType = activeTabType ?? storeActiveTabType
-  const terminalFirst = useSettingsStore(
-    (s) => macKeyboard() && s.settings.macNewTabTarget === 'terminal',
-  )
-  const newTabCreatesBrowser = effectiveTabType === 'browser'
-
-  const browserAvailability = resolveCommandAvailability(commands, 'browser.newTab')
-  const markdownAvailability = resolveCommandAvailability(commands, 'editor.newMarkdown')
-  // The registered terminal command depends on the current device probe.
-  useWorkspaceStore((state) => state.remoteStatus)
-  const terminalAvailability = resolveCommandAvailability(commands, 'terminal.newTab')
-  const desktopAvailability = resolveCommandAvailability(commands, 'desktop.newTab')
-  const reopenAvailability = resolveCommandAvailability(commands, 'workbench.reopenClosedTab')
-
+  const fileShortcut = useCommandShortcutLabel('file.openLocal')
+  const folderShortcut = useCommandShortcutLabel('folder.browseLocal')
+  const showMenu = () => {
+    onFocusGroup?.()
+    if (workspaceHistory && matches) useRecentlyClosedStore.getState().markSeen()
+    setRecentOpen(false)
+    setOpen(true)
+  }
   const closeAndReturnFocus = useCallback((): void => {
     setOpen(false)
     buttonRef.current?.focus({ preventScroll: true })
@@ -122,104 +98,76 @@ export function TabCreateMenu({
     handler()
   }
 
-  const primaryItems: CreateMenuItem[] = [
-    {
-      id: 'browser',
-      label: '网页',
-      icon: <IconGlobe size={15} />,
-      shortcut: newTabCreatesBrowser ? (newTabShortcut ?? newBrowserShortcut) : newBrowserShortcut,
-      enabled: browserAvailability.enabled,
-      reason: browserAvailability.reason,
-      action: () => runCreateAction(onNewBrowser),
-    },
-    {
+  const primaryItems: CreateMenuItem[] = quick.map((item) => ({
+    ...item,
+    label: item.id === 'terminal' && project ? '新建终端' : item.label,
+    action: () => runCreateAction(item.action),
+  }))
+  if (project)
+    primaryItems.push({
       id: 'markdown',
-      label: 'Markdown',
-      icon: <IconFile size={14} />,
-      shortcut:
-        !newTabCreatesBrowser && !terminalFirst
-          ? (newTabShortcut ?? newMarkdownShortcut)
-          : newMarkdownShortcut,
-      enabled: markdownAvailability.enabled,
-      reason: markdownAvailability.reason,
-      action: () => runCreateAction(onNewDocument),
-    },
-    {
-      id: 'terminal',
-      label: '终端',
-      icon: <IconTerminal size={15} />,
-      shortcut:
-        !newTabCreatesBrowser && terminalFirst
-          ? (newTabShortcut ?? newTerminalShortcut)
-          : newTerminalShortcut,
-      enabled: terminalAvailability.enabled,
-      reason: terminalAvailability.reason,
-      action: () => runCreateAction(onNewTerminal),
-    },
-    {
-      id: 'desktop',
-      label: localDesktop ? '桌面 / 屏幕预览' : '远程桌面',
-      subtitle: localDesktop ? '本机 / VNC' : undefined,
-      icon: <IconMonitor size={15} />,
-      shortcut: newDesktopShortcut,
-      enabled: desktopAvailability.enabled,
-      reason: desktopAvailability.reason,
-      action: () => runCreateAction(onNewDesktop),
-    },
-  ]
-
-  const localItems: CreateMenuItem[] = [
-    {
-      id: 'file.openLocal',
-      label: '打开文件…',
-      subtitle: '本机',
+      label: '新建 Markdown',
       icon: <IconFile size={15} />,
-      shortcut: useCommandShortcutLabel('file.openLocal'),
-      ...resolveCommandAvailability(commands, 'file.openLocal'),
-      action: () => runCreateAction(onOpenLocalFile),
-    },
-    {
-      id: 'folder.browseLocal',
-      label: '打开文件夹…',
-      subtitle: '本机',
-      icon: <IconFolder size={15} />,
-      shortcut: useCommandShortcutLabel('folder.browseLocal'),
-      ...resolveCommandAvailability(commands, 'folder.browseLocal'),
-      action: () => runCreateAction(onBrowseLocalFolder),
-    },
-  ]
-  const secondaryItems: CreateMenuItem[] = [
-    {
-      id: 'reopen',
-      label: '重新打开关闭的标签',
-      icon: <IconReopen size={15} />,
-      shortcut: reopenShortcut,
-      enabled: reopenAvailability.enabled,
-      reason: reopenAvailability.reason,
-      action: () => {
-        onFocusGroup?.()
-        setOpen(false)
-        void executeCommand('workbench.reopenClosedTab', { source: 'toolbar' }).then((result) => {
-          if (!result.ok && result.message) showToast(result.message, 'error')
+      shortcut: markdownShortcut,
+      ...resolveCommandAvailability(commands, 'editor.newMarkdown'),
+      action: () => runCreateAction(project.onNewDocument),
+    })
+  primaryItems.push({
+    id: 'other',
+    label: '连接其他 VNC…',
+    subtitle: hasHost ? '手动填写地址，不影响当前主机桌面' : undefined,
+    icon: <IconMonitor size={15} />,
+    shortcut: null,
+    ...resolveCommandAvailability(commands, 'desktop.connectOther'),
+    action: () =>
+      runCreateAction(() => {
+        void executeCommand('desktop.connectOther', { source: 'toolbar' }).then((result) => {
+          if (!result.ok) showToast(result.message ?? '无法打开 VNC', 'error')
         })
-      },
-    },
-    {
-      id: 'recent',
-      label: '最近关闭…',
-      icon: <IconHistory size={15} />,
-      shortcut: null,
-      enabled: workspaceHistory,
-      reason: workspaceHistory ? undefined : '仅记录项目工作台关闭的标签',
-      action: () => {
-        onFocusGroup?.()
-        setOpen(false)
-        useRecentlyClosedStore.getState().markSeen()
-        setRecentOpen(true)
-      },
-    },
-  ]
-
+      }),
+  })
+  const localItems: CreateMenuItem[] = project
+    ? [
+        {
+          id: 'file',
+          label: '打开文件…',
+          icon: <IconFile size={15} />,
+          shortcut: fileShortcut,
+          ...resolveCommandAvailability(commands, 'file.openLocal'),
+          action: () => runCreateAction(project.onOpenLocalFile),
+        },
+        {
+          id: 'folder',
+          label: '打开文件夹…',
+          icon: <IconFolder size={15} />,
+          shortcut: folderShortcut,
+          ...resolveCommandAvailability(commands, 'folder.browseLocal'),
+          action: () => runCreateAction(project.onBrowseLocalFolder),
+        },
+      ]
+    : []
+  const secondaryItems: CreateMenuItem[] = visibleBatches.map((batch, index) => {
+    const entry = batch.entries[0]
+    const multi = batch.entries.length > 1
+    const path = entryFilePath(entry)
+    const missing = !multi && !!path && missingFiles.has(path)
+    const busy = batch.entries.some((e) => restoring.has(e.id))
+    const reason = missing ? '文件已不存在' : busy ? '正在恢复' : undefined
+    return {
+      id: batch.id,
+      batchId: batch.id,
+      label: (entry.title || entry.url || '标签') + (multi ? ' 等' : ''),
+      badge: multi ? batch.entries.length + '个' : undefined,
+      icon: multi ? <IconReopen size={14} /> : <EntryIcon entry={entry} />,
+      shortcut:
+        reason ||
+        (index === 0 && reopenShortcut) ||
+        formatClosedTime(batch.closedAt, Date.now(), true),
+      reason,
+      enabled: !reason,
+      action: () => runCreateAction(() => restoreBatch(batch)),
+    }
+  })
   const firstEnabledId = [...primaryItems, ...localItems, ...secondaryItems].find(
     (item) => item.enabled,
   )?.id
@@ -240,17 +188,19 @@ export function TabCreateMenu({
           ref={item.id === firstEnabledId ? initialFocusRef : undefined}
           type="button"
           role="menuitem"
+          data-closed-batch-id={item.batchId}
           tabIndex={-1}
           className="tab-create-menu-item"
           disabled={!item.enabled}
           title={title}
-          aria-label={item.label}
+          aria-label={[item.badge, item.label, item.reason].filter(Boolean).join(' ')}
           onClick={() => {
             if (item.enabled) item.action()
           }}
         >
           {item.icon}
           <span className="tab-create-menu-label">
+            {item.badge && <span className="tab-batch-count">{item.badge}</span>}
             {item.label}
             {item.subtitle && <small>{item.subtitle}</small>}
           </span>
@@ -265,44 +215,46 @@ export function TabCreateMenu({
       <button
         ref={buttonRef}
         type="button"
-        className="tab-create-button tab-create-plus-button"
-        title="新建"
-        aria-label="新建"
+        className="tab-create-button tab-more-button"
+        aria-description={summary || undefined}
+        title={summary ? '更多 · ' + summary : '更多'}
+        aria-label="更多"
         aria-haspopup="menu"
         aria-expanded={open || recentOpen}
         onClick={() => {
-          if (open) {
+          if (open || recentOpen) {
+            setRecentOpen(false)
             setOpen(false)
-            return
-          }
-          onFocusGroup?.()
-          setRecentOpen(false)
-          setOpen(true)
+          } else showMenu()
         }}
         onKeyDown={(event) => {
           if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
             event.preventDefault()
-            onFocusGroup?.()
-            setRecentOpen(false)
-            setOpen(true)
+            showMenu()
           }
         }}
       >
-        <IconPlus size={14} />
+        <svg width="15" height="15" viewBox="0 0 15 15" fill="currentColor" aria-hidden="true">
+          {[2.5, 7.5, 12.5].map((cx) => (
+            <circle key={cx} cx={cx} cy="7.5" r="1.25" />
+          ))}
+        </svg>
+        {summary && <span className="tab-tool-sr">{summary}</span>}
+        {!!background?.length && <span className="tab-background-dot" aria-hidden="true" />}
         {showUnseenDot && <span className="recently-closed-dot" aria-hidden="true" />}
       </button>
       <FloatingSurface
         open={open}
         anchorRef={buttonRef}
         initialFocusRef={initialFocusRef}
-        placement="bottom-start"
+        placement="bottom-end"
         gap={6}
         className="tab-create-menu-popover"
         onRequestClose={closeAndReturnFocus}
       >
         <div
           role="menu"
-          aria-label="新建"
+          aria-label="更多"
           onKeyDown={(event) => {
             if (event.key === 'Escape' || event.key === 'Tab') {
               event.preventDefault()
@@ -346,17 +298,67 @@ export function TabCreateMenu({
         >
           {primaryItems.map(renderMenuItem)}
           <div className="tab-create-menu-divider" role="separator" />
-          {localItems.map(renderMenuItem)}
-          <div className="tab-create-menu-divider" role="separator" />
-          {secondaryItems.map(renderMenuItem)}
+          {background ? (
+            <>
+              <div className="tab-menu-heading">其他主机后台保活</div>
+              {background.length ? (
+                background.map((item) =>
+                  renderMenuItem({
+                    ...item,
+                    enabled: true,
+                    shortcut: null,
+                    action: () => {
+                      setOpen(false)
+                      item.action()
+                    },
+                  }),
+                )
+              ) : (
+                <div className="tab-menu-empty">无其他后台保活</div>
+              )}
+            </>
+          ) : (
+            <>
+              {remote && <div className="tab-menu-heading">本机文件</div>}
+              {localItems.map(renderMenuItem)}
+              {workspaceHistory && (
+                <>
+                  <div className="tab-create-menu-divider" role="separator" />
+                  <div className="tab-menu-heading">
+                    最近关闭
+                    {total > 0 && (
+                      <span>
+                        {visibleBatches.length} / {total}
+                      </span>
+                    )}
+                  </div>
+                  {secondaryItems.length ? (
+                    <div role="group" aria-label="最近关闭">
+                      {secondaryItems.map(renderMenuItem)}
+                    </div>
+                  ) : (
+                    <div className="tab-menu-empty">暂无最近关闭的标签</div>
+                  )}
+                  {renderMenuItem({
+                    id: 'history',
+                    label: '全部关闭记录与浏览历史…',
+                    icon: <IconHistory size={15} />,
+                    shortcut: null,
+                    enabled: true,
+                    action: () => {
+                      setOpen(false)
+                      setRecentOpen(true)
+                    },
+                  })}
+                </>
+              )}
+            </>
+          )}
         </div>
       </FloatingSurface>
-      <RecentlyClosedMenu
-        open={workspaceHistory && recentOpen}
-        onOpenChange={setRecentOpen}
-        anchorRef={buttonRef}
-        hideTrigger
-      />
+      {workspaceHistory && recentOpen && (
+        <RecentlyClosedMenu open onOpenChange={setRecentOpen} anchorRef={buttonRef} hideTrigger />
+      )}
     </>
   )
 }

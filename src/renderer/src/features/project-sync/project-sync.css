@@ -94,6 +94,9 @@
   margin: 10px 0 0;
   font-size: 13px;
 }
+.project-sync-panel > .workspace-settings-title-row + h4 {
+  margin-top: 0;
+}
 .project-sync-panel footer {
   display: flex;
   align-items: center;

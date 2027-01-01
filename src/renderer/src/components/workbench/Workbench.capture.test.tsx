@@ -14,6 +14,8 @@ import { createAgentConversationState } from '../../features/agent-conversations
 import * as attachments from '../../features/agent-conversations/image-attachments'
 import { cancelImageImport } from '../../features/agent-conversations/image-import-jobs'
 import { ProjectConversation, type ProjectSession } from '../agent-panel/project-conversation'
+import { createTabCommands } from '../../bootstrap/commands/tab-commands'
+import { collapseTools } from './TabBar'
 import { Workbench } from './Workbench'
 import { useCommandStore } from '../../stores/command-store'
 import { createAgentCommands } from '../../bootstrap/commands/agent-commands'
@@ -263,7 +265,10 @@ const remote = remoteWorkspaceRef(
   { endpointId: 'mac', endpointName: '工作机', workspaceId: 'repo', path: '/repo' },
   'codexhost',
 )
-it.each(['hub:sales', 'host:mac'])('hides the desktop launch button in %s', async (scope) => {
+it.each([
+  ['hub:sales', 1],
+  ['host:mac', 0],
+] as const)('shows the desktop shortcut only for supported scopes in %s', async (scope, count) => {
   const workspaceRef = remote
   const tabScope = scope
   useWorkspaceStore.setState({ activeWorkspaceRef: workspaceRef })
@@ -274,7 +279,7 @@ it.each(['hub:sales', 'host:mac'])('hides the desktop launch button in %s', asyn
   })
   await act(async () => root.render(<Workbench />))
   expect(host.querySelector('.tab-bar')).toBeTruthy()
-  expect(host.querySelector('.remote-desktop-launch')).toBeNull()
+  expect(host.querySelectorAll('.remote-desktop-launch')).toHaveLength(count)
 })
 it.each([remote, { kind: 'local' as const, path: '/repo' }])(
   'shows one desktop shortcut on an empty $kind strip and only on the right in split view',
@@ -297,7 +302,9 @@ it.each([remote, { kind: 'local' as const, path: '/repo' }])(
       remote.kind === 'remote' ? '工作机' : '本机屏幕',
     )
     expect(launch.textContent).toBe('')
-    expect(launch.nextElementSibling?.className).toBe('tab-strip-plus')
+    expect(launch.nextElementSibling?.classList.contains('tab-more-button')).toBe(true)
+    expect(host.querySelectorAll('.tab-quick-tools')).toHaveLength(2)
+    expect(host.querySelectorAll('[data-group-side=left] .tab-quick-tools button')).toHaveLength(3)
   },
 )
 
@@ -326,3 +333,146 @@ it('reveals a focused asset tab and leaves the session list on a tab strip click
   })
   expect(useUIStore.getState()).toMatchObject({ agentPanelMode: 'right', agentContentMode: 'chat' })
 })
+
+it.each([
+  [88, 40, 0, 369],
+  [118, 40, 0, 399],
+  [88, 40, 86, 413],
+  [118, 160, 0, 500],
+])('expands only once for tools=%i pins=%i detached=%i', (tools, pins, detached, threshold) => {
+  const changes: number[] = []
+  let previous = true
+  for (let width = 150; width <= 600; width++) {
+    const overflow = detached || (width <= 360 ? 32 : 42)
+    const collapsed = collapseTools(width, tools, pins + 39, overflow)
+    if (collapsed !== previous) changes.push(width)
+    if (width >= 500) expect(collapsed).toBe(false)
+    previous = collapsed
+  }
+  expect(changes).toEqual([threshold])
+})
+
+it.each(['horizontal', 'vertical', 'scrollbar'])(
+  'keeps the active tab through resize until the user scrolls via %s',
+  async (source) => {
+    const resize = new Set<() => void>()
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private callback: () => void) {}
+        observe(el: Element) {
+          if (el.matches('.tab-strip,.tab-strip-shell')) resize.add(this.callback)
+        }
+        disconnect() {
+          resize.delete(this.callback)
+        }
+      },
+    )
+    const tabs = Array.from({ length: 7 }, (_, i) => ({ ...file, id: 'doc' + i, title: i + '.md' }))
+    split(tabs[5], tabs[6], tabs[5])
+    useTabStore.setState({ tabs })
+    await act(async () => root.render(<Workbench />))
+    const strip = host.querySelector<HTMLElement>('[data-group-side=left] .tab-strip')!
+    const bar = strip.closest<HTMLElement>('.tab-bar')!
+    let viewport = 240
+    let groupWidth = 416
+    Object.defineProperty(bar, 'clientWidth', { get: () => groupWidth })
+    Object.defineProperties(strip, {
+      clientWidth: { get: () => viewport },
+      scrollWidth: { value: 640 },
+    })
+    strip.getBoundingClientRect = () => new DOMRect(0, 0, viewport, 36)
+    Array.from(strip.children).forEach((el, i) => {
+      el.getBoundingClientRect = () =>
+        new DOMRect(i * 96 - strip.scrollLeft, 0, i === 5 ? 160 : 96, 36)
+    })
+    const resizeTo = async (width: number, available: number) => {
+      groupWidth = width
+      viewport = available
+      await act(async () => {
+        for (const notify of [...resize]) notify()
+      })
+    }
+    // Window widths in 4a, including Chromium's offset change during the return trip.
+    for (const [windowWidth, group, available] of [
+      [1100, 246, 119],
+      [900, 160, 33],
+      [700, 156, 29],
+      [900, 160, 33],
+      [1100, 246, 119],
+      [1250, 321, 193.5],
+      [1300, 346, 218.5],
+      [1347, 369, 160],
+    ]) {
+      if (windowWidth === 700) {
+        strip.scrollLeft = 325.5
+        act(() => {
+          strip.dispatchEvent(new Event('scroll'))
+        })
+      }
+      await resizeTo(group, available)
+      const rect = strip.querySelector('.tab.active')!.getBoundingClientRect()
+      expect(rect.left).toBeGreaterThanOrEqual(-1)
+      if (available >= 160) expect(rect.right).toBeLessThanOrEqual(available + 1)
+    }
+    act(() => {
+      if (source === 'scrollbar')
+        strip.dispatchEvent(new MouseEvent('pointerdown', { clientY: 36 }))
+      else
+        strip.dispatchEvent(
+          new WheelEvent('wheel', source === 'horizontal' ? { deltaX: -300 } : { deltaY: -300 }),
+        )
+      if (source !== 'vertical') strip.scrollLeft -= 300
+      strip.dispatchEvent(new Event('scroll'))
+      window.dispatchEvent(new MouseEvent('pointerup'))
+    })
+    const away = strip.scrollLeft
+    expect(away).toBeLessThan(300)
+    await resizeTo(321, 193.5)
+    await resizeTo(369, 160)
+    expect(strip.scrollLeft).toBe(away)
+    await act(async () => useTabStore.setState({ activeTabId: tabs[0].id }))
+    expect(strip.scrollLeft).toBe(0)
+  },
+)
+it.each([false, true])(
+  'keeps the indicated left desktop through pointerdown and click, stale=%s',
+  async (stale) => {
+    const ref = { kind: 'local' as const, path: '/repo' }
+    const left: Tab = {
+      ...file,
+      type: 'remote-desktop',
+      workspaceRef: ref,
+      desktopMode: 'vnc',
+      desktopTarget: { deviceId: 'device' },
+    }
+    const right: Tab = {
+      ...left,
+      id: 'right',
+      desktopMode: 'local-capture',
+      desktopTarget: undefined,
+    }
+    useWorkspaceStore.setState({ activeWorkspaceRef: ref })
+    split(left, right, left)
+    const old = useCommandStore.getState().commands
+    useCommandStore.setState({ commands: createTabCommands() })
+    try {
+      await act(async () => root.render(<Workbench />))
+      const launch = host.querySelector('[data-group-side=right] .remote-desktop-launch svg')!
+      const activate = vi.spyOn(useTabStore.getState(), 'activateTab')
+      await act(async () => {
+        launch.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }))
+      })
+      expect(useTabStore.getState().activeTabId).toBe(left.id)
+      if (stale)
+        await act(async () => useTabStore.setState({ tabs: [{ ...left, type: 'editor' }, right] }))
+      await act(async () => {
+        launch.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+      })
+      if (stale) expect(activate).not.toHaveBeenCalled()
+      else expect(activate).toHaveBeenCalledWith(left.id)
+    } finally {
+      useCommandStore.setState({ commands: old })
+    }
+  },
+)

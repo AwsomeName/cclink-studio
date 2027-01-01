@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { editMessageBody } from '@shared/message-parts'
-import { localWorkspaceRef } from '@shared/workspace-ref'
+import { projectView } from '@shared/project-view'
+import { localWorkspaceRef, sameWorkspaceIdentity, type ProjectRef } from '@shared/workspace-ref'
 import { useTabStore } from '../../stores/tab-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useUIStore } from '../../stores/ui-store'
@@ -23,12 +24,15 @@ export function openDirectory(
   type: 'production-board' | 'product-design',
   goal?: string,
   title?: string,
+  expected?: ProjectRef,
 ) {
   const ref = useWorkspaceStore.getState().activeWorkspaceRef
   if (
-    ref.kind !== 'local' ||
+    ref.kind === 'global' ||
+    !projectView(ref, type).supported ||
+    (ref.kind === 'remote' && (!expected || !sameWorkspaceIdentity(expected, ref))) ||
     ref.path !== root ||
-    !(dir === root || dir.startsWith(root + '/')) ||
+    !(dir === root || dir.startsWith(root.replaceAll('\\', '/').replace(/\/+$/, '') + '/')) ||
     dir.split('/').some((p) => p === '..' || p === '.' || p.includes('\\'))
   )
     throw Error('请选择当前项目内的目录')
@@ -43,6 +47,7 @@ export function openDirectory(
   })
   const active = useTabStore.getState().getActiveTab()
   if (active?.type !== type || active.filePath !== dir) return
+  if (projectView(ref, type).readOnly) return active.id
   if (goal) updateDirectoryTab(active.id, { directoryGoal: goal })
   showBoundChat()
   return active.id

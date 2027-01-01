@@ -38,11 +38,11 @@ type PinRow = { id: string; hubSource?: string | null }
 export function useSessionMarks(ref: WorkspaceRef, source?: string) {
   const pins = useUIStore((s) => s.sessionPins)
   const independent = useUIStore((s) => s.independentSessions)
-  const order = ({ id, hubSource }: PinRow) =>
-    pins[sessionPinKey(ref, id, hubSource ?? source)] ?? 0
-  const independentAt = ({ id, hubSource }: PinRow) =>
-    independent[sessionPinKey(ref, id, hubSource ?? source)]
-  return { order, independentAt }
+  const keyFor = (id: string, hubSource?: string | null) =>
+    sessionPinKey(ref, id, hubSource ?? source)
+  const order = ({ id, hubSource }: PinRow) => pins[keyFor(id, hubSource)] ?? 0
+  const independentAt = ({ id, hubSource }: PinRow) => independent[keyFor(id, hubSource)]
+  return { keyFor, order, independentAt }
 }
 
 export function toggleSessionPin(key: string) {

@@ -1,24 +1,13 @@
+import { productDocumentFolders } from '@shared/app-development'
+import { openRemoteFile } from '../cclink-remote/remote-file-navigation'
+import { sameWorkspaceIdentity } from '@shared/workspace-ref'
+import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useEffect, useState } from 'react'
-import type { ProductNode, ProductSnapshot } from '@shared/app-development'
+import type { ProductNode, ProductSnapshot, ProductScan } from '@shared/app-development'
 import { fileTreeMenuEvents, openFileTreeNode } from '../../components/sidebar/FileTree'
 import { useFsStore, type FileTreeNode } from '../../stores/fs-store'
 import { findFileTreeNode } from '../../utils/workspace-tree'
 import { currentLocalRoot, useActiveLocalRoot } from '../workspace-open/project-tools'
-
-// Only the feature's own material. Do not descend into nested features or build artifacts.
-const featureFolders = new Map<string, RegExp | null>([
-  ['screens', /\.ya?ml$/i],
-  ['scenes', /\.ya?ml$/i],
-  ['mockups', /\.html$/i],
-  ['mockups/b', /\.html$/i],
-  ['rounds', /\.ya?ml$/i],
-  ['cases', /^index\.yaml$/],
-  ['runs', null],
-  ['runs/1-define', /^(review|redraw)\.json$/],
-  ['runs/2-develop', /^screens\.json$/],
-  ['runs/3-cases', /^authoring\.json$/],
-  ['runs/4-iterate', /^(screens|station)\.json$/],
-])
 
 // File commands validate membership in this same tree. Populate it without changing
 // the user's selection or expanded directories in the Files panel.
@@ -48,7 +37,7 @@ async function loadFiles(
   files.push(...entries.filter((f) => f.name === manifest && f.type === 'file' && !f.symbolicLink))
   if (feature) {
     const folders = new Map([['', entries]])
-    for (const [folder, pattern] of featureFolders) {
+    for (const [folder, pattern] of productDocumentFolders) {
       const parts = folder.split('/')
       const name = parts.pop()
       const sub = folders.get(parts.join('/'))?.find((entry) => entry.name === name)
@@ -73,6 +62,8 @@ export function ProductNodeFiles({
   snapshot: ProductSnapshot | null
 }) {
   const root = useActiveLocalRoot()
+  const ref = useWorkspaceStore((s) => s.activeWorkspaceRef)
+  const scan = snapshot as ProductScan | null
   const directory = owner?.path ?? 'product'
   const feature = owner?.kind === 'feature'
   const [expanded, setExpanded] = useState(false)
@@ -82,9 +73,13 @@ export function ProductNodeFiles({
     snapshot: ProductSnapshot
     files?: FileTreeNode[]
   }>()
-  const available = root && snapshot && snapshot.status !== 'error'
+  const remote =
+    ref.kind === 'remote' && scan?.workspaceRef && sameWorkspaceIdentity(ref, scan.workspaceRef)
+      ? ref
+      : undefined
+  const available = (root || remote) && snapshot && snapshot.status !== 'error'
   useEffect(() => {
-    if (!available) return
+    if (!available || !root) return
     let disposed = false
     const current = () => !disposed && currentLocalRoot() === root
     void loadFiles(root, directory, feature, current).then((files) => {
@@ -99,7 +94,14 @@ export function ProductNodeFiles({
     result?.root === root &&
     result.directory === directory &&
     result.snapshot === snapshot
-  const files = loaded ? result.files : undefined
+  const files =
+    available && remote
+      ? (scan?.documents[directory] ?? []).map(
+          (path): FileTreeNode => ({ path, name: path.split('/').at(-1)!, type: 'file' }),
+        )
+      : loaded
+        ? result.files
+        : undefined
   return (
     <div className="appdev-node-files">
       <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
@@ -112,7 +114,7 @@ export function ProductNodeFiles({
             <span role="status">
               {!available
                 ? '暂无可用目录'
-                : !loaded
+                : !loaded && !remote
                   ? '正在读取文件…'
                   : files
                     ? '暂无关联文件'
@@ -124,10 +126,16 @@ export function ProductNodeFiles({
               key={file.path}
               type="button"
               title={file.path}
-              onClick={() => void openFileTreeNode(file, root)}
-              {...fileTreeMenuEvents(file, root)}
+              onClick={() =>
+                remote
+                  ? openRemoteFile(remote, file.path, { viewOnly: true })
+                  : void openFileTreeNode(file, root)
+              }
+              {...(!remote && fileTreeMenuEvents(file, root))}
             >
-              <span>{file.path.slice(`${root}/${directory}/`.length)}</span>
+              <span>
+                {file.path.slice((remote ? '' : root + '/').length + directory.length + 1)}
+              </span>
               <span aria-hidden="true">↗</span>
             </button>
           ))}

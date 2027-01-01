@@ -13,6 +13,7 @@ import {
   type ProjectSyncSetupChoice,
   openProjectSyncSettings,
   projectSyncLabel,
+  showPrivateRepository,
   runProjectSync,
   useProjectSync,
 } from './project-sync-view-state'
@@ -60,7 +61,12 @@ export function ProjectSyncCard({
       <h2>同步</h2>
       <span
         className={
-          'project-sync-tag ' + (!snap?.remoteUrl ? '' : isProjectSyncPaused(state) ? 'warn' : 'ok')
+          'project-sync-tag ' +
+          (!snap?.remoteUrl || state.busy
+            ? ''
+            : isProjectSyncPaused(state) || !snap.checkedAt
+              ? 'warn'
+              : 'ok')
         }
       >
         {backup
@@ -73,7 +79,9 @@ export function ProjectSyncCard({
                 ? '已暂停'
                 : state.busy
                   ? '同步中'
-                  : '已同步'}
+                  : snap.checkedAt
+                    ? '已同步'
+                    : projectSyncLabel(state)}
       </span>
       {snap?.remoteUrl && (
         <button disabled={state.busy} onClick={() => void runProjectSync(path, true)}>
@@ -138,7 +146,10 @@ export function ProjectSyncCard({
       )}
       <dl className="project-sync-kv">
         <dt>位置</dt>
-        <dd>github.com/{repo}（私有）</dd>
+        <dd>
+          github.com/{repo}
+          {showPrivateRepository(state) && '（私有）'}
+        </dd>
         <dt>上次</dt>
         <dd>
           {snap.checkedAt

@@ -1,3 +1,4 @@
+import { kaggleComputeModule } from '../mcp/modules/kaggle-compute'
 import { AppDevelopmentTools } from '../mcp/modules/app-development'
 import { hostsIpcEvents } from '../../shared/ipc/hosts'
 import { LocalDelegation } from '../session-delegation/local'
@@ -7,7 +8,7 @@ import { colabModule } from '../mcp/modules/colab-compute'
 import { localBackendModule } from '../mcp/modules/local-backend'
 import { cloudModule } from '../mcp/modules/cloud-services'
 import { localHostingWorkspace } from '../local-backends/company-products'
-import { isFixedSpacePath } from '../../shared/fixed-spaces'
+import { isFixedSpacePath, findFixedSpaceRoleByPath } from '../../shared/fixed-spaces'
 import { pdfReadModule } from '../pdf/pdf-read-module'
 import { terminalReadModule } from '../terminal/terminal-mounts'
 import { EdaToolModule } from '../mcp/modules/eda'
@@ -137,6 +138,13 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
 
   if (!runtime.toolHost) return
 
+  if (runtime.kaggleCompute)
+    runtime.toolHost.registerModule(
+      kaggleComputeModule(
+        () => runtime.kaggleCompute,
+        (path) => findFixedSpaceRoleByPath(runtime.workspaceStateService?.getFixedSpaces(), path),
+      ),
+    )
   if (runtime.modalCompute)
     runtime.toolHost.registerModule(modalComputeModule(() => runtime.modalCompute))
   if (runtime.cloudStorage)

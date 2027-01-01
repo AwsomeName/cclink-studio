@@ -27,7 +27,8 @@ import { useEditorStore } from '../../stores/editor-store'
 import { editStage } from '@shared/project-home-plan'
 import { PlanConflict } from '../project-home/PlanCard'
 import { usePlanDrafts } from '../project-home/plan-draft'
-import { saveRemotePlan, stopWaiting, useRemotePlanSaves, viewRemoteSave } from './remote-plan'
+import { useChangeView } from '../remote-session/project-change'
+import { saveRemotePlan } from './remote-plan'
 import { ProjectHome } from '../project-home/ProjectHome'
 import { HomeContents, HomeActions } from './HomeContents'
 import { NewHome } from './NewHome'
@@ -103,7 +104,14 @@ export function StudioHome({ progress, ...props }: Props & { progress?: boolean 
   const key = workspace.kind === 'remote' ? draftKey(workspace) : ''
   const remoteDraft = useRemoteHomes((s) => s.drafts[key])
   const pending = remoteDraft?.pending
-  const planSave = useRemotePlanSaves((s) => s.saves[key])
+  const {
+    view: planSave,
+    end,
+    resume,
+    reveal,
+  } = useChangeView(workspace.kind === 'remote' ? workspace : undefined, 'home', () => {
+    useWorkspaceStore.setState((s) => ({ homeRevision: s.homeRevision + 1 }))
+  })
   const [source, setSource] = useState<string | null>()
   const [ruleText, setRuleText] = useState<string | null>()
   const [evidence, setEvidence] = useState<string[]>()
@@ -372,11 +380,12 @@ export function StudioHome({ progress, ...props }: Props & { progress?: boolean 
             collect={workspace.kind === 'remote'}
             draftScope={key || undefined}
             saving={
-              workspace.kind === 'remote' && planSave
+              workspace.kind === 'remote' && planSave?.marker
                 ? {
                     message: planSave.message,
-                    view: planSave.session ? () => viewRemoteSave(workspace) : undefined,
-                    stop: () => stopWaiting(workspace),
+                    view: reveal,
+                    retry: planSave.busy ? undefined : resume,
+                    stop: end,
                   }
                 : undefined
             }

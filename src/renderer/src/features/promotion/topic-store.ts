@@ -6,12 +6,8 @@ import type { TopicCommand, TopicFeature, TopicSnapshot } from '@shared/promotio
 import { scheduledWritingId } from '@shared/promotion-writing'
 import { selectScheduledWriting } from './writing-store'
 import { isWorkspaceTargetCurrent } from '../../stores/workspace-store'
-import {
-  openPromotionPage,
-  takeTopicSource,
-  topicSourceEvent,
-  type TopicSource,
-} from './asset-library'
+import { openPromotionPage } from './promotion-navigation'
+import { takeTopicSource, topicSourceEvent, type TopicSource } from './asset-library'
 import { createPromotionProjection, watchPromotionFiles } from './promotion-store'
 
 export const topicViews = { daily: '今日自动出题', scheduled: '已排期主题', calendar: '排期日历' }

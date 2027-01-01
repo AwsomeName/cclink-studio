@@ -115,17 +115,23 @@ export async function openCurrentHostTerminal(connect = true): Promise<void> {
 
 type Access = ReturnType<typeof useTerminalStore.getState>['accessBySessionId']
 
+export function runningTerminalHost(tab: Tab, access: Access) {
+  if (
+    tab.type !== 'terminal' ||
+    !tab.terminal ||
+    isTerminalFinalStatus(tab.terminal.status) ||
+    isTerminalAccessEnded(access[tab.terminal.sessionId ?? ''])
+  )
+    return
+  return hostIdFromScope(tab.tabScope)
+}
+
 /** Terminals per host that still have a process. Ended ones keep their Tab but do not count. */
 export function countHostTerminals(tabs: Tab[], access: Access): Record<string, number> {
   const counts: Record<string, number> = {}
   for (const tab of tabs) {
-    const id = hostIdFromScope(tab.tabScope)
-    if (id === undefined || tab.type !== 'terminal' || !tab.terminal) continue
-    if (
-      isTerminalFinalStatus(tab.terminal.status) ||
-      isTerminalAccessEnded(access[tab.terminal.sessionId ?? ''])
-    )
-      continue
+    const id = runningTerminalHost(tab, access)
+    if (id === undefined) continue
     counts[id] = (counts[id] ?? 0) + 1
   }
   return counts

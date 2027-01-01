@@ -36,7 +36,7 @@ export class TransferQueue {
     private db: StorageStore,
     private auth: Connection,
     credentials: CredentialService,
-    private changed: () => void,
+    private changed: (contentChanged?: boolean) => void,
     private files?: FileService,
     private saved?: SavedCheck,
   ) {
@@ -93,6 +93,19 @@ export class TransferQueue {
     const next = { ...j, ...patch, updated: Math.max(j.updated + 1, Date.now()) }
     this.db.write(next, j.attempt, j.direction === 'upload' ? next.offset - j.offset : 0)
     this.records.set(j.taskId, next)
+    if (next.verified && !j.verified && next.direction === 'upload' && next.committed) {
+      // A successful manual probe clears the account-wide hold. Other jobs
+      // still need their own explicit resume, including after a restart.
+      for (const row of this.accountJobs()) {
+        if (row.state === 'quota_paused')
+          this.update(row, {
+            state: 'paused',
+            reason: 'quota_recovered',
+            retryAt: undefined,
+            message: '已有上传通过，请手动续传此任务',
+          })
+      }
+    }
     if (next.verified && !j.verified && next.fileId && next.version) {
       for (const row of this.accountJobs()) {
         if (row.taskId === next.taskId || !row.verified) continue
@@ -102,7 +115,15 @@ export class TransferQueue {
           this.update(row, { verified: false, message: '本机版本已更新' })
       }
     }
-    this.changed()
+    // A committed upload can still end paused, cancelled or awaiting verification.
+    // Only invalidate listings at a state boundary, never for each chunk.
+    this.changed(
+      next.direction === 'upload' &&
+        ((active(j) &&
+          !active(next) &&
+          (next.committed || !!next.folderMode || !!next.committing)) ||
+          (!j.committed && next.committed && !active(next))),
+    )
     return next
   }
   private accountJobs() {
@@ -128,16 +149,15 @@ export class TransferQueue {
     }
   }
   observe(files: import('../../shared/cloud-storage').CloudFile[]) {
+    if (!files.length) return
+    const byId = new Map(files.map((f) => [f.id, f]))
     for (const job of this.accountJobs()) {
       if (!job.verified) continue
-      if (
-        job.folderMode === 'tree' &&
-        files.some((f) => f.trashed && this.db.contains(job.taskId, f.id))
-      ) {
-        this.update(job, { verified: false, message: '目录内文件已回收' })
+      if (job.folderMode === 'tree' && this.db.changedChild(job.taskId, byId)) {
+        this.update(job, { verified: false, message: '目录内文件已变更或回收' })
         continue
       }
-      const latest = files.find((f) => f.id === job.fileId)
+      const latest = job.fileId && byId.get(job.fileId)
       if (latest && (latest.trashed || latest.version !== job.version))
         this.update(job, { verified: false, message: '云端版本已更新' })
     }
@@ -146,6 +166,7 @@ export class TransferQueue {
     const jobs = this.accountJobs()
     return {
       activeCount: jobs.filter(active).length,
+      pausedCount: jobs.filter((j) => !active(j) && !terminal(j)).length,
       quotaPaused: jobs.some((j) => j.state === 'quota_paused'),
       uploaded24h: this.db.traffic(this.db.profile().accountKey ?? ''),
     }

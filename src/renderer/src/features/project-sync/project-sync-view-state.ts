@@ -71,29 +71,43 @@ export function projectSyncLabel(state: ProjectSyncState): string {
         ? '未设置同步 · 手机和 iPad 上看不到'
         : '尚未选择同步'
   if (isProjectSyncPaused(state)) return '同步暂停 · 查看原因'
-  if (state.pending) return '有待同步的改动'
+  if (state.pending && state.snapshot.checkedAt) return '有待同步的改动'
   return state.snapshot.checkedAt
     ? '已同步 · ' +
         new Date(state.snapshot.checkedAt).toLocaleTimeString([], {
           hour: '2-digit',
           minute: '2-digit',
         })
-    : '已设置同步'
+    : '尚未完成首次同步'
+}
+
+export function showPrivateRepository(state: ProjectSyncState): boolean {
+  return (
+    !!state.snapshot?.remoteUrl &&
+    !state.busy &&
+    !['REPOSITORY_NOT_PRIVATE', 'INVALID_REPOSITORY'].includes(state.errorCode ?? '')
+  )
 }
 
 /** Reads what this computer last recorded; never contacts GitHub. */
-export async function loadProjectSync(path: string): Promise<void> {
+export async function loadProjectSync(path: string): Promise<boolean> {
+  const before = useStore.getState()[path]?.snapshot
   const sections = await window.cclinkStudio.workspaceState
     .get(path)
     .then((v) => v.sections)
     .catch(() => undefined)
+  if (useStore.getState()[path]?.snapshot !== before || (!sections && before)) return false
   const saved = sections?.[PROJECT_SYNC_SECTION] as GitTransferSnapshot | undefined | null
   const choice = sections?.[PROJECT_SYNC_CHOICE_SECTION] as ProjectSyncChoiceRecord | undefined
   patch(path, {
     loaded: true,
     snapshot: saved?.remoteUrl ? saved : null,
+    ...(before?.remoteUrl !== saved?.remoteUrl
+      ? { error: undefined, errorCode: undefined, pending: false }
+      : {}),
     deferred: choice?.choice === 'none',
   })
+  return !!sections
 }
 
 /**
@@ -186,20 +200,29 @@ export async function setupProjectSync(
   return runProjectSync(path, true, { url, trigger: 'setup' })
 }
 
+const previewRequests = new Map<string, symbol>()
 export async function loadProjectSyncPreview(path: string): Promise<ProjectSyncPreview> {
-  const preview = await window.cclinkStudio.git.previewProjectSync(path)
-  patch(path, { preview })
-  return preview
+  const request = Symbol()
+  previewRequests.set(path, request)
+  try {
+    const preview = await window.cclinkStudio.git.previewProjectSync(path)
+    if (preview.workspacePath !== path) throw Error('同步预览与当前项目不一致')
+    if (previewRequests.get(path) === request) patch(path, { preview })
+    return preview
+  } finally {
+    if (previewRequests.get(path) === request) previewRequests.delete(path)
+  }
 }
 
 export async function verifyProjectLocation(path: string, address: string) {
-  await loadProjectSync(path)
+  if (!(await loadProjectSync(path))) return false
   const preview = await loadProjectSyncPreview(path)
   const s = useStore.getState()[path]
   return (
     currentLocalRoot() === path &&
     !s?.busy &&
     !s?.snapshot?.pendingRemoteUrl &&
+    s?.preview === preview &&
     !preview.gitManaged &&
     !preview.originIssue &&
     s?.snapshot?.remoteUrl === address
@@ -224,11 +247,13 @@ type RoundOptions = Pick<
  * with its current repository, so the panel and status bar must not say 同步暂停.
  */
 export async function changeProjectRepository(path: string, url: string): Promise<string | null> {
-  const before = useStore.getState()[path]?.snapshot?.remoteUrl
+  const original = useStore.getState()[path]
+  const before = original?.snapshot?.remoteUrl
   if (await runProjectSync(path, true, { url, changeRepository: true })) return null
   const state = useStore.getState()[path]
   const message = state?.error ?? '更换失败'
-  if (state?.snapshot?.remoteUrl === before) patch(path, { error: undefined, errorCode: undefined })
+  if (state?.snapshot?.remoteUrl === before && !state?.snapshot?.pendingRemoteUrl && before !== url)
+    patch(path, { error: original?.error, errorCode: original?.errorCode })
   return message
 }
 
@@ -280,7 +305,8 @@ export async function runProjectSync(
     return true
   } catch (e) {
     await loadProjectSync(path)
-    if (s?.remoteUrl) await loadProjectSyncPreview(path).catch(() => {})
+    if (useStore.getState()[path]?.snapshot?.remoteUrl)
+      await loadProjectSyncPreview(path).catch(() => {})
     patch(path, {
       busy: false,
       error: e instanceof Error ? e.message : String(e),

@@ -40,6 +40,8 @@ it('keeps an accessible icon and refreshes the binding on focus and hover', asyn
   const button = host.querySelector('button')!
   expect(button.querySelector('svg')).toBeTruthy()
   expect(button.textContent).toBe('')
+  expect(button.classList.contains('icon-only')).toBe(true)
+  expect(button.dataset.state).toBe('idle')
   expect(button.title).toBe('连接「Mac」远程桌面 · 首次需确认地址')
   expect(button.getAttribute('aria-label')).toBe(button.title)
   hostTarget.mockResolvedValue({ device: { id: 'd', host: 'mini.local', port: 5900 } })
@@ -72,6 +74,7 @@ it('projects live and interrupted states and refreshes after connection', async 
   )
   const button = host.querySelector('button')!
   expect(button.textContent).toBe('远程桌面')
+  expect(button.classList.contains('icon-only')).toBe(false)
   for (const [phase, dot, status] of [
     ['connecting', 'pending', '正在连接'],
     ['credentials', 'pending', '等待认证'],

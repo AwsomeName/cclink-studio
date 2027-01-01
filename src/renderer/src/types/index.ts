@@ -268,6 +268,7 @@ export interface Tab {
   /** Runtime availability of a preview alongside a remote text buffer. */
   remoteTextPreview?: boolean
   remoteFile?: {
+    viewOnly?: true
     line?: number
     serverId: string
     workspaceId: string

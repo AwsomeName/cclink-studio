@@ -7,6 +7,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   realpath,
   rm,
   symlink,
@@ -18,8 +19,10 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ComputeSlotRuntime } from '../../../shared/compute-slots'
 import { McpToolHost } from '../tools/tool-host'
-import { AgySessionConfig, resolveAgySessionModel } from './local-acp-backend'
+import { AGY_PROFILE, AgySessionConfig, resolveAgySessionModel } from './local-acp-backend'
 import { AgyBackend } from './agy-backend'
+import { AgentRuntimeStateStore } from '../../agent/agent-runtime-state-store'
+import { AgentBridge } from '../../agent/agent-bridge'
 import type { AgentSendOptions } from './types'
 
 const real = process.env.CCLINK_AGY_REAL_SMOKE === '1'
@@ -190,6 +193,160 @@ describe('agy in an ordinary chat', () => {
     await send()
     expect(t.result()).toContain('resume ')
     expect(t.result()).not.toContain('studio_delegate_')
+  })
+
+  it('delivers an agy suggestion through the bridge only after a successful terminal event', async () => {
+    const t = await setup()
+    const resolve = vi
+      .spyOn(AGY_PROFILE, 'locations')
+      .mockReturnValue([join(t.root, 'fake-agy.mjs')])
+    const runtimeStateStore = new AgentRuntimeStateStore()
+    const finish = runtimeStateStore.finishRun.bind(runtimeStateStore)
+    // Worktree snapshots may delay terminal ownership past the backend's complete callback.
+    vi.spyOn(runtimeStateStore, 'finishRun').mockImplementation(async (...args) => {
+      await new Promise((resolve) => setImmediate(resolve))
+      return finish(...args)
+    })
+    const scratch = join(t.root, 'predictions')
+    const send = vi.fn()
+    const bridge = new AgentBridge(
+      { isDestroyed: () => false, webContents: { send } } as never,
+      null,
+      t.host,
+      { getMode: () => 'auto', cancelForRun: vi.fn() } as never,
+      {} as never,
+      null,
+      {
+        acpWorkspaceRoot: scratch,
+        runtimeStateStore,
+        getSettingsSnapshot: () => ({
+          ...DEFAULT_SETTINGS,
+          defaultRuntimeModels: { agy: 'gemini-4-carbon-medium' },
+        }),
+      },
+    )
+    try {
+      const conversationId = 'agent-123-agy'
+      await bridge.sendMessage('SUGGEST', conversationId, {
+        workspaceRef: { kind: 'local', path: t.project },
+        interactiveLocalMessage: true,
+        runtimeBinding: { kind: 'acp', implementationId: 'agy' },
+        runId: 'source',
+      })
+      expect(bridge.getRunStatus(conversationId, 'source')?.status).toBe('succeeded')
+      expect(send.mock.calls.filter(([, event]) => event?.type === 'prompt_suggestion')).toEqual([
+        [
+          'agent:stream',
+          {
+            type: 'prompt_suggestion',
+            conversationId,
+            runId: 'source',
+            workspaceKey: t.project,
+            suggestion: '补充 agy 建议测试',
+          },
+        ],
+      ])
+      const source = bridge.getStatus(conversationId).sessionId
+      send.mockClear()
+      const predict = (modelId?: string | null) =>
+        bridge.requestPromptSuggestion(
+          {
+            requestId: crypto.randomUUID(),
+            conversationId,
+            workspaceKey: t.project,
+            runId: 'source',
+            expectedRuntime: 'agy',
+            modelId,
+            recentTurns: [{ role: 'assistant', text: '已检查。' }],
+          },
+          1,
+        )
+      const pending = predict('wait')
+      await vi.waitFor(
+        async () => {
+          const [folder] = await readdir(scratch)
+          expect(folder).toBeTruthy()
+          await access(join(scratch, folder, 'waiting'))
+        },
+        { timeout: 5000 },
+      )
+      const next = predict('gemini-4-carbon-high')
+      expect(await pending).toEqual({ status: 'cancelled' })
+      expect(await next).toEqual({ status: 'ok', suggestion: '来自 gemini-4-carbon-high' })
+      expect(await readdir(scratch)).toEqual([])
+      for (const [override, expected] of [
+        [undefined, 'gemini-4-carbon-medium'],
+        [null, 'gemini-4-neon'],
+      ] as const) {
+        expect(await predict(override)).toEqual({ status: 'ok', suggestion: '来自 ' + expected })
+        expect(await readdir(scratch)).toEqual([])
+        expect(bridge.getStatus(conversationId).sessionId).toBe(source)
+        expect(runtimeStateStore.hasActiveRuns()).toBe(false)
+      }
+      expect(send).not.toHaveBeenCalled()
+    } finally {
+      resolve.mockRestore()
+      await bridge.destroy()
+    }
+  }, 15000)
+
+  it('preserves buffered prose at message and tool boundaries and publishes only the final hint', async () => {
+    const t = await setup()
+    const publish = vi.fn()
+    await t.send('BOUNDARIES', 'auto', {
+      promptSuggestion: { signal: new AbortController().signal, publish },
+    })
+    const deltas = t.events.map((e) => e.data.event).filter((e) => e?.type === 'text-delta')
+    expect(deltas.map((e) => e.text).join('')).toBe('甲\n[乙\n[丙')
+    expect(t.result()).toBe('甲\n[乙\n[丙')
+    expect(deltas.find((e) => e.text === '\n[')?.messageId).toBe('a')
+    expect(JSON.stringify(t.events)).not.toContain('CCLINK_NEXT')
+    expect(publish).toHaveBeenCalledExactlyOnceWith('最终建议')
+  })
+
+  it.each(['denied', 'corrected'] as const)(
+    'flushes agy text and discards pre-correction hints when %s',
+    async (mode) => {
+      const t = await setup()
+      const publish = vi.fn()
+      await t.send('SUGGEST-' + mode, 'auto', {
+        machineAccess: { automaticProject: true, protectedRoots: [] },
+        promptSuggestion: { signal: new AbortController().signal, publish },
+      })
+      const deltas = t.events.map((e) => e.data.event).filter((e) => e?.type === 'text-delta')
+      expect(deltas.map((e) => e.text).join('')).toBe(t.result())
+      expect(JSON.stringify(t.events)).not.toContain('CCLINK_NEXT')
+      if (mode === 'denied') {
+        expect(t.result()).toBe('未执行\n[')
+        expect(publish).not.toHaveBeenCalled()
+      } else {
+        expect(t.result()).toBe('未执行已纠正')
+        expect(publish).toHaveBeenCalledExactlyOnceWith('查看结果')
+      }
+    },
+  )
+
+  it('extracts and strips inline prompt suggestions for agy, and strips leaked lines when resumed without suggestions', async () => {
+    const t = await setup()
+    const publish = vi.fn(() => 'sent')
+    await t.send('SUGGEST', 'auto', {
+      promptSuggestion: { signal: new AbortController().signal, publish },
+    })
+    expect(t.result()).toBe('已检查。')
+    const streamed = t.events
+      .filter((e) => e.type === 'stream' && e.data?.event?.type === 'text-delta')
+      .map((e) => e.data.event.text)
+      .join('')
+    expect(streamed).toBe('已检查。')
+    expect(JSON.stringify(t.events)).not.toContain('CCLINK_NEXT')
+    expect(publish).toHaveBeenCalledExactlyOnceWith('补充 agy 建议测试')
+
+    publish.mockClear()
+    t.events.length = 0
+    await t.send('SUGGEST', 'auto')
+    expect(t.result()).toBe('已关闭。')
+    expect(JSON.stringify(t.events)).not.toContain('CCLINK_NEXT')
+    expect(publish).not.toHaveBeenCalled()
   })
 
   it('executes writes anywhere, commands and deletes in full access without asking', async () => {
@@ -693,8 +850,8 @@ import { writeFileSync,readFileSync,existsSync } from 'node:fs'
 const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\\n')
 const sessionId = 'fake-session'
 let requested, opened, cwd, mode = 'auto', model = 'gemini-4-neon', server, prompt, text, step = 0
-const say = (t) => send({ method: 'session/update', params: { sessionId, update: {
-  sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: t } } } })
+const say = (t, messageId) => send({ method: 'session/update', params: { sessionId, update: {
+  sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text: t } } } })
 const end = (stopReason) => { send({ id: prompt, result: { stopReason } }); prompt = undefined }
 const finish = () => text.includes('FAIL')
   ? send({ id: prompt, error: { code: -32603, message: 'backend failed' } })
@@ -721,7 +878,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     opened = method.slice(8)
     cwd = params.cwd
     if(opened==='resume'&&existsSync(cwd+'/model'))model=readFileSync(cwd+'/model','utf8')
-    server = params.mcpServers[0].name
+    server = params.mcpServers[0]?.name
     if(params.sessionId==='expired')return send({id,error:{code:-32002,message:'unknown session http://127.0.0.1/mcp?session=secret'}})
     send({ id, result: { ...(opened === 'new' ? { sessionId } : {}), configOptions: options() } })
   } else if (method === 'session/set_config_option') {
@@ -739,6 +896,20 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     prompt = id
     const full = params.prompt[0].text
     text = full.split('用户消息：\\n').at(-1)
+    if (!server && full.includes('预测用户下一句')) {
+      if (opened !== 'new' || !cwd.includes('predictions')) return end('cancelled')
+      if (model === 'wait') return writeFileSync(cwd+'/waiting','1')
+      say('来自 ' + model)
+      return end('end_turn')
+    }
+    if (text === 'SUGGEST-denied' || text === 'SUGGEST-corrected') {
+      return ask({kind:'edit',name:'write_file',rawInput:{
+        Path:cwd+'/../outside',Content:text==='SUGGEST-denied'?'x':'x'.repeat(13000), hint:true}})
+    }
+    if (full.startsWith('[Studio 权限提示') && requested?.rawInput?.hint) {
+      say('已纠正\\n[[CCLINK_NEXT:查看结果]]')
+      return end('end_turn')
+    }
     if(text==='DECLINE'||text==='EXHAUST'||(full.startsWith('[Studio 权限提示') && requested?.rawInput?.correction)){
       const correction=requested?.rawInput?.correction||text
       const Path=cwd+'/../outside'
@@ -770,6 +941,21 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     else if (text === 'PROMPT') { say(opened + ' ' + full); end('end_turn') }
     else if (text === 'SPLIT') { writeFileSync('probe',opened); say(process.cwd()+' '+cwd); end('end_turn') }
     else if (text === 'CWD') { say(cwd); end('end_turn') }
+    else if (text === 'BOUNDARIES') {
+      say('甲\\n[', 'a')
+      say('乙\\n[', 'b')
+      send({ method: 'session/update', params: { sessionId, update: {
+        sessionUpdate: 'tool_call', toolCallId:'tool', title:'tool', status:'pending' } } })
+      say('丙\\n[[CCLINK_NEXT:旧建议]]', 'c')
+      say('[[CCLINK_', 'd')
+      say('NEXT:最终建议]]')
+      end('end_turn')
+    }
+    else if (text === 'SUGGEST') {
+      say(full.includes('[[CCLINK_NEXT:') ? '已检查。\\n[[CCLINK_' : '已关闭。\\n[[CCLINK_')
+      say('NEXT:补充 agy 建议测试]]\\n')
+      end('end_turn')
+    }
     else if (text === 'USAGE') {
       send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'usage_update', used: 10, size: 0 } } })
       send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'usage_update', used: 25000, size: 100000 } } })
@@ -782,7 +968,10 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     if (result.outcome.optionId === 'allow') {
       if(requested.rawInput?.testWrite) for(const location of requested.locations)writeFileSync(location.path,'approved')
       say('allowed'); finish()
-    } else end('end_turn')
+    } else {
+      if(requested?.rawInput?.hint) say(text==='SUGGEST-denied'?'未执行\\n[':'未执行\\n[[CCLINK_NEXT:过期建议]]')
+      end('end_turn')
+    }
   } else if (method === 'session/cancel' && prompt !== undefined) end('cancelled')
 })
 `

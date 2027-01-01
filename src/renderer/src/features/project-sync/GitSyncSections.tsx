@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { GithubRepositoryValue } from '../workspace-open/GithubRepositoryValue'
 import { syncTime } from '../workspace-open/diary-sync-state'
 import {
   GIT_COMMIT_WARNING_LABELS,
@@ -25,6 +26,21 @@ import {
   useGitRemoteState,
 } from './git-remote-updates'
 
+export function RemoteSyncHead({
+  badge,
+  tone = '',
+}: {
+  badge?: string
+  tone?: '' | 'ok' | 'warn'
+}) {
+  return (
+    <div className="workspace-settings-title-row">
+      <h3>远程与同步</h3>
+      {badge && <span className={`workspace-settings-badge ${tone}`}>{badge}</span>}
+    </div>
+  )
+}
+
 /** 项目配置文件在 Git 里的真实状态，四态之一。 */
 export function describeWorkspaceSettingsInGit(git: GitRepositorySnapshot): {
   label: string
@@ -40,43 +56,65 @@ export function describeWorkspaceSettingsInGit(git: GitRepositorySnapshot): {
   return { label: '已纳入 Git，没有未提交的修改', canStage: false }
 }
 
-function useActiveGitSnapshot(path: string): GitRepositorySnapshot | null {
-  const snapshot = useGitStore((s) => (s.workspacePath === path ? s.snapshot : null))
+function useActiveGitSnapshot(path: string) {
+  const foreign = useGitStore(
+    (s) => !!s.remoteRef || (!!s.workspacePath && s.workspacePath !== path),
+  )
+  const snapshot = useGitStore((s) =>
+    s.workspacePath === path && !s.remoteRef && s.snapshot?.workspacePath === path
+      ? s.snapshot
+      : null,
+  )
   const [own, setOwn] = useState<GitRepositorySnapshot | null>(null)
+  const [failure, setFailure] = useState('')
   useEffect(() => {
-    if (snapshot) return
+    setOwn(null)
+    setFailure('')
+    if (snapshot || foreign) return
     let alive = true
     void window.cclinkStudio.git
       .getSnapshot(path)
-      .then((value) => alive && setOwn(value))
-      .catch(() => {})
+      .then((value) => {
+        if (!alive) return
+        if (value.workspacePath !== path) throw Error('Git 状态与当前项目不一致')
+        setOwn(value)
+      })
+      .catch(() => {
+        if (alive) setFailure('未能读取当前项目的 Git 状态')
+      })
     return () => {
       alive = false
     }
-  }, [path, snapshot])
-  return snapshot ?? own
+  }, [path, snapshot, foreign])
+  return { git: foreign ? null : (snapshot ?? (own?.workspacePath === path ? own : null)), failure }
 }
 
 /** 已有 Git 仓库：只读事实 + 项目配置纳入 Git + 打开 Git 面板。Studio 不自动提交或推送。 */
 export function GitManagedView({ path }: { path: string }): React.ReactElement {
-  const git = useActiveGitSnapshot(path)
+  const { git, failure } = useActiveGitSnapshot(path)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const openGit = (tab: 'changes' | 'commit') => {
     const store = useGitStore.getState()
-    if (store.workspacePath === path) store.openOperationDialog(tab)
+    if (store.workspacePath === path && !store.remoteRef) store.openOperationDialog(tab)
   }
   const settings = git?.availability === 'available' ? describeWorkspaceSettingsInGit(git) : null
   return (
     <>
-      <h3>Git 同步 · 手动 Git</h3>
+      <RemoteSyncHead badge="手动 Git 仓库" />
       <p>
         这个文件夹本身是 Git 仓库。Studio 不会替你自动提交或推送；变更、提交和推送在 Git
         面板里由你确认。
       </p>
       {git?.availability === 'available' ? (
         <dl className="project-sync-kv">
+          <dt>同步方式</dt>
+          <dd>手动 Git（由你确认提交与推送）</dd>
+          <dt>远程仓库</dt>
+          <dd>
+            <GithubRepositoryValue repository={git.githubRepository} loading={false} />
+          </dd>
           <dt>分支</dt>
           <dd>{git.branch ?? (git.detached ? 'detached HEAD' : '无')}</dd>
           <dt>上游</dt>
@@ -99,7 +137,7 @@ export function GitManagedView({ path }: { path: string }): React.ReactElement {
           <dd>{settings?.label}</dd>
         </dl>
       ) : (
-        <p role="status">{git?.error ?? '正在读取 Git 状态…'}</p>
+        <p role="status">{git?.error || failure || '正在读取 Git 状态…'}</p>
       )}
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
@@ -363,7 +401,11 @@ export function SyncHistory({
   path: string
   defaultOpen?: boolean
 }): React.ReactElement {
-  const revision = useGitStore((s) => (s.workspacePath === path ? s.snapshot?.revision : null))
+  const revision = useGitStore((s) =>
+    s.workspacePath === path && !s.remoteRef && s.snapshot?.workspacePath === path
+      ? s.snapshot.revision
+      : null,
+  )
   // A project-sync round (or its failure) ends by clearing busy; reload the records then.
   const syncState = useProjectSync(path)
   const round = `${syncState.busy}|${syncState.snapshot?.checkedAt ?? ''}|${syncState.error ?? ''}`

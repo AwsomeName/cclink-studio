@@ -1,3 +1,4 @@
+import { resumeTerminal, canAutoResume } from './terminal-context-actions'
 import { insertComposerReference } from '../../agent-composer/insert-composer-reference'
 import { remoteReferenceError } from '../../agent-conversations/payload'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -95,7 +96,10 @@ function restartCommand() {
 beforeEach(() => {
   vi.restoreAllMocks()
   useCclinkStore.setState(useCclinkStore.getInitialState(), true)
-  useWorkspaceStore.setState(useWorkspaceStore.getInitialState(), true)
+  useWorkspaceStore.setState(
+    { ...useWorkspaceStore.getInitialState(), activeWorkspaceRef: runtime.workspaceRef },
+    true,
+  )
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
     callback(0)
     return 1
@@ -134,7 +138,7 @@ describe('terminal restart command', () => {
       expect(restartedTab.terminal).toMatchObject({
         runtime,
         status: 'idle',
-        processId: undefined,
+        resumedFromSessionId: 'terminal-session-old',
       })
       expect(restartedTab.terminal?.sessionId).not.toBe('terminal-session-old')
       expect(restartedTab.terminal?.auditLogId).not.toBe('terminal-audit-old')
@@ -579,4 +583,89 @@ describe('terminal selection to remote Agent', () => {
       '超过远程消息 8 KiB 限制',
     )
   })
+})
+
+it('resumes a code block as a fresh interactive PTY without resubmitting the command', async () => {
+  setTerminalTab('exited')
+  const tab = useTabStore.getState().getActiveTab()!
+  const codeBlockSource = { conversationId: 'c', messageId: 'm', line: 1, contentIndex: 0 }
+  useTabStore.getState().updateTabTerminal(tab.id, { ...tab.terminal!, codeBlockSource })
+  await restartCommand().action({ source: 'toolbar', target: target('exited') })
+  const next = useTabStore.getState().getActiveTab()!.terminal!
+  expect(next.codeBlockSource).toBeUndefined()
+  expect(next.resumedFromSessionId).toBe(tab.terminal?.sessionId)
+  expect(next.sessionId).not.toBe(tab.terminal?.sessionId)
+  expect(window.cclinkStudio.terminal.recordLifecycleEvent).toHaveBeenCalledWith(
+    expect.objectContaining({ kind: 'created', codeBlockSource: undefined }),
+  )
+})
+
+it('auto resumes only the active app-ended local tab once, even after a failed attempt', async () => {
+  setTerminalTab('exited')
+  const tab = useTabStore.getState().getActiveTab()!
+  const record = { ...tab.terminalRecord!, endedByApp: true as const }
+  expect(canAutoResume(tab.terminalRecord!)).toBe(false)
+  for (const hostId of ['ssh', 'android:serial', 'colab:host'])
+    expect(canAutoResume({ ...record, runtime: { ...runtime, hostId } })).toBe(false)
+  expect(
+    canAutoResume({
+      ...record,
+      codeBlockSource: { conversationId: 'c', messageId: 'm', line: 0, contentIndex: 0 },
+    }),
+  ).toBe(false)
+  expect(
+    canAutoResume({ ...record, runtime: { ...runtime, location: 'remote', transport: 'cclink' } }),
+  ).toBe(false)
+  const resume = () => resumeTerminal(record, { auto: true, tabId: tab.id })
+  setTerminalTab('running')
+  await resume()
+  setTerminalTab('exited', { ...runtime, hostId: 'different-host' })
+  await resume()
+  setTerminalTab('exited')
+  useTabStore.setState({ activeTabId: null })
+  await resume()
+  expect(window.cclinkStudio.terminal.recordLifecycleEvent).not.toHaveBeenCalled()
+  useTabStore.setState({ activeTabId: tab.id })
+  await Promise.all([resume(), resume()])
+  expect(useTabStore.getState().getActiveTab()?.terminal?.resumedFromSessionId).toBe(
+    record.sessionId,
+  )
+  const next = useTabStore.getState().getActiveTab()!.terminal!
+  useTabStore.getState().updateTabTerminal(tab.id, { ...next, status: 'error' })
+  await resumeTerminal(
+    { ...record, sessionId: next.sessionId!, status: 'error', endedByApp: undefined },
+    { auto: true, tabId: tab.id },
+  )
+  setTerminalTab('exited')
+  await resume()
+  expect(window.cclinkStudio.terminal.recordLifecycleEvent).toHaveBeenCalledTimes(1)
+})
+
+it('starts without history after a two-second termination timeout', async () => {
+  vi.useFakeTimers()
+  try {
+    setTerminalTab('running')
+    vi.mocked(window.cclinkStudio.terminal.terminatePty).mockImplementationOnce(
+      () => new Promise(() => {}),
+    )
+    const pending = restartCommand().action({ source: 'toolbar', target: target('running') })
+    await vi.advanceTimersByTimeAsync(2000)
+    await pending
+    const next = useTabStore.getState().getActiveTab()?.terminal
+    expect(next?.sessionId).not.toBe('terminal-session-old')
+    expect(next?.resumedFromSessionId).toBeUndefined()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('does not block a confirmed restart on the additional audit receipt', async () => {
+  setTerminalTab('running')
+  vi.mocked(window.cclinkStudio.terminal.recordLifecycleEvent).mockImplementationOnce(
+    () => new Promise(() => {}),
+  )
+  await restartCommand().action({ source: 'toolbar', target: target('running') })
+  expect(useTabStore.getState().getActiveTab()?.terminal?.resumedFromSessionId).toBe(
+    'terminal-session-old',
+  )
 })

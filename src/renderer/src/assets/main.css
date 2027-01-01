@@ -5125,6 +5125,7 @@ body.is-resizing-panels .main-area > div {
   display: none;
 }
 .tab-bar {
+  container: tab-bar / inline-size;
   display: flex;
   align-items: stretch;
   flex-shrink: 0;
@@ -5172,11 +5173,83 @@ body.is-resizing-panels .main-area > div {
   scrollbar-width: none;
 }
 
-.tab-strip-plus {
-  display: flex;
+/* These controls also render outside hosts, and the menu lives in a portal. */
+.tab-quick-tools,
+.tab-create-menu-popover {
+  color-scheme: dark;
+}
+[data-theme='light'] .tab-quick-tools,
+[data-theme='light'] .tab-create-menu-popover {
+  color-scheme: light;
+}
+.tab-quick-tools {
+  display: inline-flex;
+  align-self: center;
   align-items: center;
-  flex: 0 0 auto;
-  padding: 0 4px;
+  flex: none;
+  gap: 2px;
+}
+.tab-quick-tools .tab-create-button > svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+.tab-quick-tools .tab-create-button {
+  padding: 0;
+  min-width: 28px;
+  box-sizing: border-box;
+  flex: none;
+  width: 28px;
+  height: 28px;
+}
+.tab-tool-disabled {
+  display: inline-flex;
+  cursor: not-allowed;
+}
+.tab-tool-disabled button:disabled,
+.tab-create-menu-item:disabled {
+  pointer-events: none;
+}
+.tab-tool-disabled button:disabled {
+  opacity: 0.34;
+}
+.tab-tool-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.tab-background-dot {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 6px;
+  height: 6px;
+  background: #3fb950;
+  border-radius: 50%;
+}
+.tab-menu-heading,
+.tab-menu-empty,
+.context-menu-heading {
+  display: flex;
+  justify-content: space-between;
+  padding: 5px 8px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.tab-menu-empty {
+  opacity: 0.78;
+}
+.tab-batch-count {
+  margin-right: 5px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: rgba(118, 187, 255, 0.14);
+  color: light-dark(#124c83, #9ecbff);
+  font-size: 10px;
 }
 
 .tab-strip-spacer {
@@ -5637,14 +5710,60 @@ body.is-resizing-panels .main-area > div {
   display: none;
 }
 
-.tab-create-actions {
+/* Budget 27px for the split control and 32px for +N on narrow strips. */
+@container tab-bar (max-width: 360px) {
+  .tab-bar .editor-group-actions {
+    padding: 0;
+  }
+  .tab-strip-track {
+    --tab-overflow-width: 32px;
+  }
+  .tab-strip-track .tab-overflow-trigger {
+    display: flex;
+    padding: 0 2px;
+    width: 32px;
+    min-width: 32px;
+    overflow: hidden;
+  }
+  .tab-overflow-trigger > svg,
+  .tab-overflow-trigger .detached-trigger-measure {
+    display: none;
+  }
+  .tab-overflow-trigger .tab-overflow-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+.tab-bar:has(.tab-browser-controls-slot:not(:empty)) .tab-strip-shell {
+  min-width: min(100% - 39px, 164px);
+}
+.tab-bar .tab-browser-controls-slot {
+  overflow: hidden;
+}
+.editor-toolbar.compact:has(.folded-tab-tools) > .diary-day-nav {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+.editor-toolbar.compact:has(.folded-tab-tools) .toolbar-save-control {
+  width: auto;
+}
+@container workbench (max-width: 420px) {
+  .editor-toolbar.compact:has(.folded-tab-tools) .toolbar-trailing {
+    gap: 2px;
+    padding-left: 2px;
+  }
+  .diary-today-editor .editor-toolbar.compact:has(.folded-tab-tools) {
+    padding-inline: 4px;
+    gap: 2px;
+  }
+}
+.folded-tab-tools {
   display: flex;
   align-items: center;
-  flex: 0 0 auto;
-  gap: 4px;
-  padding: 0 6px;
+  flex: none;
+  padding-left: 4px;
   border-left: 1px solid var(--border-color);
-  background: var(--bg-tab);
 }
 
 .tab-create-button {
@@ -5675,7 +5794,10 @@ body.is-resizing-panels .main-area > div {
 }
 
 .tab-create-menu-popover {
-  width: 224px;
+  width: 256px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
   padding: 4px;
   border: 1px solid var(--border-color);
   border-radius: 7px;
@@ -5738,6 +5860,8 @@ body.is-resizing-panels .main-area > div {
 
 .tab-create-menu-label small {
   display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 11px;
   color: var(--text-secondary);
 }
@@ -5751,8 +5875,8 @@ body.is-resizing-panels .main-area > div {
 
 .tab-create-menu-divider {
   height: 1px;
-  margin: 4px 2px;
-  background: var(--border-subtle);
+  margin: 5px 4px;
+  background: color-mix(in srgb, var(--text-primary) 22%, transparent);
 }
 
 .recently-closed-menu {
@@ -5771,7 +5895,7 @@ body.is-resizing-panels .main-area > div {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--text-accent);
+  background: #58a6ff;
 }
 
 .recently-closed-popover {

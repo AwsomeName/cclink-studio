@@ -1,4 +1,4 @@
-import { remoteScopes, remoteTitle } from '../promotion/remote-binding'
+import { remoteScopes, remoteTitle } from '../remote-session/project-session-bindings'
 import { sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
 import { isOwnerConversationId } from '@shared/legacy-owner'
 import { useAgentStore } from '../../stores/agent-store'

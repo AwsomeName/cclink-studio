@@ -1,11 +1,8 @@
-.drive-page,
-.drive-home {
+.drive-page {
   color: var(--text-primary);
   font-size: 13px;
   line-height: 1.55;
   min-width: 0;
-}
-.drive-page {
   overflow: auto;
   width: 100%;
   height: 100%;
@@ -34,19 +31,11 @@
   flex: 1;
   min-width: 160px;
 }
-.drive-home {
-  margin: 0;
-  padding: 8px 4%;
-  border-bottom: 1px solid var(--border-color);
-  font-size: 12px;
-}
-.drive-page small,
-.drive-home span {
+.drive-page small {
   color: var(--text-secondary);
   display: block;
 }
-.drive-page :is(button, input, select),
-.drive-home button {
+.drive-page :is(button, input, select) {
   color: inherit;
   font: inherit;
   padding: 5px 10px;
@@ -55,16 +44,14 @@
   background: var(--bg-workbench);
   max-width: 100%;
 }
-.drive-page button,
-.drive-home button {
+.drive-page button {
   cursor: pointer;
 }
 .drive-page button:disabled {
   opacity: 0.5;
   cursor: wait;
 }
-.drive-page :is(button:hover, [aria-pressed='true']),
-.drive-home button:hover {
+.drive-page :is(button:hover, [aria-pressed='true']) {
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 10%, transparent);
   border-color: var(--accent);
@@ -138,6 +125,12 @@
   text-align: left;
   white-space: normal;
 }
+.drive-dialog fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
 .drive-dialog::backdrop {
   background: #0007;
 }
@@ -188,7 +181,4 @@
   width: 100%;
   height: 6px;
   accent-color: var(--accent);
-}
-.drive-home .drive-footprint progress {
-  display: none;
 }

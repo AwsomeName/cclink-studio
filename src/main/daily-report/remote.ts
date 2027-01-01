@@ -1,3 +1,6 @@
+import { ProjectDisconnectedError, type BackgroundRead } from '../fs/project-files'
+import { ProjectFileError } from '../../shared/project-file-error'
+import { sameWorkspaceIdentity } from '../../shared/workspace-ref'
 import { tmpdir } from 'node:os'
 import { cliEnvironment } from '../workspace/project-hub-cli'
 import { createHash } from 'node:crypto'
@@ -254,68 +257,65 @@ export async function remoteReport(
   if (job.verifyOnly) throw new ReportFailure('unknown', '等待本次汇报回执更新')
   progress?.(session ? 2 : 1, 4, '连接远端主机')
   if (!provider) return offline()
-  if (!codex && (job.action === 'run' || job.wake))
-    await withSignal(signal, cc.connect().catch(offline))
-  const status = await withSignal(signal, provider.getStatus(ref).catch(offline))
-  if (status.state !== 'online') return offline()
-  if (root && !codex && job.action !== 'read' && job.action !== 'match')
-    await cleanupCache(runtime, ref, root).catch(() => {})
-  const read = async (path: string) => {
-    const file = await withSignal(
-      signal,
-      provider
-        .readFile({ ref, path: ref.path.replace(/[\\/]$/, '') + '/' + path })
-        .catch((error: unknown) => {
-          const detail = error instanceof Error ? error.message : ''
-          if (
-            (error as NodeJS.ErrnoException)?.code === 'ENOENT' ||
-            /ENOENT|no such file|文件不存在/i.test(detail)
-          )
-            return undefined
-          if (/offline|离线|断开/i.test(detail)) return offline()
-          if (/timeout|network|connect|网络|超时/i.test(detail)) throw Error('网络暂时不可用')
-          throw Error('远程文件接口不可用，请检查主机权限')
-        }),
-    )
-    if (!file) return
-    if (file.success && file.file?.complete) return file.file.content
-    const reason = file.remoteError
-    if (
-      reason?.code === 'REMOTE_FILE_NOT_FOUND' ||
-      /ENOENT|no such file|file not found|文件不存在|找不到文件/i.test(
-        reason?.message ?? file.error ?? '',
-      )
-    )
-      return
-    if (reason?.layer === 'transport' || /offline|离线|断开/.test(reason?.message ?? ''))
-      return offline()
-    throw Error('远程文件接口不可用，请检查主机权限')
+  const onlineStatus = async (signal: AbortSignal, check?: () => void) => {
+    if (!codex && (job.action === 'run' || job.wake))
+      await withSignal(signal, cc.connect().catch(offline))
+    check?.()
+    const status = await withSignal(signal, provider.getStatus(ref).catch(offline))
+    check?.()
+    if (check && (!status.ref || !sameWorkspaceIdentity(status.ref, ref)))
+      throw new ProjectFileError('stale')
+    if (status.state !== 'online') return offline()
+    return status
   }
-  if (job.action === 'read') {
-    const raw = await read('.cclink-studio/daily-report.json')
-    if (raw === undefined) return {}
-    return { config: binding.parse(JSON.parse(raw)) }
-  }
-  if (job.action === 'match') {
+  const readProject = async ({ signal, check, readText }: BackgroundRead): Promise<Result> => {
+    const status = await onlineStatus(signal, check)
+    check()
+    const read = async (path: string) => {
+      try {
+        const content = await readText(path)
+        check()
+        return content
+      } catch (error) {
+        check()
+        if (error instanceof ProjectFileError) {
+          if (error.code === 'not-found') return
+          if (error.code === 'stale') throw error
+        }
+        const detail = error instanceof Error ? error.message : ''
+        if (/offline|离线|断开/i.test(detail)) return offline()
+        if (/timeout|network|connect|网络|超时/i.test(detail)) throw Error('网络暂时不可用')
+        throw Error('远程文件接口不可用，请检查主机权限')
+      }
+    }
+    if (job.action === 'read') {
+      const raw = await read('.cclink-studio/daily-report.json')
+      check()
+      if (raw === undefined) return {}
+      return { config: binding.parse(JSON.parse(raw)) }
+    }
     // The current Host status contract exposes the branch but not its URL.
     if (codex && runtime.codexHostRemoteProvider?.readGit) {
       const git = await withSignal(
         signal,
         runtime.codexHostRemoteProvider.readGit({ ref, action: 'status' }, signal),
       )
+      check()
       if (git.kind === 'error' && git.code === 'not-repository') return {}
     }
     const config = await read('.git/config').catch((e) => {
-      signal.throwIfAborted()
-      if (e instanceof ReportFailure) throw e
+      check()
+      if (e instanceof ReportFailure || e instanceof ProjectFileError) throw e
       return undefined
     })
+    check()
     let url = config
       ?.split(/^[ \t]*\[/m)
       .find((section) => /^remote "origin"\]\s*$/im.test(section))
       ?.match(/^\s*url\s*=\s*(.+?)\s*$/im)?.[1]
     if (!url && codex && status.capabilities?.shell?.pty)
       url = await withSignal(signal, terminalOrigin(runtime, ref, signal)).catch(() => undefined)
+    check()
     const origin = url?.match(
       /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i,
     )?.[1]
@@ -329,10 +329,25 @@ export async function remoteReport(
     const cached = find(job.registry)
     if (cached) return { match: cached }
     const data = JSON.parse(
-      (await contents(runtime, job.repo!, 'projects/registry.json', signal)).toString(),
+      (
+        await withSignal(signal, contents(runtime, job.repo!, 'projects/registry.json', signal))
+      ).toString(),
     )
+    check()
     return { match: find(data.projects) }
   }
+  if (job.action === 'read' || job.action === 'match') {
+    if (!runtime.projectFiles) throw new ProjectFileError('unavailable')
+    try {
+      return await runtime.projectFiles.background(ref, signal, readProject)
+    } catch (error) {
+      if (error instanceof ProjectDisconnectedError) return offline()
+      throw error
+    }
+  }
+  const status = await onlineStatus(signal)
+  signal.throwIfAborted()
+  if (root && !codex) await cleanupCache(runtime, ref, root).catch(() => {})
   const release = codex ? host.pinMachine(ref.endpointId) : () => {}
   let terminalFailure = ''
   let id = '',

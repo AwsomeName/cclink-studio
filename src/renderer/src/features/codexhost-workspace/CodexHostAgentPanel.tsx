@@ -8,7 +8,7 @@ import {
   remoteSendBlocked,
 } from '../agent-conversations/bound-tab-context'
 import { RemoteBoundPanel } from '../agent-conversations/use-bound-tab-agent'
-import { remoteScopes, remoteTitle } from '../promotion/remote-binding'
+import { remoteScopes, remoteTitle } from '../remote-session/project-session-bindings'
 import { BranchProvider } from '../agent-conversations/conversation-branch'
 import { hostBlock, hostBranches } from './codexhost-branches'
 import { trackConversationEntry } from '../agent-conversations/conversation-entry'
@@ -833,7 +833,7 @@ function CodexHostController({
               store.updateDraft(createdId, () => nextDraft)
               store.updateDraft(draftKey, () => EMPTY_DRAFT)
             }
-            if (binding?.assets)
+            if (binding?.promotion)
               void store
                 .updateSession({ sessionId: createdId, title: dedicated.title })
                 .catch((error) => {
@@ -1595,7 +1595,7 @@ function CodexHostController({
     onReachTop: canLoadOlderHistory ? loadOlderHistory : undefined,
     title:
       remoteTitle(workspaceRef, scope) ??
-      (binding?.assets ? dedicated?.title : undefined) ??
+      (binding?.promotion ? dedicated?.title : undefined) ??
       session?.title ??
       '新会话',
     relations: sessionId && (

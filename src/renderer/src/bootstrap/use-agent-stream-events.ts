@@ -1,3 +1,4 @@
+import { promptSuggestionRuntimeKey } from '@shared/agent-runtime'
 import { plainMessage } from '@shared/message-parts'
 import { compactionResultText } from '../features/agent-conversations/context-compaction'
 import {
@@ -150,7 +151,7 @@ export function applyAgentStreamEventToStore(
         workspaceKey,
         conversationId,
         event.runId,
-        event.runtimeBinding.kind,
+        promptSuggestionRuntimeKey(event.runtimeBinding),
       )
     }
   }

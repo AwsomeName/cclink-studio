@@ -9,7 +9,10 @@ import { firstUse } from './diary-acceptance-lib.mjs'
 import { withDesktopSmoke } from './remote-desktop-smoke-fixture.mjs'
 import { createFromTabMenu } from './tab-create-menu.mjs'
 
-const evidence = resolve('.cache/agent-artifacts/remote-project-desktop-acceptance')
+const evidence = resolve(
+  process.env.CCLINK_DESKTOP_EVIDENCE_DIR ||
+    '.cache/agent-artifacts/remote-project-desktop-acceptance',
+)
 await mkdir(evidence, { recursive: true })
 
 async function until(check, description) {
@@ -114,20 +117,22 @@ await withDesktopSmoke(async ({ s, launch, port, stats }) => {
     const metrics = await button().evaluate((el) => {
       const bar = el.closest('.tab-bar')
       const shell = el.closest('.tab-strip-shell')
-      const plus = bar.querySelector('.tab-strip-plus').getBoundingClientRect()
+      const more = bar.querySelector('.tab-more-button').getBoundingClientRect()
       const split = bar.querySelector('.editor-group-action').getBoundingClientRect()
       const launch = el.getBoundingClientRect()
       return {
         shell: shell.clientWidth,
+        tools: bar.querySelector('.tab-quick-tools').getBoundingClientRect().width,
         width: launch.width,
         clear:
-          launch.right <= plus.left + 1 &&
-          plus.right <= split.left + 1 &&
+          launch.right <= more.left + 1 &&
+          more.right <= split.left + 1 &&
           split.right <= bar.getBoundingClientRect().right + 1,
       }
     })
     console.log('Tab strip:', metrics)
-    assert.equal(metrics.width, metrics.shell < 560 ? 32 : 92)
+    assert.equal(metrics.width, 28)
+    assert.equal(metrics.tools, 118)
     assert.ok(metrics.clear, 'desktop, create and split controls must not overlap')
   }
   const connected = async (count) => {
@@ -140,7 +145,7 @@ await withDesktopSmoke(async ({ s, launch, port, stats }) => {
     await firstUse(s, {})
     await select(0)
     assert.equal(await button().count(), 1)
-    assert.ok(await button().evaluate((el) => el.nextElementSibling?.matches('.tab-strip-plus')))
+    assert.ok(await button().evaluate((el) => el.nextElementSibling?.matches('.tab-more-button')))
     await shot('01-entry')
     await button().click()
     const address = desk().getByLabel('主机名或 IP')
@@ -176,14 +181,14 @@ await withDesktopSmoke(async ({ s, launch, port, stats }) => {
     await verifyStrip()
     await shot('03-connected')
     console.log('PASS first confirmation, RFB connection and local binding')
-    await createFromTabMenu(page, '远程桌面')
+    await createFromTabMenu(page, '连接其他 VNC…')
     await desk().getByText('连接 VNC 桌面').waitFor()
     await button().click()
     await connected(1)
     assert.equal(stats.closed, 0)
     await page.locator('.tab:not(.remote-desktop-live):not(.pinned)').last().click()
     await page.getByRole('button', { name: '向右拆分' }).click()
-    await page.locator('[data-group-side=right] .remote-desktop-launch.compact').waitFor()
+    await page.locator('[data-group-side=right] .remote-desktop-launch.icon-only').waitFor()
     assert.equal(await button().count(), 1)
     assert.equal(await button().innerText(), '')
     assert.match(await button().getAttribute('aria-label'), /已连接/)
@@ -206,6 +211,7 @@ await withDesktopSmoke(async ({ s, launch, port, stats }) => {
     await connected(2)
     await shot('05-reopened')
     await select(1)
+    await button().locator('.remote-desktop-dot.parked').waitFor()
     await button().click()
     await page.locator('.project-strip-item.active').filter({ hasText: refs[0].label }).waitFor()
     await connected(2)

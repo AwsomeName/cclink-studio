@@ -1,3 +1,4 @@
+import { workspaceDirectoryIdentity } from '../../workspace/workspace-output'
 import { directToolTarget } from './run-access'
 import { handoffBinding } from '../../../shared/agent-handoff'
 import { AgentBridge } from '../../agent/agent-bridge'
@@ -287,6 +288,7 @@ describe.each([
         ]),
       )
       expect((await inspect(full, 'drive_bind', bind)).status.binding).toBe('external')
+      const revisionBeforeUpload = (await inspect(full, 'drive_status', {})).status.contentRevision
       const { taskId } = await inspect(full, 'drive_upload', upload)
       await vi.waitFor(() => expect(jobs()[0]).toMatchObject({ taskId, state: 'paused' }))
       expect((await inspect(full, 'drive_transfers', { taskId })).transfers[0].taskId).toBe(taskId)
@@ -365,6 +367,20 @@ describe.each([
         expect(jobs()[0]).toMatchObject({ taskId, state: 'done', verified: true }),
       )
       expect(server.data.get(jobs()[0].fileId!)?.toString()).toBe('proof')
+      const ui = await f.service.query({ action: 'transfers' }, undefined, {
+        root,
+        directory: workspaceDirectoryIdentity(root)!,
+        current: () => true,
+      })
+      expect(ui).toMatchObject({
+        ok: true,
+        transfers: [{ taskId, state: 'done', verified: true, localVerified: true }],
+      })
+      if (!ui.ok) throw Error(ui.safeMessage)
+      expect(ui.status.contentRevision).toBeGreaterThan(revisionBeforeUpload)
+      expect((await inspect(resumed, 'drive_transfers', { taskId })).transfers[0]).toEqual(
+        JSON.parse(JSON.stringify(ui.transfers![0])),
+      )
       expect((await inspect(resumed, 'drive_upload', upload)).taskId).toBe(taskId)
       expect((await inspect(resumed, 'drive_bind', bind)).status.binding).toBe('external')
       const loaded = await inspect(resumed, 'drive_download', download)
@@ -457,7 +473,11 @@ describe.each([
       )
       expect((await inspect(direct, 'drive_upload', move)).taskId).toBe(moved.taskId)
       expect(trashPath).toHaveBeenCalledOnce()
+      const beforeTrash = (await inspect(direct, 'drive_status', {})).status.contentRevision
       await inspect(direct, 'drive_trash', recycle)
+      expect((await inspect(direct, 'drive_status', {})).status.contentRevision).toBeGreaterThan(
+        beforeTrash,
+      )
       expect(server.files.get('model')?.trashed).toBe(true)
       expect(readFileSync(local)).toEqual(data)
       expect(trashPath).toHaveBeenCalledOnce()

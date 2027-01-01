@@ -17,6 +17,7 @@ import {
   deliverPromptSuggestion,
   registerPromptSuggestionTurn,
 } from '../../features/agent-composer/use-prompt-suggestion'
+import { AGY_BINDING, OPEN_CODE_BINDING } from '@shared/agent-runtime'
 import { withMessageParts } from '@shared/message-parts'
 import type { PromptSuggestionResult } from '@shared/prompt-suggestion'
 import * as composerVoice from '../../features/voice-input/use-composer-voice-input'
@@ -133,6 +134,17 @@ describe('project conversation interaction policy', () => {
     expect(older?.recentTurns.map((t) => t.text).join('').length).toBeLessThanOrEqual(4000)
     c.messages.push(reply)
     expect(localSuggestionSource(c)?.runId).toBe('reply')
+    c.runtimeBinding = AGY_BINDING
+    expect(localSuggestionSource(c)).toMatchObject({
+      runId: 'reply',
+      runtime: 'agy',
+    })
+    expect(localSuggestionSource(c)?.manualTurns?.()).toEqual([{ role: 'assistant', text: '正文' }])
+    c.handoff = { switching: true }
+    expect(localSuggestionSource(c)).toBeUndefined()
+    c.handoff = undefined
+    c.runtimeBinding = OPEN_CODE_BINDING
+    expect(localSuggestionSource(c)).toBeUndefined()
   })
 
   it('gives reply priority and never dispatches a queued draft through an unsupported shortcut', () => {
@@ -305,53 +317,81 @@ describe('mounted project conversation', () => {
     return { ...draft, conversation, request, cancel, addReply, expectSilent }
   }
 
-  it('lets Tab move focus and requests once on empty Enter with valid local history', () => {
-    const { input, key, change, data, request, cancel, addReply, expectSilent } =
-      mountSuggestionDraft(false)
-    expect(key('Tab')).toBe(false)
-    expect(key('Tab', { shiftKey: true })).toBe(false)
-    key('Enter')
-    expectSilent()
-    addReply()
-    expect(key('Tab')).toBe(false)
-    React.act(() => change('草稿'))
-    expect(key('Tab')).toBe(false)
-    expect(input().value).toBe('草稿')
-    React.act(() => change(''))
-    expect(key('Tab', { repeat: true })).toBe(true)
-    expect(key('Tab', { isComposing: true })).toBe(false)
-    expectSilent()
-    expect(key('Enter')).toBe(true)
-    expect(request).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ runId: 'failed' }))
-    expect(input().element.getAttribute('aria-description')).toBe('正在生成建议… · Esc 取消。')
-    expect(key('Tab')).toBe(false)
-    expect(cancel).not.toHaveBeenCalled()
-    key('Enter')
-    expect(request).toHaveBeenCalledTimes(1)
-    expect(key('Escape')).toBe(true)
+  it.each(['Tab', 'Enter'] as const)(
+    'requests once on empty %s with valid local history and never traps Tab when ineligible',
+    (trigger) => {
+      const { input, key, change, data, request, cancel, addReply, expectSilent } =
+        mountSuggestionDraft(false)
+      expect(key('Tab')).toBe(false)
+      expect(key('Tab', { shiftKey: true })).toBe(false)
+      key('Enter')
+      expectSilent()
+      addReply()
+      expect(key('Tab', { shiftKey: true })).toBe(false)
+      React.act(() => change('草稿'))
+      expect(key('Tab')).toBe(false)
+      expect(input().value).toBe('草稿')
+      React.act(() => change(''))
+      expect(key('Tab', { repeat: true })).toBe(false)
+      expect(key('Tab', { isComposing: true })).toBe(false)
+      expectSilent()
+      expect(key(trigger)).toBe(true)
+      expect(request).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ runId: 'failed' }))
+      expect(input().element.getAttribute('aria-description')).toBe('正在生成建议… · Esc 取消。')
+      expect(key('Tab')).toBe(true)
+      expect(key('Tab', { shiftKey: true })).toBe(false)
+      expect(cancel).not.toHaveBeenCalled()
+      key('Enter')
+      expect(request).toHaveBeenCalledTimes(1)
+      expect(key('Escape')).toBe(true)
+      expect(cancel).toHaveBeenCalledOnce()
+      expect(input().element.hasAttribute('aria-description')).toBe(false)
+      expect(data.input.onSubmit).not.toHaveBeenCalled()
+    },
+  )
+
+  it('binds suggestions to the selected agy model and cancels pending generation on model change', () => {
+    const { conversation, data, render, key, request, cancel } = mountSuggestionDraft()
+    conversation.runtimeBinding = AGY_BINDING
+    for (const modelId of ['gemini-4-neon', null]) {
+      conversation.modelOverride = modelId
+      data.input.suggestionSource = localSuggestionSource(conversation)
+      React.act(render)
+      expect(key('Tab')).toBe(true)
+      expect(request).toHaveBeenLastCalledWith(
+        expect.objectContaining({ expectedRuntime: 'agy', modelId }),
+      )
+    }
     expect(cancel).toHaveBeenCalledOnce()
-    expect(input().element.hasAttribute('aria-description')).toBe(false)
-    expect(data.input.onSubmit).not.toHaveBeenCalled()
+    expect(request).toHaveBeenCalledTimes(2)
   })
 
-  it('requests a suggestion on empty Enter in a local conversation with hubSource', () => {
-    const { conversation, data, render, input, key, request } = mountSuggestionDraft()
-    conversation.hubSource = 'example/hub'
-    data.input.suggestionSource = localSuggestionSource(conversation)
-    React.act(render)
-    expect(input().value).toBe('')
-    key('Enter')
-    expect(request).toHaveBeenCalledOnce()
-    expect(data.input.onSubmit).not.toHaveBeenCalled()
-  })
+  it.each(['Tab', 'Enter'] as const)(
+    'requests a suggestion on empty %s in a local conversation with hubSource',
+    (trigger) => {
+      const { conversation, data, render, input, key, request } = mountSuggestionDraft()
+      conversation.hubSource = 'example/hub'
+      data.input.suggestionSource = localSuggestionSource(conversation)
+      React.act(render)
+      expect(input().value).toBe('')
+      expect(key(trigger)).toBe(true)
+      expect(request).toHaveBeenCalledOnce()
+      expect(data.input.onSubmit).not.toHaveBeenCalled()
+    },
+  )
 
-  it.each(['Enter', 'Tab'])(
-    'generates on Enter, adopts with %s and sends only on a fresh Enter',
-    async (accept) => {
+  it.each([
+    ['Enter', 'Enter'],
+    ['Enter', 'Tab'],
+    ['Tab', 'Tab'],
+    ['Tab', 'Enter'],
+  ] as const)(
+    'generates on %s, adopts with %s and sends only on a fresh Enter',
+    async (trigger, accept) => {
       const { input, data, key, request } = mountSuggestionDraft()
       request.mockResolvedValueOnce({ status: 'ok', suggestion: '补充键盘测试' })
       await React.act(async () => {
-        key('Enter')
+        expect(key(trigger)).toBe(true)
       })
       expect(request).toHaveBeenCalledOnce()
       expect(input().value).toBe('')
@@ -362,7 +402,7 @@ describe('mounted project conversation', () => {
       expect(input().value).toBe('补充键盘测试')
       expect(input().selectionStart).toBe(input().value.length)
       expect(input().selectionEnd).toBe(input().value.length)
-      expect(key(accept, { repeat: true })).toBe(true)
+      expect(key(accept, { repeat: true })).toBe(accept === 'Enter')
       if (accept === 'Tab') expect(key('Tab')).toBe(false)
       expect(data.input.onSubmit).not.toHaveBeenCalled()
       key('Enter')
@@ -408,6 +448,7 @@ describe('mounted project conversation', () => {
       React.act(render)
       expect(input().value).toBe('')
       expect(composerPresentation(draft, null).canSubmit).toBe(kind !== 'blocked image')
+      expect(key('Tab')).toBe(false)
       key('Enter')
       if (kind === 'blocked image') expectSilent()
       else expect(draft.onSubmit).toHaveBeenCalledOnce()
@@ -423,8 +464,9 @@ describe('mounted project conversation', () => {
     { altKey: true },
     { metaKey: true },
     { ctrlKey: true },
-  ])('does not request on protected Enter %j', (init) => {
+  ])('does not request on protected Enter or capture protected Tab %j', (init) => {
     const { key, expectSilent } = mountSuggestionDraft()
+    expect(key('Tab', init)).toBe(false)
     key('Enter', init)
     expectSilent()
   })
@@ -503,12 +545,29 @@ describe('mounted project conversation', () => {
     },
   )
 
+  it('keeps a cached suggestion out of toolbar navigation', async () => {
+    const { data, render, key, input, request } = mountSuggestionDraft()
+    request.mockResolvedValueOnce({ status: 'ok', suggestion: '继续检查' })
+    await React.act(async () => {
+      key('Enter')
+    })
+    expect(host.querySelector('.agent-prompt-suggestion')).not.toBeNull()
+    data.input.toolbar.menuRequest = { menu: 'runtime', nonce: 1 }
+    React.act(render)
+    expect(document.querySelector('.agent-runtime-menu')).not.toBeNull()
+    expect(key('Tab')).toBe(false)
+    key('Enter')
+    expect(input().value).toBe('')
+    expect(request).toHaveBeenCalledOnce()
+  })
+
   it('does not request from the focused input while the toolbar menu is open', () => {
     const { data, render, key, input, expectSilent } = mountSuggestionDraft()
     data.input.toolbar.menuRequest = { menu: 'runtime', nonce: 1 }
     React.act(render)
     expect(document.querySelector('.agent-runtime-menu')).not.toBeNull()
     expect(document.activeElement).toBe(input().element)
+    expect(key('Tab')).toBe(false)
     key('Enter')
     expectSilent()
   })
@@ -572,6 +631,7 @@ describe('mounted project conversation', () => {
       React.act(render)
       key('Enter')
       expect(key('Tab')).toBe(false)
+      expect(key('Tab', { repeat: true })).toBe(false)
       expectSilent()
     } finally {
       if (state === 'disabled') React.act(() => useSettingsStore.setState({ settings }))
@@ -579,20 +639,21 @@ describe('mounted project conversation', () => {
   })
 
   it.each([
-    ['unavailable', '建议生成失败，按 Enter 重试'],
-    ['empty', '暂无合适建议'],
+    ['unavailable', '建议生成失败，按 Tab 或 Enter 重试', 'Enter'],
+    ['unavailable', '建议生成失败，按 Tab 或 Enter 重试', 'Tab'],
+    ['empty', '暂无合适建议', 'Enter'],
+    ['empty', '暂无合适建议', 'Tab'],
   ] as const)(
-    'retries %s immediately on Enter and clears the previous notice',
-    async (status, notice) => {
+    'retries %s immediately on %s and clears the previous notice',
+    async (status, notice, retryKey) => {
       const { request, key, data, input } = mountSuggestionDraft()
       request.mockResolvedValueOnce({ status })
       await React.act(async () => {
         key('Enter')
       })
       expect(host.textContent).toContain(notice)
-      expect(key('Tab')).toBe(false)
       expect(request).toHaveBeenCalledOnce()
-      key('Enter')
+      expect(key(retryKey)).toBe(true)
       expect(request).toHaveBeenCalledTimes(2)
       expect(host.textContent).not.toContain(notice)
       expect(input().element.getAttribute('aria-description')).toBe('正在生成建议… · Esc 取消。')

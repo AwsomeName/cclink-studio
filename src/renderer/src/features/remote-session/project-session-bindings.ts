@@ -1,3 +1,5 @@
+import { promotionBindingKey } from '@shared/promotion-remote'
+import { promotionPage } from '../promotion/promotion-stages'
 import {
   sameWorkspaceIdentity,
   workspaceRefKey,
@@ -10,16 +12,7 @@ import { useWorkspacePersistenceStore } from '../../utils/workspace-state'
 // Manuscript scopes are paths below manuscriptRoot. Preserve their exact existing keys.
 export const assetsScope = 'assets'
 export function remoteStorageKey(ref: RemoteWorkspaceRef, scope: string, account?: string) {
-  return (
-    'promotion:' +
-    JSON.stringify([
-      useWorkspacePersistenceStore.getState().ownerKey,
-      ref.transport === 'cclink' ? account : null,
-      workspaceRefKey(ref),
-      ref.path,
-      scope,
-    ])
-  )
+  return promotionBindingKey(ref, scope, useWorkspacePersistenceStore.getState().ownerKey, account)
 }
 
 export function remoteScopes(ref: RemoteWorkspaceRef, account?: string) {
@@ -66,5 +59,6 @@ export function ordinaryRemoteFilter(ref: RemoteWorkspaceRef, account?: string) 
 }
 
 export function remoteTitle(ref: RemoteWorkspaceRef, scope?: string) {
-  if (scope === assetsScope) return '素材库 · ' + workspaceRefLabel(ref)
+  const page = promotionPage(scope)
+  if (page) return page.name + ' · ' + workspaceRefLabel(ref)
 }

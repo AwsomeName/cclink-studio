@@ -1,3 +1,4 @@
+import { openPromotionPage } from './promotion-navigation'
 import { panelForStage } from './promotion-stages'
 import { openWorkspaceRef } from '../workspace-open/workspace-open-controller'
 import { openRemoteFile } from '../cclink-remote/remote-file-navigation'
@@ -41,13 +42,7 @@ export function useRecordFilters(workspaceRef: ProjectRef) {
 }
 
 export function openRecords(workspaceRef: ProjectRef) {
-  useTabStore.getState().openTab({
-    type: 'promotion',
-    promotionStage: 'publish',
-    workspaceRef,
-    title: '全部投稿记录',
-    icon: '◷',
-  })
+  openPromotionPage(workspaceRef, 'publish')
 }
 
 export function matchingRow(rows: PublishingRow[], ref: SubmissionRef) {

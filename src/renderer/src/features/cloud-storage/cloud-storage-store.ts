@@ -1,6 +1,16 @@
 import { useFsStore } from '../../stores/fs-store'
+import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useSyncExternalStore } from 'react'
 import type { CloudStatus, Transfer } from '@shared/cloud-storage'
+
+export function driveConnectionLabel(status?: CloudStatus) {
+  if (!status) return '未读取'
+  if (status.authorizing) return '等待浏览器授权'
+  if (status.reason) return status.authorized ? '连接异常' : '需要重新连接'
+  if (status.connected) return '已连接'
+  if (status.authorized) return '待核验'
+  return status.configured ? '已保存 · 未连接' : '未配置'
+}
 
 const empty: Transfer[] = []
 let transfers = empty
@@ -14,28 +24,31 @@ export async function refreshDrive() {
     ?.query({ action: 'status' })
     .catch(() => undefined)
   if (request !== sequence) return
-  snapshot = result?.ok ? result.status : undefined
-  const status = snapshot
+  const status = result?.ok ? result.status : undefined
+  let next = status
   if (status?.activeCount !== undefined) {
     const page = await window.cclinkStudio.cloudStorage
       .query({ action: 'transfers' })
       .catch(() => undefined)
     if (request !== sequence) return
     const previous = transfers
-    transfers =
-      page?.ok && page.status.revision === status.revision ? (page.transfers ?? empty) : empty
+    if (page?.ok) next = page.status
+    transfers = page?.ok ? (page.transfers ?? empty) : empty
     const fs = useFsStore.getState()
     if (
       transfers.some(
         (t) =>
           (t.direction === 'download' || t.localTrash === 'moved') &&
           t.state === 'done' &&
-          t.root === fs.workspacePath &&
-          previous.some((old) => old.taskId === t.taskId && old.state !== 'done'),
+          fs.workspacePath &&
+          t.localPath.startsWith(fs.workspacePath + '/') &&
+          snapshot?.revision === next?.revision &&
+          !previous.some((old) => old.taskId === t.taskId && old.state === 'done'),
       )
     )
       void fs.refreshWorkspace().catch(() => {})
   } else transfers = empty
+  snapshot = next
   for (const notify of listeners) notify()
 }
 function subscribe(listener: () => void) {
@@ -62,10 +75,16 @@ export function useTransfers() {
     () => empty,
   )
 }
-export function useDriveStatus() {
+const skipSubscription = () => () => {}
+
+export function useDriveStatus(scope: 'workspace' | 'account' = 'workspace') {
+  // Account settings are global. Remote workspace controls must not start a local Drive query.
+  const enabled = useWorkspaceStore(
+    (s) => scope === 'account' || s.activeWorkspaceRef.kind !== 'remote',
+  )
   return useSyncExternalStore(
-    subscribe,
-    () => snapshot,
+    enabled ? subscribe : skipSubscription,
+    () => (enabled ? snapshot : undefined),
     () => undefined,
   )
 }

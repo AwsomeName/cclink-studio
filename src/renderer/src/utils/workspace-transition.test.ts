@@ -4,13 +4,14 @@ import type { WorkspaceStateSnapshot } from '@shared/ipc/workspace-state'
 import { localWorkspaceRef, remoteWorkspaceRef } from '../../../shared/workspace-ref'
 import { createConversationRuntimeForWorkspace } from '../features/agent-conversations/view-model'
 import { useWorkbenchWindowStore } from '../stores/workbench-window-store'
-import { useAgentStore } from '../stores/agent-store'
+import { useAgentStore, persistConversationWorkspaceByKey } from '../stores/agent-store'
 import { useBrowserStore } from '../stores/browser-store'
 import { useBrowserTaskStore } from '../stores/browser-task-store'
 import { useEditorStore } from '../stores/editor-store'
 import { useTabStore } from '../stores/tab-store'
 import { useWorkspaceStore } from '../stores/workspace-store'
 import {
+  flushPendingWorkspaceStateWrites,
   getWorkspaceStateKey,
   setWorkspaceStateOwnerKey,
   setWorkspaceStatePath,
@@ -984,3 +985,123 @@ it('合并快照读取后到达的网页和导航记录，保留选中项并排�
   })
   expect(useBrowserStore.getState().tabs.late).toMatchObject({ url, history: [url] })
 })
+
+it('returns before a stalled save with the latest stream, tied timestamps, order and selected draft intact', async () => {
+  const ref = localWorkspaceRef('/workspace/b')
+  const runtime = createConversationRuntimeForWorkspace(ref)
+  const agent = useAgentStore.getState()
+  useWorkspaceStore.getState().commitActiveWorkspace(ref)
+  const first = agent.createConversation({ id: 'z-first', runtime, activate: false })
+  const last = agent.createConversation({ id: 'a-last', runtime, activate: true })
+  agent.setInput('not on disk', last)
+  agent.startStreamingMessage('tail', last, 'running')
+  agent.appendStreamDelta('one', last)
+  await persistConversationWorkspaceByKey(ref.path)
+  useWorkspaceStore.getState().commitActiveWorkspace(localWorkspaceRef('/workspace/a'))
+  agent.createConversation({ id: 'other', activate: true })
+  await flushPendingWorkspaceStateWrites()
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  vi.mocked(window.cclinkStudio.workspaceState.setSection).mockImplementation(
+    async (key, section) => {
+      if (key === ref.path && section === 'agentConversations') await gate
+      return { success: true }
+    },
+  )
+  const get = vi.mocked(window.cclinkStudio.workspaceState.get)
+  get.mockImplementation(async (key, owner, known, live) => {
+    expect(live).toEqual([first, last])
+    return {
+      ...snapshot(ref.path, {
+        agentConversations: {
+          conversations: {},
+          conversationOrder: [last, first],
+          activeConversationId: first,
+        },
+      }),
+      conversationFiles: { live: true, versions: [], reused: [] },
+    }
+  })
+  Object.assign(window.cclinkStudio, {
+    agent: {
+      getStatus: async (id: string) => ({
+        connected: true,
+        busy: id === last,
+        runId: id === last ? 'running' : null,
+      }),
+    },
+  })
+  const tied = vi.spyOn(Date, 'now').mockReturnValue(Date.now())
+  agent.appendStreamDelta(' two', last)
+  const save = persistConversationWorkspaceByKey(ref.path)
+  try {
+    const transition = await prepareWorkspaceRuntimeTransition(ref, { persistCurrent: false })
+    agent.appendStreamDelta(' three', last)
+    const before = useAgentStore.getState().conversations[last]!
+    expect(await applyWorkspaceRuntimeTransition(transition, { flush: false })).toBe(true)
+    const current = useAgentStore.getState()
+    expect(current.activeConversationId).toBe(last)
+    expect(current.input).toBe('not on disk')
+    expect(current.conversationOrder.filter((id) => [first, last].includes(id))).toEqual([
+      first,
+      last,
+    ])
+    expect(current.messages.at(-1)?.rawText).toBe('one two three')
+    expect(current.conversations[last]?.updatedAt).toBe(before.updatedAt)
+    expect(current.conversations[last]?.loading).toBe(true)
+    expect(current.conversations[last]?.activeRunId).toBe('running')
+  } finally {
+    tied.mockRestore()
+    release()
+    await save
+    await flushPendingWorkspaceStateWrites()
+  }
+})
+
+it.each(['delete', 'clear', 'archive', 'restore'] as const)(
+  'does not read a stale project before a pending %s completes',
+  async (action) => {
+    const ref = localWorkspaceRef('/workspace/b')
+    const agent = useAgentStore.getState()
+    const runtime = createConversationRuntimeForWorkspace(ref)
+    agent.createConversation({ id: 'keep', runtime, activate: false })
+    const id = agent.createConversation({ id: 'history', runtime, activate: false })
+    agent.addUserMessage('old body', id)
+    if (action === 'restore') await agent.archiveConversation(id)
+    await flushPendingWorkspaceStateWrites()
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const write = vi.mocked(window.cclinkStudio.workspaceState.setSection)
+    write.mockImplementationOnce(async () => {
+      await gate
+      return { success: true }
+    })
+    const get = vi.mocked(window.cclinkStudio.workspaceState.get)
+    const operation = {
+      delete: agent.deleteConversation,
+      clear: agent.clearMessages,
+      archive: agent.archiveConversation,
+      restore: agent.restoreArchivedConversation,
+    }[action](id)
+    const returning = prepareWorkspaceRuntimeTransition(ref, { persistCurrent: false })
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 15))
+      expect(get).not.toHaveBeenCalled()
+    } finally {
+      release()
+    }
+    await operation
+    const transition = await returning
+    expect(await applyWorkspaceRuntimeTransition(transition, { flush: false })).toBe(true)
+    const chat = useAgentStore.getState().conversations[id]
+    if (action === 'delete') expect(chat).toBeUndefined()
+    if (action === 'clear') expect(chat?.messages.some((m) => m.rawText === 'old body')).toBe(false)
+    if (action === 'archive') expect(chat?.archivedAt).toBeTruthy()
+    if (action === 'restore') expect(chat?.archivedAt).toBeNull()
+    await flushPendingWorkspaceStateWrites()
+  },
+)

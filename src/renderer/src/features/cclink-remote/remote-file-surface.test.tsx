@@ -213,6 +213,7 @@ async function checkTextTab(
     line?: number
     complete?: boolean
     draft?: string
+    viewOnly?: true
     writable?: boolean
     offline?: boolean
     readOnly?: boolean
@@ -251,6 +252,7 @@ async function checkTextTab(
       workspaceId: workspace.workspaceId,
       serverId: workspace.endpointId,
       line: options.line,
+      viewOnly: options.viewOnly,
     },
   }
   const content = options.text ?? '<html>\n<button>test</button>\n</html>'
@@ -1510,4 +1512,21 @@ it('edits writable remote Markdown in place without saving or resolving a local 
     expect(el.querySelector<HTMLInputElement>('.tiptap input[type=checkbox]')?.checked).toBe(true)
     expect(el.querySelector('.cm-content')).toBeNull()
   })
+})
+
+it('opens a view-only project document without loading a writable CCLink draft', async () => {
+  await checkTextTab(
+    {
+      path: '/repo/product/x/node.yaml',
+      text: 'id: x',
+      draft: 'draft',
+      writable: true,
+      viewOnly: true,
+    },
+    (el) => {
+      expect(el.querySelector('[role="textbox"]')?.textContent).toContain('id: x')
+      expect(el.querySelector('textarea')).toBeNull()
+      expect(el.textContent).not.toContain('复制草稿')
+    },
+  )
 })

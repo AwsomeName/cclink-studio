@@ -1,3 +1,4 @@
+import { ProjectFiles } from '../fs/project-files'
 import { execSync, execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { it, expect, vi } from 'vitest'
@@ -384,6 +385,7 @@ it.each(['worktree', 'no-terminal', 'not-repository'])(
     const runtime = {
       codexHostRemoteProvider: {
         getStatus: async () => ({
+          ref,
           state: 'online',
           capabilities: { shell: { pty: scenario !== 'no-terminal' } },
         }),
@@ -392,6 +394,10 @@ it.each(['worktree', 'no-terminal', 'not-repository'])(
         readFile,
       },
     } as unknown as CclinkStudioRuntimeState
+    runtime.projectFiles = new ProjectFiles(runtime.fileService!, {
+      provider: () => runtime.codexHostRemoteProvider,
+      accountId: () => undefined,
+    })
     terminal.write.mockClear().mockImplementation(async ({ data }: { data: string }) => {
       expect(data).toContain('git remote get-url origin')
       terminal.output(

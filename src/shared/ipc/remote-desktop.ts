@@ -40,6 +40,7 @@ const connection = z
   .object({
     sessionId: id,
     hostKey: desktopHostKey.optional(),
+    manualSpace: z.enum(['hosts', 'hub']).optional(),
     tabId: z.string().min(1).max(200),
     workspaceKey: z.string().max(4096).nullable(),
     ownerKey: z.string().max(512).nullable(),

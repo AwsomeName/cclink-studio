@@ -114,6 +114,17 @@ export function QuotaStatusItem(): React.ReactElement {
     }
   }, [load])
 
+  // The project's connected host gets one read if its quota was never observed in this run.
+  // The dependencies stay unchanged after a failure, so it is not retried in a loop.
+  const unreadHostId =
+    remoteHost?.status === 'online' &&
+    board?.nodes.some((node) => node.nodeId === remoteId && node.observedAt === null)
+      ? remoteId
+      : null
+  useEffect(() => {
+    if (unreadHostId) useRuntimeQuotaStore.getState().refreshIfStale({ nodeId: unreadHostId })
+  }, [unreadHostId])
+
   const localSummary = quotaStatusSummary(board, now)
   const summary = remote ? remoteQuotaSummary(remoteHost?.runtimes ?? [], now) : localSummary
   const localRefreshing = isThisMachineRefreshing(board, busy)

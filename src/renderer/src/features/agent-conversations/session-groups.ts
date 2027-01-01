@@ -1,4 +1,4 @@
-import { comparePinOrder } from './session-pins'
+import { comparePinOrder, type useSessionMarks } from './session-pins'
 import { sortedSessionRows } from './session-order'
 import { sessionTimeMs } from './session-sidebar-primitives'
 
@@ -246,6 +246,20 @@ function mergeHandoffs<T extends SessionNode>(nodes: readonly T[]) {
   return owners
 }
 
+export function projectMarkedSessions<T extends SessionNode>(
+  rows: readonly T[],
+  marks: ReturnType<typeof useSessionMarks>,
+) {
+  // An archived segment can still supply the mark for a live handoff.
+  return projectSessions<T>(
+    rows.map((row) => ({
+      ...row,
+      pinOrder: row.archived ? 0 : marks.order(row),
+      independentAt: marks.independentAt(row),
+    })),
+  )
+}
+
 /** One entry per conversation, with its delegated work below it. Archived rows group apart. */
 export function projectSessions<T extends SessionNode>(nodes: readonly T[]): SessionProjection<T> {
   const owners = mergeHandoffs(nodes)
@@ -342,7 +356,7 @@ const sortKeys = ({ row, sortedAt, pinOrder }: LogicalSession) => ({
 
 /**
  * Keeps a group when the session or any of its tasks matches. When tasks match, only those show
- * and `open` asks to show them; a match of the parent alone keeps its tasks folded as usual.
+ * and `open` asks to show them; a parent-only match preserves the user's choice.
  */
 export function filterSessionGroups<T extends SessionNode>(
   groups: readonly SessionGroup<T>[],
@@ -386,14 +400,6 @@ export function delegationSummary(children: readonly LogicalSession[]) {
     .filter(Boolean)
     .join(' · ')
   return { badge, text, detail }
-}
-
-/** Folded, unless a task needs attention or is on screen. The user's own choice wins. */
-export function opensByDefault({ children }: Pick<SessionGroup, 'children'>): boolean {
-  return children.some(
-    (child) =>
-      child.active || !!child.pinOrder || child.badge === '待确认' || child.badge === '运行中',
-  )
 }
 
 export function orphanText(orphan: NonNullable<LogicalSession['orphan']>): string {

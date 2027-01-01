@@ -62,7 +62,7 @@ try {
   const edit = dock.getByRole('textbox', { name: '重命名会话' })
   const create = async (title) => {
     await dock.getByRole('button', { name: '新建项目会话', exact: true }).click()
-    await page.waitForFunction(() => document.activeElement?.matches('.agent-workspace textarea'))
+    await page.waitForFunction(() => document.activeElement?.matches('.agent-workspace .agent-input'))
     await dock.locator('.dock-session-open[aria-current=true]').press('F2')
     await edit.fill(title)
     await edit.press('Enter')
@@ -448,6 +448,15 @@ try {
     },
   )
   const nested = dock.locator('.depth-1 [data-conversation-id="' + childId + '"]')
+  const expandFoldedParent = async (list) => {
+    const parent = list.locator('[data-conversation-id="' + parentId + '"]').locator('..')
+    const summary = parent.locator('.session-group-summary')
+    await summary.waitFor()
+    assert.equal(await parent.locator('.session-group-caret').getAttribute('aria-expanded'), 'false')
+    assert.equal(await list.locator('[data-conversation-id="' + childId + '"]').count(), 0)
+    await summary.click()
+  }
+  await expandFoldedParent(dock)
   await nested.waitFor()
   assert.equal(Number(await heading.locator('span').textContent()), rootCount - 1)
   const promote = async () => {
@@ -487,6 +496,11 @@ try {
   assert.match(await top.getAttribute('title'), /已提级为独立会话/)
   await top.click({ button: 'right' })
   await restarted.locator('[data-context-action="thread.put-back"]').click()
+  await restarted.waitForFunction(
+    (id) => document.activeElement?.dataset.conversationId === id,
+    parentId,
+  )
+  await expandFoldedParent(restarted.locator('#project-sessions'))
   await restarted
     .locator('#project-sessions .depth-1 [data-conversation-id="' + childId + '"]')
     .waitFor()

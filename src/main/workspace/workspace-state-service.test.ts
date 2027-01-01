@@ -126,6 +126,36 @@ describe('WorkspaceStateService', () => {
       return { release, started }
     }
 
+    it('serves a covered switch from the queued index during a blocked body write', async () => {
+      const service = await registered()
+      const owner = 'local:me'
+      await service.setSection(workspaceA, 'editorDrafts', { files: {} }, owner)
+      const { release, started } = holdNextBodyWrite()
+      const slow = service.setSection(
+        workspaceA,
+        'agentConversations',
+        conversation('c', 'later'),
+        owner,
+      )
+      try {
+        await started
+        const fast = await service.getSnapshot(workspaceA, owner, [], true, ['c'])
+        expect(fast.conversationFiles).toEqual({ live: true, versions: [], reused: [] })
+        expect(fast.sections.editorDrafts).toEqual({ files: {} })
+        const done = vi.fn()
+        const missing = service.getSnapshot(workspaceA, owner, [], true, ['another']).then(done)
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        expect(done).not.toHaveBeenCalled()
+        release()
+        await missing
+        expect(done.mock.calls[0]![0].conversationFiles?.live).toBeUndefined()
+      } finally {
+        release()
+        await slow
+        await service.flush()
+      }
+    })
+
     it('reads and saves other projects while one project save is slow', async () => {
       const service = await registered()
       const { release, started } = holdNextBodyWrite()

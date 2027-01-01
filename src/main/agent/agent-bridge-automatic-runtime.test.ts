@@ -159,6 +159,40 @@ describe('manual prompt predictions', () => {
     expect(send).not.toHaveBeenCalled()
   })
 
+  it('routes agy manual prompt predictions to isolated text-only local-acp', async () => {
+    bridge.restoreConversation(
+      'agent-123-agy',
+      null,
+      createDefaultAgentConversationConfiguration(),
+      null,
+      [],
+      { kind: 'acp', implementationId: 'agy' },
+      '/workspace/task',
+    )
+    expect(
+      await bridge.requestPromptSuggestion(
+        {
+          ...input('agent-123-agy'),
+          expectedRuntime: 'codex',
+        },
+        1,
+      ),
+    ).toEqual({ status: 'unavailable' })
+    expect(fixture.sends).toHaveLength(0)
+    fixture.result = '补充 agy 测试'
+    await expect(bridge.requestPromptSuggestion(input('agent-123-agy'), 1)).resolves.toEqual({
+      status: 'ok',
+      suggestion: '补充 agy 测试',
+    })
+    expect(fixture.sends).toHaveLength(1)
+    expect(fixture.sends[0].type).toBe('local-acp')
+    expect(fixture.sends[0].options).toMatchObject({
+      ephemeral: true,
+      allowedTools: [],
+      disableBuiltinTools: true,
+    })
+  })
+
   it('rejects foreign workspaces and stale runs and never retries another provider', async () => {
     bind()
     await state.beginRun({
@@ -204,22 +238,35 @@ describe('manual prompt predictions', () => {
     bridge.endConfigurationChange()
   })
 
-  it('serializes across conversations and drains on settings invalidation', async () => {
-    bind()
-    bind('agent-123-next', 'codex')
-    fixture.pending = true
-    const first = bridge.requestPromptSuggestion(input(), 1)
-    await vi.waitFor(() => expect(fixture.sends).toHaveLength(1))
-    const second = bridge.requestPromptSuggestion(input('agent-123-next'), 1)
-    expect(await first).toEqual({ status: 'cancelled' })
-    await vi.waitFor(() => expect(fixture.sends).toHaveLength(2))
-    expect(fixture.sends[1].type).toBe('local-codex')
-    expect(state.activeRuns()).toHaveLength(1)
-    bridge.invalidatePromptSuggestions()
-    expect(await second).toEqual({ status: 'cancelled' })
-    expect(await bridge.drainPromptSuggestion()).toBe(true)
-    expect(state.hasActiveRuns()).toBe(false)
-  })
+  it.each(['local-codex', 'local-acp'])(
+    'serializes across conversations to %s and drains on settings invalidation',
+    async (backend) => {
+      bind()
+      if (backend === 'local-codex') bind('agent-123-next', 'codex')
+      else
+        bridge.restoreConversation(
+          'agent-123-next',
+          null,
+          createDefaultAgentConversationConfiguration(),
+          null,
+          [],
+          { kind: 'acp', implementationId: 'agy' },
+          '/workspace/task',
+        )
+      fixture.pending = true
+      const first = bridge.requestPromptSuggestion(input(), 1)
+      await vi.waitFor(() => expect(fixture.sends).toHaveLength(1))
+      const second = bridge.requestPromptSuggestion(input('agent-123-next'), 1)
+      expect(await first).toEqual({ status: 'cancelled' })
+      await vi.waitFor(() => expect(fixture.sends).toHaveLength(2))
+      expect(fixture.sends[1].type).toBe(backend)
+      expect(state.activeRuns()).toHaveLength(1)
+      bridge.invalidatePromptSuggestions()
+      expect(await second).toEqual({ status: 'cancelled' })
+      expect(await bridge.drainPromptSuggestion()).toBe(true)
+      expect(state.hasActiveRuns()).toBe(false)
+    },
+  )
 
   it('does not cancel an unrelated chat or let a prediction bypass its configuration guard', async () => {
     bind()

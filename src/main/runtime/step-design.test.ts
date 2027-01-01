@@ -425,6 +425,23 @@ it('assembles project STEP instances, edits only the positioned target with cad_
       [4, 8, 12],
       [2, 3, 5],
     ])
+    expect(
+      await action({
+        kind: 'measure',
+        path: multi.stepPath,
+        expectedHash: both.hash,
+        axis: '+Z',
+        point: [31, 1, 9],
+        placement: {
+          path: multi.stepPath.slice(root.length + 1),
+          hash: both.hash,
+          solid: 1,
+          role: 'reference',
+          rotation: [0, 0, 0],
+          offset: [20, 0, 4],
+        },
+      }),
+    ).toMatchObject({ sections: [[4, 9]] })
     cad.destroy()
   })
 }, 60000)

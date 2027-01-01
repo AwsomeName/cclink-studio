@@ -18,6 +18,7 @@ async function run<T>(operation: () => Promise<T>): Promise<HistoryResult<T>> {
 }
 
 export function registerTaskIpc(options: {
+  projects?: import('../fs/project-files').ProjectFiles
   affairs: ProjectAffairHarness
   notifyAffair: (root: string) => void
   notify?: (root: string) => void
@@ -66,7 +67,13 @@ export function registerTaskIpc(options: {
     binding,
   })
 
-  registerProductDesignIpc(guard, fileService, new ProductDesignService(fileService), inWorkspace)
+  registerProductDesignIpc(
+    guard,
+    fileService,
+    new ProductDesignService(fileService),
+    inWorkspace,
+    options.projects,
+  )
   registerHistoryIpc({ ...options, inWorkspace })
   let stopping: Promise<void> | undefined
   return () => {

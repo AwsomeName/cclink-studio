@@ -28,7 +28,11 @@ import { ordinaryAgentChat } from '@shared/agent-handoff'
 import type { AgentConversationState } from '../../stores/agent-store'
 import type { AgentMessage, AgentMountedResource, AgentMountedSkill } from '../../types'
 import type { AgentResourceCandidate, AgentSkillCandidate } from './view-model'
-import { DEFAULT_AGENT_RUNTIME_BINDING } from '@shared/agent-runtime'
+import {
+  DEFAULT_AGENT_RUNTIME_BINDING,
+  promptSuggestionRuntimeKey,
+  supportsLocalPromptSuggestion,
+} from '@shared/agent-runtime'
 
 export const MAX_FILE_RANGE_BYTES = 32 * 1024
 export const MAX_FILE_RANGE_LINES = 200
@@ -381,17 +385,25 @@ export function manualSuggestionHistory(messages: AgentMessage[]) {
 
 export function localSuggestionSource(conversation: AgentConversationState) {
   const { id: conversationId, messages, activeRunId, lastRunId, runStatus } = conversation
-  const runtime = (conversation.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING).kind
+  if (
+    conversation.runtime.location !== 'local' ||
+    conversation.runtime.workspaceRef?.kind === 'remote' ||
+    conversation.remoteReview ||
+    conversation.handoff?.switching ||
+    conversation.handoff?.pending ||
+    runStatus === 'cancelling'
+  )
+    return
+  const binding = conversation.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING
+  const runtime = promptSuggestionRuntimeKey(binding)
   const running = runStatus === 'starting' || runStatus === 'running'
   const manual =
     !running &&
     !activeRunId &&
     !conversation.loading &&
     !conversation.productContext &&
-    conversation.runtime.location === 'local' &&
-    conversation.runtime.workspaceRef?.kind !== 'remote' &&
     ordinaryAgentChat(conversationId) &&
-    ['codex', 'claude-code', 'claude-local'].includes(runtime)
+    supportsLocalPromptSuggestion(binding)
   const runId =
     activeRunId ?? lastRunId ?? (manual ? manualSuggestionHistory(messages)?.lastReply : undefined)
   if (!runId || (!manual && !running && runStatus !== 'completed')) return
@@ -400,6 +412,7 @@ export function localSuggestionSource(conversation: AgentConversationState) {
     runtime,
     runId,
     completed: runStatus === 'completed' || manual,
+    modelId: conversation.modelOverride,
     manualTurns: manual ? () => manualSuggestionHistory(messages)?.recentTurns : undefined,
   }
 }

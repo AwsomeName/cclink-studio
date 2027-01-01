@@ -55,6 +55,8 @@ import { useSessionMarks } from './session-pins'
 import {
   countBadges,
   filterSessionGroups,
+  projectMarkedSessions,
+  sessionAncestors,
   type LogicalSession,
   type SessionGroup,
   type SessionIssue,
@@ -63,7 +65,6 @@ import {
 import {
   BADGE_CLASS,
   useSessionGroupExpansion,
-  useSessionProjection,
   SessionGroupView,
   type SessionRowSlots,
 } from './session-group-view'
@@ -103,9 +104,11 @@ type DockGroup = SessionGroup<DockSession> & { open?: boolean }
 
 function SessionRows({
   groups,
+  keyFor,
   afterOpen,
 }: {
   groups: DockGroup[]
+  keyFor: (id: string) => string
   afterOpen: (archived: boolean, shouldFocus: () => boolean) => void
 }) {
   const today = useToday()
@@ -126,10 +129,12 @@ function SessionRows({
         )}
         <SessionGroupView
           group={group}
+          keyFor={keyFor}
           render={(session, slots) => (
             <CompactSessionRow
               key={session.key}
               session={session}
+              moveKey={keyFor(session.key)}
               slots={slots}
               afterOpen={afterOpen}
               stamp={calendar(session.sortedAt)}
@@ -144,6 +149,7 @@ function SessionRows({
 
 function CompactSessionRow({
   session,
+  moveKey,
   slots,
   afterOpen,
   stamp,
@@ -153,11 +159,12 @@ function CompactSessionRow({
   stamp: { day: string; time: string }
   updated: { day: string; time: string }
   session: LogicalSession<DockSession>
+  moveKey: string
   slots: SessionRowSlots
   afterOpen: (archived: boolean, shouldFocus: () => boolean) => void
 }): React.ReactElement {
   const { row: node, pinOrder, badge, sortedAt, active, archived, independent } = session
-  const moved = useSessionGroupExpansion((s) => s.moved === session.key)
+  const moved = useSessionGroupExpansion((s) => s.moved === moveKey)
   const { id, title, actions, detail } = node
   const issue = badge ? undefined : node.issue
   const [editing, setEditing] = useState(false)
@@ -175,11 +182,18 @@ function CompactSessionRow({
     ) {
       requestAnimationFrame(() => {
         if (!isWorkspaceTargetCurrent(workspace)) return
-        const button = document.querySelector<HTMLButtonElement>(
-          `#project-sessions [data-conversation-id="${CSS.escape(id)}"]`,
-        )
-        button?.scrollIntoView({ block: 'nearest' })
-        button?.focus({ preventScroll: true })
+        // Returning to a folded branch removes the task row. Focus its nearest visible ancestor.
+        const parent = independent?.parent
+        const path = parent ? [parent, ...sessionAncestors(parent).reverse()] : []
+        for (const candidate of [id, ...path.map((ancestor) => ancestor.row.id)]) {
+          const button = document.querySelector<HTMLButtonElement>(
+            `#project-sessions [data-conversation-id="${CSS.escape(candidate)}"]`,
+          )
+          if (!button) continue
+          button.scrollIntoView({ block: 'nearest' })
+          button.focus({ preventScroll: true })
+          break
+        }
       })
       return
     }
@@ -680,7 +694,7 @@ function DockContent({
   const [showArchived, setShowArchived] = useState(false)
   const [search, setSearch] = useState(false)
   const [query, setQuery] = useState('')
-  const projection = useSessionProjection(sessions, marks)
+  const projection = projectMarkedSessions(sessions, marks)
   const current = projection.groups.filter((group) => !group.root.archived)
   const closed = projection.groups.filter((group) => group.root.archived)
   const closedCount = closed.length
@@ -822,7 +836,7 @@ function DockContent({
               buttons[index + (event.key === 'ArrowDown' ? 1 : -1)]?.focus()
             }}
           >
-            <SessionRows groups={rows} afterOpen={afterOpen} />
+            <SessionRows groups={rows} keyFor={marks.keyFor} afterOpen={afterOpen} />
             {notice && (
               <div className="dock-empty" role="status">
                 {notice}

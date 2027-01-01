@@ -1,14 +1,9 @@
-import type { ProjectRef, RemoteWorkspaceRef } from '../../shared/workspace-ref'
-import type { RemoteProvider } from '../../shared/remote-protocol'
 import type { DataRule } from '../../shared/custom-capability/capability-schema'
 import type { CapabilityDataAccess } from './capability-data-access'
 import type { DefinitionBytes, DefinitionFiles, Definition } from './capability-definition'
 
-export interface CapabilityProject {
-  ref: ProjectRef
-  key: string
-  assertCurrent(): void
-}
+import type { ProjectIdentity as CapabilityProject } from '../fs/project-file-source'
+export type { CapabilityProject }
 export interface CapabilitySourceAccess {
   online: boolean
   canReadBinary: boolean
@@ -17,14 +12,7 @@ export interface CapabilitySourceAccess {
   canUseAgent: boolean
   reason?: string
 }
-export type CapabilityProvider = Pick<
-  RemoteProvider,
-  'treeLimit' | 'getStatus' | 'readFile' | 'listFileTree' | 'readDocumentAsset'
->
-export interface RemoteCapabilityOptions {
-  provider: (ref: RemoteWorkspaceRef) => CapabilityProvider | null | undefined
-  accountId: (ref: RemoteWorkspaceRef) => string | undefined
-}
+export type { ProjectFileOptions as RemoteCapabilityOptions } from '../fs/project-files'
 export interface CapabilityWorkspaceSource {
   readonly project: CapabilityProject
   access(signal: AbortSignal): Promise<CapabilitySourceAccess>

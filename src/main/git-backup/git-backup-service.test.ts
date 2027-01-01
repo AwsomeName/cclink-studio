@@ -99,6 +99,7 @@ describe('GitBackupService', () => {
       service.assertPrivateRepository('https://github.com/team/notes.git', undefined, 'user')
     const repo = { fullName: 'team/notes', private: true, push: true }
     getRepositoryVisibility
+      .mockResolvedValueOnce(null)
       .mockResolvedValueOnce({ ...repo, private: false })
       .mockResolvedValueOnce({ ...repo, push: false })
       .mockResolvedValueOnce(repo)
@@ -106,6 +107,7 @@ describe('GitBackupService', () => {
         await credentials.removeCredential('git:github')
         return repo
       })
+    await expect(check()).rejects.toMatchObject({ code: 'INVALID_REPOSITORY' })
     await expect(check()).rejects.toMatchObject({ code: 'REPOSITORY_NOT_PRIVATE' })
     await expect(check()).rejects.toMatchObject({ code: 'AUTHENTICATION_FAILED' })
     await expect(check()).resolves.toEqual({ fullName: repo.fullName })

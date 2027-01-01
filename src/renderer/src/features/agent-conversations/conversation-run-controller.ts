@@ -11,6 +11,8 @@ import {
   DEFAULT_AGENT_RUNTIME_BINDING,
   RETIRED_ACP_MESSAGE,
   isRetiredRuntimeBinding,
+  promptSuggestionRuntimeKey,
+  supportsLocalPromptSuggestion,
 } from '@shared/agent-runtime'
 import { imageImportBlockReason } from './image-import-jobs'
 import type {
@@ -419,13 +421,13 @@ export function createConversationRunController({
       runtimeRef?.kind === 'local' &&
       suggestionWorkspaceKey &&
       ordinaryAgentChat(conversationId) &&
-      ['codex', 'claude-code', 'claude-local'].includes(runtimeBinding.kind)
+      supportsLocalPromptSuggestion(runtimeBinding)
     ) {
       registerPromptSuggestionTurn({
         workspaceKey: suggestionWorkspaceKey,
         conversationId,
         runId,
-        runtime: runtimeBinding.kind,
+        runtime: promptSuggestionRuntimeKey(runtimeBinding),
         persistentMountIds: [
           ...(conversation.mountedResources ?? [])
             .filter((item) => !isTransientMount(item) && !item.ref.selectedText?.trim())

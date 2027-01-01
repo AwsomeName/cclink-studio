@@ -24,6 +24,7 @@ import {
   verifyProjectLocation,
   loadProjectSyncPreview,
   projectSyncLabel,
+  showPrivateRepository,
   runProjectSync,
   setupProjectSync,
   stopProjectSync,
@@ -32,7 +33,9 @@ import {
   useProjectSyncFocus,
   projectSyncBlocker,
 } from './project-sync-view-state'
-import { GitManagedView, SyncHistory } from './GitSyncSections'
+import { GithubRepositoryValue } from '../workspace-open/GithubRepositoryValue'
+import { copyGitSyncDiagnostic } from '../diagnostics/git-sync-diagnostic-report'
+import { GitManagedView, RemoteSyncHead, SyncHistory } from './GitSyncSections'
 import { ChangeRepository, ProjectSyncOptionsPanel } from './ProjectSyncOptions'
 import { useGitRemoteState } from './git-remote-updates'
 import '../workspace-open/fixed-spaces.css'
@@ -99,21 +102,27 @@ function ScopePreview({ preview }: { preview: ProjectSyncPreview }): React.React
           {!preview.files && <li className="muted">还没有可上传的文件</li>}
         </ul>
       </section>
-      {preview.company && (
+      {(preview.companyIssue || preview.company) && (
         <section className="project-sync-company">
           <header>
             <b>公司记录与账目</b>
             <small>逐条同步</small>
           </header>
-          <ul>
-            {preview.company.map((c) => (
-              <li key={c.label}>
-                <span>{c.label}</span>
-                <small>{c.count}</small>
-              </li>
-            ))}
-            {!preview.company.length && <li className="muted">启用公司视图后随项目同步</li>}
-          </ul>
+          {preview.companyIssue ? (
+            <p role="alert">公司数据异常，暂时无法统计：{preview.companyIssue}</p>
+          ) : (
+            preview.company && (
+              <ul>
+                {preview.company.map((c) => (
+                  <li key={c.label}>
+                    <span>{c.label}</span>
+                    <small>{c.count}</small>
+                  </li>
+                ))}
+                {!preview.company.length && <li className="muted">启用公司视图后随项目同步</li>}
+              </ul>
+            )
+          )}
         </section>
       )}
       <section>
@@ -145,9 +154,8 @@ function ScopePreview({ preview }: { preview: ProjectSyncPreview }): React.React
               <small>可重新生成</small>
             </li>
           ))}
-          {preview.skipped.length + preview.generated.length === 0 && (
-            <li className="muted">没有</li>
-          )}
+          {preview.skipped.length + preview.generated.length + (preview.excluded?.length ?? 0) ===
+            0 && <li className="muted">没有</li>}
           {preview.skipped.length > 8 && (
             <li className="muted">还有 {preview.skipped.length - 8} 个</li>
           )}
@@ -182,7 +190,9 @@ function ScopePreview({ preview }: { preview: ProjectSyncPreview }): React.React
 }
 
 function usePreview(path: string | null): { preview?: ProjectSyncPreview; error: string } {
-  const preview = useProjectSync(path).preview
+  const { preview, snapshot } = useProjectSync(path)
+  // A successful round can repair the database or import records. Refresh the visible scope.
+  const checkedAt = snapshot?.checkedAt
   const [error, setError] = useState('')
   useEffect(() => {
     setError('')
@@ -194,7 +204,7 @@ function usePreview(path: string | null): { preview?: ProjectSyncPreview; error:
     return () => {
       active = false
     }
-  }, [path])
+  }, [path, checkedAt])
   return { preview: preview?.workspacePath === path ? preview : undefined, error }
 }
 
@@ -283,22 +293,24 @@ function SetupView({
   if (preview?.gitManaged && preview.backupRemoteUrl)
     return (
       <>
-        <h3>这个项目用过手动 Git 备份</h3>
+        <RemoteSyncHead badge="手动 Git 备份" />
+        <h4>这个项目用过手动 Git 备份</h4>
         <AdoptBackupOffer path={path} />
       </>
     )
-  if (preview?.gitManaged) return <GitManagedView path={path} />
+  if (preview?.gitManaged) return <GitManagedView key={path} path={path} />
   // Wait for the folder check so a Git repository never flashes the setup form.
   if (!preview && !previewError)
     return (
       <>
-        <h3>Git 同步</h3>
+        <RemoteSyncHead />
         <p role="status">正在检查这个文件夹…</p>
       </>
     )
   return (
     <>
-      <h3>设置同步</h3>
+      <RemoteSyncHead badge="未开启 · 仅本机" />
+      <h4>设置同步</h4>
       <p className="project-sync-sub">
         {name} · {path}
       </p>
@@ -374,7 +386,8 @@ function ConflictView({ path }: { path: string }): React.ReactElement {
     (!texts.length || feedback.trim()) && binaries.every((f) => choices[f.path]) && !state.busy
   return (
     <>
-      <h3>两份内容需要你决定</h3>
+      <RemoteSyncHead badge="同步暂停 · 待处理" tone="warn" />
+      <h4>两份内容需要你决定</h4>
       <p>这台电脑和另一台电脑改了同一处。两份都已保留，你决定前不会覆盖任何一份。</p>
       {texts.length > 0 && (
         <>
@@ -459,7 +472,8 @@ function DeletionsView({ path }: { path: string }): React.ReactElement {
   const deleted = state.snapshot!.pendingDeletions!
   return (
     <>
-      <h3>另一台电脑删除了 {deleted.length} 个文件</h3>
+      <RemoteSyncHead badge="同步暂停 · 待处理" tone="warn" />
+      <h4>另一台电脑删除了 {deleted.length} 个文件</h4>
       <p>一次删除很多文件时先停下来问你。这台电脑上的文件还在。</p>
       <ul className="project-sync-list">
         {deleted.slice(0, 12).map((p) => (
@@ -544,7 +558,8 @@ function StatusView({
   if (pending)
     return (
       <>
-        <h3>更换结果待核对</h3>
+        <RemoteSyncHead badge="同步暂停 · 待处理" tone="warn" />
+        <h4>更换结果待核对</h4>
         <p>同步中断，新仓库可能已收到部分内容。确认前已暂停自动同步。</p>
         <p>上次同步位置　{snap.remoteUrl}</p>
         <p>待核对仓库　{pending}</p>
@@ -561,7 +576,8 @@ function StatusView({
   if (preview?.originIssue)
     return (
       <>
-        <h3>同步已暂停</h3>
+        <RemoteSyncHead badge="同步暂停 · 待处理" tone="warn" />
+        <h4>同步已暂停</h4>
         <p>{preview.originIssue.message}</p>
         <SyncRepositoryReview
           key={JSON.stringify([snap.remoteUrl, preview.originIssue])}
@@ -577,17 +593,31 @@ function StatusView({
         {(error || state.error) && <p role="alert">{error || state.error}</p>}
       </>
     )
-  const repo = snap.repository ?? parseGitHubHttpsRepository(snap.remoteUrl)?.name
+  const parsed = parseGitHubHttpsRepository(snap.remoteUrl)
+  const firstRoundPending = !snap.checkedAt
+  const companyError = state.errorCode === 'COMPANY_DATA_ERROR'
+  const errorTitle = companyError
+    ? '公司数据异常'
+    : account
+      ? 'GitHub 账号授权'
+      : publicRepo
+        ? '仓库不是私有的，同步已暂停'
+        : ['NETWORK_ERROR', 'REMOTE_CONFLICT', 'GIT_COMMAND_FAILED'].includes(state.errorCode ?? '')
+          ? 'Git 同步异常'
+          : '同步暂停'
   return (
     <>
-      <div className="workspace-settings-title-row">
-        <h3>{publicRepo ? '仓库不是私有的，同步已暂停' : state.error ? '同步暂停' : '同步位置'}</h3>
-        <span
-          className={`workspace-settings-badge ${state.error ? 'warn' : state.busy || state.pending ? '' : 'ok'}`}
-        >
-          {stopping ? '正在停止同步…' : projectSyncLabel(state)}
-        </span>
-      </div>
+      <RemoteSyncHead
+        badge={stopping ? '正在停止同步…' : projectSyncLabel(state)}
+        tone={
+          state.error || (firstRoundPending && !state.busy)
+            ? 'warn'
+            : state.busy || state.pending
+              ? ''
+              : 'ok'
+        }
+      />
+      {state.error && <h4>{errorTitle}</h4>}
       {publicRepo && (
         <>
           <p className="project-sync-warn">
@@ -603,6 +633,18 @@ function StatusView({
         </>
       )}
       {state.error && <p role="alert">{state.error}</p>}
+      {companyError && (
+        <p>
+          这不是仓库或 Git 的问题，不需要更换仓库地址。可以先重试；仍失败时复制诊断。{' '}
+          <button
+            type="button"
+            className="project-sync-link"
+            onClick={() => void copyGitSyncDiagnostic(path)}
+          >
+            复制同步诊断
+          </button>
+        </p>
+      )}
       {account && (
         <p>
           在设置中保存正确的 GitHub 账号和 Token 后会自动继续。{' '}
@@ -614,24 +656,43 @@ function StatusView({
       <dl className="project-sync-kv">
         <dt>仓库</dt>
         <dd>
-          github.com/{repo}（私有）
+          <GithubRepositoryValue
+            repository={parsed ? `${parsed.owner}/${parsed.name}` : undefined}
+            loading={false}
+          />{' '}
+          {parsed && showPrivateRepository(state) && (
+            <span className="workspace-settings-badge">私有</span>
+          )}{' '}
           <CopyRepository
             key={snap.remoteUrl}
-            address={snap.remoteUrl}
-            verify={() => verifyProjectLocation(path, snap.remoteUrl)}
+            address={parsed ? snap.remoteUrl : ''}
+            verify={async () => {
+              const target = captureActiveWorkspaceTarget()
+              return (
+                target.ref.kind === 'local' &&
+                target.ref.path === path &&
+                (await verifyProjectLocation(path, snap.remoteUrl)) &&
+                isWorkspaceTargetCurrent(target)
+              )
+            }}
           />
         </dd>
         <dt>上次</dt>
         <dd>
-          {snap.checkedAt
+          {!firstRoundPending
             ? new Date(snap.checkedAt).toLocaleString() +
               ` · 收到 ${snap.received ?? 0} 个文件，上传 ${snap.sent ?? 0} 个`
-            : '还没有完成过同步'}
+            : '仓库已保存，尚未完成首次同步'}
         </dd>
         <dt>自动</dt>
         <dd>{PROJECT_SYNC_SCHEDULE_LABELS[prefs.syncSchedule]}</dd>
         <dt>账号</dt>
-        <dd>设置中已保存的 GitHub 账号</dd>
+        <dd>
+          设置中已保存的 GitHub 账号{' '}
+          <button type="button" className="project-sync-link" onClick={openGitHubSettings}>
+            检查账号
+          </button>
+        </dd>
       </dl>
       <footer className="project-sync-actions">
         <button
@@ -639,7 +700,13 @@ function StatusView({
           disabled={state.busy || !!stopTarget}
           onClick={() => void runProjectSync(path, true)}
         >
-          {state.busy && !stopping ? '正在同步…' : publicRepo ? '已改回私有，重新检查' : '立即同步'}
+          {state.busy && !stopping
+            ? '正在同步…'
+            : publicRepo
+              ? '已改回私有，重新检查'
+              : state.error
+                ? '重试同步'
+                : '立即同步'}
         </button>
         <button
           disabled={state.busy || !!stopTarget}
@@ -718,12 +785,12 @@ export function ProjectSyncSettings({ path }: { path: string | null }): React.Re
     <section ref={ref} id="project-sync" className="project-sync-panel" aria-label="项目同步">
       {!path ? (
         <>
-          <h3>Git 同步</h3>
+          <RemoteSyncHead />
           <GitAccess key={generation} />
         </>
       ) : !state.loaded ? (
         <>
-          <h3>Git 同步</h3>
+          <RemoteSyncHead />
           <p role="status">正在读取同步状态…</p>
         </>
       ) : view === 'setup' ? (

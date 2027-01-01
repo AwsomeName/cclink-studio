@@ -8,7 +8,7 @@
  */
 import { handoffKindOf, ordinaryAgentChat, type HandoffKind } from '../../shared/agent-handoff'
 import type { AgentResourceContextSnapshot } from '../../shared/agent-resource-context'
-import type { AgentRuntimeBinding } from '../../shared/agent-runtime'
+import { supportsLocalPromptSuggestion, type AgentRuntimeBinding } from '../../shared/agent-runtime'
 import { isOwnerConversationId } from '../../shared/legacy-owner'
 import { WEB_SEARCH_TOOL_NAMES } from '../../shared/web-search/web-search-types'
 import type { ToolExecutionContext } from '../agent-core/tools/types'
@@ -235,7 +235,7 @@ export function promptSuggestionWorkspaceKey(
     !context.imageResearchPolicy &&
     !context.disableBuiltinTools &&
     !facts.hasBrowserTask &&
-    ['codex', 'claude-code', 'claude-local'].includes(facts.runtime.kind) &&
+    supportsLocalPromptSuggestion(facts.runtime) &&
     facts.enabled !== false
     ? facts.workspaceKey
     : undefined

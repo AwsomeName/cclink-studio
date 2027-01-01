@@ -100,6 +100,7 @@ import {
 } from '../utils/conversation-workspace'
 import {
   getWorkspaceStateOwnerKey,
+  flushPendingWorkspaceSectionWrites,
   isWorkspaceStateRestoring,
   persistWorkspaceSectionNow,
   WorkspaceStatePersistenceError,
@@ -380,6 +381,7 @@ interface AgentState {
     options?: {
       workspaceRef?: WorkspaceRef
       merge?: boolean
+      live?: boolean
       versions?: [string, string][]
       relocatedFromPaths?: string[]
     },
@@ -942,9 +944,28 @@ const fileVersions = new WeakMap<
 // content, and restore prefers the workspace file, so do not read the original twice.
 const legacyDefaultVersions = new Map<string, string>()
 
+export async function flushConversationsForSwitch(key: string | null, ownerKey: string | null) {
+  while (pendingHistoryWrites.has(key)) await pendingHistoryWrites.get(key)
+  const live = new Set<string>()
+  if (ownerKey === getWorkspaceStateOwnerKey()) {
+    for (const chat of Object.values(useAgentStore.getState().conversations)) {
+      if (
+        conversationWorkspaceKey(chat) === key &&
+        !isInitialSeedConversation(chat) &&
+        chat.id.length <= 1024 &&
+        chat.id.trim() === chat.id &&
+        !/[\0\r\n]/.test(chat.id)
+      )
+        live.add(chat.id)
+    }
+  }
+  return flushPendingWorkspaceSectionWrites('agentConversations', key, ownerKey, live)
+}
+
 export async function readWorkspaceForSwitch(
   key: string | null,
   ownerKey: string | null,
+  liveIds?: string[],
 ): Promise<WorkspaceStateSnapshot> {
   const known: [string, string][] = []
   const retained = new Map<string, AgentConversationState>()
@@ -977,8 +998,25 @@ export async function readWorkspaceForSwitch(
     retained.set(DEFAULT_CONVERSATION_ID, migrated)
   }
   const api = window.cclinkStudio.workspaceState
-  if (!known.length) return api.get(key, ownerKey)
-  const snapshot = await api.get(key, ownerKey, known)
+  if (!known.length && !liveIds) return api.get(key, ownerKey)
+  const snapshot = liveIds
+    ? await api.get(key, ownerKey, known, liveIds)
+    : await api.get(key, ownerKey, known)
+  if (liveIds && snapshot.conversationFiles?.live) {
+    const state = useAgentStore.getState()
+    const selection = buildAgentConversationWorkspaceSnapshot(state, key, {
+      includeConversationIds: new Set(),
+    })
+    const ids = new Set(selection.conversationOrder)
+    if (!liveIds.every((id) => ids.has(id))) throw Error('切换时会话已变化，请重试')
+    snapshot.sections.agentConversations = {
+      ...selection,
+      conversations: Object.fromEntries(
+        selection.conversationOrder.map((id) => [id, state.conversations[id]]),
+      ),
+    }
+    return snapshot
+  }
   const section = snapshot.sections.agentConversations as
     | { conversations?: Record<string, unknown> }
     | undefined
@@ -995,7 +1033,7 @@ function persistConversationCollectionNow(
   collection: AgentConversationCollection,
   workspaceKey: string | null,
   options?: WorkspaceStateSetSectionOptions,
-  behavior?: { skipInitialSeed?: boolean; forceSend?: boolean },
+  behavior?: { skipInitialSeed?: boolean; forceSend?: boolean; allowDelta?: boolean },
 ): Promise<void> {
   if (isWorkspaceStateRestoring()) return Promise.resolve()
   if (typeof window === 'undefined' || !window.cclinkStudio?.workspaceState) {
@@ -1033,9 +1071,9 @@ function persistConversationCollectionNow(
   const payload = buildAgentConversationWorkspaceSnapshot(collection, workspaceKey, {
     includeConversationIds: changedIds,
   })
-  // Only diff against a confirmed revision, never a queued one. History edits
-  // and retries retain the full snapshot and their original ordering guarantees.
-  if (!options && !behavior?.forceSend) {
+  // Only diff against a confirmed revision, never a queued one. Destructive history
+  // edits and retries retain the full snapshot and their original ordering guarantees.
+  if (!options && (!behavior?.forceSend || behavior.allowDelta)) {
     for (const [id, ref] of attemptedRefs) {
       const snapshot = payload.conversations[id]
       if (snapshot)
@@ -1338,6 +1376,13 @@ async function persistConversationWorkspace(conversationId: string): Promise<voi
 // Workspace snapshots share a write queue. While a history edit awaits disk, a
 // snapshot of the still-visible list must not reintroduce the previous history.
 const pendingHistoryWrites = new Map<string | null, Promise<void>>()
+const historyRevisions = new Map<string | null, number>()
+export function historyWritePending(key: string | null) {
+  return pendingHistoryWrites.has(key)
+}
+export function historyRevision(key: string | null) {
+  return historyRevisions.get(key) ?? 0
+}
 
 export async function persistConversationWorkspaceByKey(
   workspaceKey: string | null,
@@ -1557,6 +1602,9 @@ async function changeConversationHistory(
     throw new Error('会话内容已更新，请重新确认操作')
 
   let release!: () => void
+  if (useWorkspaceStore.getState().committingConversationIds?.has(id))
+    throw Error('工作空间正在恢复，请稍后重试')
+  historyRevisions.set(key, historyRevision(key) + 1)
   pendingHistoryWrites.set(
     key,
     new Promise<void>((resolve) => {
@@ -1588,6 +1636,8 @@ async function changeConversationHistory(
 
     await persistConversationCollectionNow({ ...before, conversations }, key, mutationOptions, {
       forceSend: true,
+      // 归档和恢复不改消息，不应整份重传长会话；主进程缺基线时仍会要求全量重发。
+      allowDelta: action === 'archive' || action === 'restore',
     })
     saved = true
     useAgentStore.setState((state) => {
@@ -1637,6 +1687,7 @@ async function changeConversationHistory(
     throw error
   } finally {
     pendingHistoryWrites.delete(key)
+    historyRevisions.set(key, historyRevision(key) + 1)
     release()
     // Replay edits made while saving and persist the actual selection/fallback.
     const latest = useAgentStore.getState()
@@ -3241,6 +3292,23 @@ export const useAgentStore = create<AgentState>((set, get) => ({
             activeConversationId?: unknown
           })
         : null
+    // During a covered background write the store already owns the complete
+    // collection. Only change selection. Never normalize or acknowledge this as disk.
+    if (options?.live && workspaceRef) {
+      const current = useAgentStore.getState()
+      const key = workspaceRefKey(workspaceRef)
+      const id = rawSnapshot?.activeConversationId
+      const active = typeof id === 'string' ? current.conversations[id] : undefined
+      if (active && !active.archivedAt && conversationWorkspaceKey(active) === key) {
+        rememberWorkspaceActiveConversation(key, active.id)
+        set({
+          activeConversationId: active.id,
+          ...mirrorActive(current, active),
+          unavailableConversationIds: new Set(),
+        })
+        return
+      }
+    }
     const parsed = normalizeConversationSnapshot(value, workspaceRef)
     let next = parsed
     if (!next && workspaceRef) {
@@ -3275,7 +3343,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       : conversationWorkspaceKey(active)
     rememberWorkspaceActiveConversation(targetWorkspaceKey, active.id)
 
-    if (rawSnapshot?.conversations && parsed) {
+    if (!options?.live && rawSnapshot?.conversations && parsed) {
       const ownerKey = getWorkspaceStateOwnerKey()
       const versions = new Map(options?.versions)
       const legacyVersion = versions.get(DEFAULT_CONVERSATION_ID)

@@ -85,7 +85,14 @@ export function TopicCalendar({ state, items }: { state: TopicState; items: Sche
                 {day.slice(5).replace('-', '/')} {day === today && '今天'}
               </small>
               {events.get(day)?.map((item) => (
-                <button key={item.id} onClick={() => setEditing(item.id)} title={item.title}>
+                <button
+                  key={item.id}
+                  onClick={() => {
+                    state.change({ selected: item.id })
+                    setEditing(item.id)
+                  }}
+                  title={item.title}
+                >
                   <strong>{item.title}</strong>
                   <small>{item.platforms.join(' / ') || '待选平台'}</small>
                   <TopicStatus topic={item} today={today} />

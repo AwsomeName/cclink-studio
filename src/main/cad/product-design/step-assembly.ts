@@ -1,6 +1,12 @@
+import type { AssemblyPreview, DesignGeometry } from '../../../shared/cad/speaker-fit'
+import type { DesignData } from '../../../shared/cad/product-design/design-data'
+import type { ProjectFileSource, ProjectFileStat } from '../../fs/project-file-source'
+import { StepProjections, stepLimit } from '../remote-step-conversion'
+import { designGuard } from './design-source'
+
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdtemp, rm, mkdir, lstat, readFile, realpath } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { cadScriptRevision } from '../../../shared/cad/cad-script'
 import { type DesignAction, type DesignResult } from '../../../shared/cad/speaker-fit'
 import { type AssemblyInstance } from '../../../shared/cad/product-design/assembly'
@@ -161,5 +167,169 @@ export async function saveStepVersion(
   } finally {
     await Promise.all(snapshots.map((s) => s.cleanup()))
     await rm(jobDir, { recursive: true, force: true })
+  }
+}
+
+const solids = new StepProjections<AssemblyPreview['parts']>()
+
+// Pin metadata for the entire set before the first download, verify every
+// snapshot, then close the interval by checking all versions once more.
+export async function inspectSteps(
+  source: ProjectFileSource,
+  path: string,
+  signal: AbortSignal,
+  execute: CadScriptExecutor,
+  design?: { data: DesignData; version?: string },
+  measure?: Extract<DesignAction, { kind: 'measure' }>,
+): Promise<
+  | Extract<DesignResult, { kind: 'inspectAssembly' | 'measure' }>
+  | { kind: 'geometry'; geometry: DesignGeometry }
+> {
+  const guard = () => designGuard(source, signal)
+  const items = design?.data.assembly ?? []
+  const version = design?.data.versions.find((v) => v.file === design.version)
+  if (design?.version && !version) throw Error('版本未登记，请刷新设计')
+  const paths = new Set([path, ...items.map((item) => item.path)])
+  const stats = new Map<string, ProjectFileStat>()
+  const inspectStat = async (key: string) => {
+    const meta = await source.stat(key, signal)
+    guard()
+    if (!meta?.version || meta.size === undefined) throw Error(key + ' 无法核对文件版本')
+    if (meta.size > stepLimit) throw Error(key + ' 超过单个 STEP 64 MiB 上限')
+    const before = stats.get(key)
+    if (before && (meta.version !== before.version || meta.size !== before.size))
+      throw Error('装配文件已变化，请刷新：' + key)
+    stats.set(key, meta)
+  }
+  async function checkSet() {
+    const queue = [...paths]
+    while (queue.length) {
+      guard()
+      await Promise.all(queue.splice(0, 4).map(inspectStat))
+      guard()
+    }
+  }
+  await checkSet()
+  guard()
+  let total = 0
+  const selected = new Map<string, AssemblyPreview['parts'][number]>()
+  let first: AssemblyPreview | undefined
+  for (const key of paths) {
+    guard()
+    // The first reader lends its snapshot directory to the shared worker.
+    // Keep cancellation live during download and verification, but never
+    // remove the worker's input or outputs while other readers need them.
+    const input = new AbortController()
+    let building = false
+    const cancel = () => {
+      if (!building) input.abort(signal.reason)
+    }
+    signal.addEventListener('abort', cancel, { once: true })
+    let cleanup: AuthorizedFileSnapshot['cleanup'] | undefined
+    try {
+      const snap = await source.snapshot(key, stepLimit, input.signal)
+      cleanup = snap.cleanup
+      guard()
+      if (snap.size !== stats.get(key)?.size) throw Error(key + ' 未完整读取')
+      if (key === path && version && version.hash !== snap.hash)
+        throw Error('版本文件已变化：' + key)
+      const placements = items.filter((i) => i.path === key)
+      if (placements.some((i) => i.hash !== snap.hash)) throw Error('装配原件已变化：' + key)
+      const job = {
+        basePath: snap.snapshotPath,
+        jobDir: dirname(snap.snapshotPath),
+        code: '',
+        timeoutMs: CAD_SCRIPT_TIMEOUT_MS,
+      }
+      if (measure) {
+        if (
+          snap.hash !== measure.expectedHash ||
+          (measure.placement &&
+            (measure.placement.path !== key || measure.placement.hash !== snap.hash))
+        )
+          throw Error('模型已变化，请刷新后重新测量')
+        const result = await execute(
+          {
+            ...job,
+            design: {
+              kind: 'measure',
+              axis: measure.axis,
+              point: measure.point,
+              placement: measure.placement,
+            },
+          },
+          signal,
+        )
+        guard()
+        if (!result.ok) throw Error(result.message)
+        await snap.verifyUnchanged()
+        guard()
+        return { kind: 'measure', input: snap.hash, sections: result.sections ?? [] }
+      }
+      const { value: parts } = await solids.convert(
+        source.project.key,
+        key,
+        snap.hash,
+        async (_, workerSignal) => {
+          building = true
+          try {
+            const result = await execute(
+              { ...job, design: { kind: 'inspectAssembly' } },
+              workerSignal,
+            )
+            designGuard(source, workerSignal)
+            if (!result.ok) throw Error(result.message)
+            if (!result.assemblySizes?.length || result.assemblySizes.length > 32)
+              throw Error('请选择包含 1–32 个实体的 STEP')
+            const value: AssemblyPreview['parts'] = []
+            let size = 0
+            for (const [i, bounds] of result.assemblySizes.entries()) {
+              const bytes = await readFile(join(job.jobDir, i + '.stl'), { signal: workerSignal })
+              designGuard(source, workerSignal)
+              size += bytes.length
+              if (size > stepLimit) throw Error('装配网格超过 64 MiB')
+              value.push({ size: bounds, stl: bytes.toString('base64') })
+            }
+            return { value, size: value.reduce((n, p) => n + p.stl.length, 0) }
+          } finally {
+            building = false
+            if (signal.aborted) await snap.cleanup()
+          }
+        },
+        async () => {
+          guard()
+          await snap.verifyUnchanged()
+          guard()
+        },
+        signal,
+      )
+      guard()
+      if (key === path) first = { hash: snap.hash, parts }
+      for (const placement of placements) {
+        const mesh = parts[placement.solid]
+        if (!mesh) throw Error(key + ' 缺少指定实体')
+        selected.set(key + '#' + placement.solid, mesh)
+        total += Buffer.byteLength(mesh.stl, 'base64')
+      }
+      if (key === path && design) total += Buffer.byteLength(parts[0].stl, 'base64')
+      if (total > stepLimit) throw Error('装配网格超过 64 MiB，请分组查看')
+    } finally {
+      signal.removeEventListener('abort', cancel)
+      if (!building) await cleanup?.()
+    }
+    guard()
+  }
+  await checkSet()
+  guard()
+  if (!design) return { kind: 'inspectAssembly', ...first! }
+  if (first!.parts.length !== 1) throw Error('设计工作件必须为单实体 STEP')
+  return {
+    kind: 'geometry',
+    geometry: {
+      path,
+      hash: first!.hash,
+      target: first!.parts[0],
+      instances: items.map((i) => selected.get(i.path + '#' + i.solid)!),
+    },
   }
 }

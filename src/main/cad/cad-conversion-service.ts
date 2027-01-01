@@ -356,7 +356,7 @@ export class CadConversionService {
     }
   }
 
-  async convertModel(request: CadConvertRequest): Promise<CadConvertResult> {
+  async convertModel(request: CadConvertRequest, transientDir?: string): Promise<CadConvertResult> {
     const diagnostics: CadDiagnostic[] = []
     const inputPath = request.inputPath
     const sourceExtension = getExtension(inputPath)
@@ -422,10 +422,15 @@ export class CadConversionService {
     }
 
     const sourceHash = await fileHash(inputPath)
-    const cacheDir = join(this.getCacheRoot(), sourceHash)
+    const cacheDir = transientDir ?? join(this.getCacheRoot(), sourceHash)
     const previewPath = join(cacheDir, `preview.${targetFormat}`)
     const metadataPath = join(cacheDir, 'metadata.json')
-    if (settings.cadCacheEnabled && !request.force && (await fileExists(previewPath))) {
+    if (
+      !transientDir &&
+      settings.cadCacheEnabled &&
+      !request.force &&
+      (await fileExists(previewPath))
+    ) {
       diagnostics.push({ level: 'info', message: '命中 CAD 转换缓存。', detail: previewPath })
       return {
         success: true,
@@ -515,7 +520,7 @@ export class CadConversionService {
           settings.cadBackend === 'occt-experimental' ? 'OpenCascade 转换完成。' : 'CAD 转换完成。',
         detail: previewPath,
       })
-      if (settings.cadCacheEnabled) {
+      if (!transientDir && settings.cadCacheEnabled) {
         await this.pruneCacheIfNeeded(diagnostics)
       }
       return {

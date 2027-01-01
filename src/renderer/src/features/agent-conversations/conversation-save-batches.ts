@@ -1,3 +1,4 @@
+import type { FullSaveReason } from '../diagnostics/conversation-save-stats'
 import { conversationJsonParts } from '@shared/conversation-json'
 import type { AgentConversationWorkspaceSnapshot } from './conversation-workspace-state'
 
@@ -14,28 +15,37 @@ export type AgentConversationBatchConversation = PersistedConversation & {
 
 // A hint is valid only for this immutable snapshot. Keep the complete value in
 // the queue so a missing/corrupt base can be retried before any later write.
-const deltas = new WeakMap<PersistedConversation, () => AgentConversationBatchConversation>()
+const deltas = new WeakMap<
+  PersistedConversation,
+  () => AgentConversationBatchConversation | FullSaveReason
+>()
+
+// Persistence projects new objects each time. Key deterministic failures by
+// the store's immutable source revision, so an edited history can retry.
+const sources = new WeakMap<PersistedMessage[], readonly PersistedMessage[]>()
+export function conversationRevision(snapshot: PersistedConversation) {
+  return sources.get(snapshot.messages) ?? snapshot.messages
+}
+
+function validId(id: string) {
+  return typeof id === 'string' && id.length > 0 && id.length <= 1024 && !id.includes('\0')
+}
 
 export function markConversationDelta(
   snapshot: PersistedConversation,
   messages: readonly PersistedMessage[],
   confirmed: () => readonly PersistedMessage[] | undefined,
 ): void {
+  sources.set(snapshot.messages, messages)
   deltas.set(snapshot, () => {
     const acknowledged = confirmed()
-    if (!acknowledged) return snapshot
+    if (!acknowledged?.length) return 'no-baseline'
     const messageOrder = messages.map((m) => m.id)
-    if (
-      !acknowledged.length ||
-      !messageOrder.every(
-        (id) => typeof id === 'string' && id.length > 0 && id.length <= 1024 && !id.includes('\0'),
-      ) ||
-      new Set(messageOrder).size !== messageOrder.length
-    )
-      return snapshot
+    if (!messageOrder.every(validId)) return 'invalid-id'
+    if (new Set(messageOrder).size !== messageOrder.length) return 'duplicate-id'
     const prior = new Set(acknowledged)
     const changed = snapshot.messages.filter((_, index) => !prior.has(messages[index]!))
-    if (changed.length === messages.length) return snapshot
+    if (changed.length === messages.length) return 'all-changed'
     return {
       ...snapshot,
       messages: changed,
@@ -86,13 +96,12 @@ interface MeasuredMessage {
   nodes: number
 }
 
-function measureMessage(message: PersistedMessage, budget: number): number {
-  let bytes = 0
-  for (const part of conversationJsonParts(message)) {
-    bytes += utf8ByteLength(part)
-    if (bytes > budget) break
-  }
-  return bytes
+export interface ConversationTransfer {
+  batch: AgentConversationSaveBatch
+  frames?: { value: unknown; bytes: number; nodes: number; isolatedMessage?: PersistedMessage }[]
+  count: number
+  bytes: number
+  nodes: number
 }
 
 function serializeOnce(value: unknown): string {
@@ -115,11 +124,23 @@ function orderedConversationIds(snapshot: AgentConversationWorkspaceSnapshot): s
  * 把会话工作区快照拆分为单批 ≤8MiB 且 ≤5 万 JSON 节点的批次。
  * 每条消息最多序列化一次；超限单会话按消息拆分并附带完整 messageOrder。
  */
-export function buildConversationSaveBatches(
+export function buildConversationSaveBatches(...args: Parameters<typeof planConversationSave>) {
+  const plan = planConversationSave(...args)
+  let step = plan.next()
+  while (!step.done) step = plan.next()
+  return step.value.batches
+}
+
+// Keep the normal small-save path synchronous, but allow the renderer to yield
+// while measuring an unavoidable full replay (including a single giant message).
+export function* planConversationSave(
   snapshot: AgentConversationWorkspaceSnapshot,
   limits: ConversationSaveBatchLimits = {},
   allowDelta = false,
-): AgentConversationSaveBatch[] {
+  onFull?: (reason: FullSaveReason) => void,
+): Generator<void, { batches: AgentConversationSaveBatch[]; transfers: ConversationTransfer[] }> {
+  const transfers: ConversationTransfer[] = []
+  let sliceStart = performance.now()
   const maxBytes = limits.maxBytes ?? MAX_CONVERSATION_SAVE_BATCH_BYTES
   const maxNodes = limits.maxNodes ?? MAX_CONVERSATION_SAVE_BATCH_NODES
 
@@ -135,7 +156,11 @@ export function buildConversationSaveBatches(
   const envelopeNodes = countJsonNodes(emptyBatch)
 
   const ids = orderedConversationIds(snapshot)
-  if (ids.length === 0) return [emptyBatch]
+  if (ids.length === 0)
+    return {
+      batches: [emptyBatch],
+      transfers: [{ batch: emptyBatch, count: 1, bytes: envelopeBytes, nodes: envelopeNodes }],
+    }
 
   const batches: AgentConversationSaveBatch[] = []
   let currentConversations: Record<string, AgentConversationBatchConversation> = {}
@@ -151,6 +176,7 @@ export function buildConversationSaveBatches(
       conversationOrder: snapshot.conversationOrder,
       activeConversationId: snapshot.activeConversationId,
     })
+    transfers.push({ batch: batches.at(-1)!, count: 1, bytes: currentBytes, nodes: currentNodes })
     currentConversations = {}
     currentCount = 0
     currentBytes = envelopeBytes
@@ -160,24 +186,32 @@ export function buildConversationSaveBatches(
   for (const id of ids) {
     const original = snapshot.conversations[id]
     if (!original) continue
-    const conversation = allowDelta ? (deltas.get(original)?.() ?? original) : original
+    const delta = allowDelta ? (deltas.get(original)?.() ?? 'no-baseline') : 'explicit'
+    if (typeof delta === 'string') onFull?.(delta)
+    const conversation: AgentConversationBatchConversation =
+      typeof delta === 'string' ? original : delta
 
     const keyPrefixBytes = utf8ByteLength(serializeOnce(id)) + 1
     const shell: PersistedConversation = { ...conversation, messages: [] }
     const shellBytes = utf8ByteLength(serializeOnce(shell))
     const shellNodes = countJsonNodes(shell)
 
-    const measuredMessages: MeasuredMessage[] = conversation.messages.map((message) => ({
-      message,
-      bytes: measureMessage(message, maxBytes),
-      nodes: countJsonNodes(message),
-    }))
-
+    const measuredMessages: MeasuredMessage[] = []
     let messagesBytes = 0
     let messagesNodes = 0
-    for (const item of measuredMessages) {
-      messagesBytes += item.bytes
-      messagesNodes += item.nodes
+    for (const message of conversation.messages) {
+      let bytes = 0
+      for (const part of conversationJsonParts(message)) {
+        bytes += utf8ByteLength(part)
+        if (performance.now() - sliceStart >= 12) {
+          yield
+          sliceStart = performance.now()
+        }
+      }
+      const nodes = countJsonNodes(message)
+      measuredMessages.push({ message, bytes, nodes })
+      messagesBytes += bytes
+      messagesNodes += nodes
     }
     if (measuredMessages.length > 1) messagesBytes += measuredMessages.length - 1
 
@@ -201,16 +235,6 @@ export function buildConversationSaveBatches(
       continue
     }
 
-    // A single changed message is indivisible even in a full replay. Keep its
-    // verified delta isolated instead of resending every unchanged history batch.
-    if (conversation !== original && measuredMessages.length === 1) {
-      flushCurrent()
-      batches.push({ ...makeEmptyBatch(), conversations: { [id]: conversation } })
-      continue
-    }
-    // The receiver verifies all omitted IDs in one call. Revert to ordinary
-    // bounded batches if a delta itself would have to be split.
-    if (conversation !== original) return buildConversationSaveBatches(snapshot, limits)
     // 单个会话超限：先落盘已积攒的小会话，再按消息拆批。
     flushCurrent()
 
@@ -221,10 +245,22 @@ export function buildConversationSaveBatches(
         conversationOrder: snapshot.conversationOrder,
         activeConversationId: snapshot.activeConversationId,
       })
+      transfers.push({
+        batch: batches.at(-1)!,
+        count: 1,
+        bytes: singleConvBatchBytes,
+        nodes: singleConvBatchNodes,
+      })
       continue
     }
 
-    const messageOrder = conversation.messages.map((message) => message.id)
+    const orderedIds =
+      conversation.messageOrder ?? conversation.messages.map((message) => message.id)
+    // Full snapshots with malformed IDs already carry their original array order.
+    const messageOrder =
+      orderedIds.every(validId) && new Set(orderedIds).size === orderedIds.length
+        ? orderedIds
+        : undefined
     const splitShell: AgentConversationBatchConversation = {
       ...conversation,
       messages: [],
@@ -234,6 +270,16 @@ export function buildConversationSaveBatches(
     const splitBaseBytes = envelopeBytes + keyPrefixBytes + splitShellBytes
     const splitBaseNodes = envelopeNodes + countJsonNodes(splitShell)
 
+    // Keep metadata and the full order only in frame zero. Following frames
+    // carry just the same identity and the next disjoint slice of messages.
+    const frames: NonNullable<ConversationTransfer['frames']> = []
+    const continuation = (messages: PersistedMessage[]) => ({
+      conversations: { [id]: { id, messages } },
+    })
+    const extra = continuation([])
+    const extraBytes = utf8ByteLength(serializeOnce(extra))
+    const extraNodes = countJsonNodes(extra)
+    let firstMessage = 0
     let chunk: PersistedMessage[] = []
     let chunkBytes = splitBaseBytes
     let chunkNodes = splitBaseNodes
@@ -252,6 +298,22 @@ export function buildConversationSaveBatches(
         conversationOrder: snapshot.conversationOrder,
         activeConversationId: snapshot.activeConversationId,
       })
+      frames.push(
+        frames.length
+          ? {
+              value: continuation(chunk),
+              // A continuation has no mutable metadata or order. A rejected
+              // singleton stays invalid even if the streaming tail changes.
+              isolatedMessage:
+                chunk.length === 1 && !conversation.messageDelta
+                  ? conversationRevision(original)[firstMessage]
+                  : undefined,
+              bytes: chunkBytes - splitBaseBytes + extraBytes,
+              nodes: chunkNodes - splitBaseNodes + extraNodes,
+            }
+          : { value: batches.at(-1)!, bytes: chunkBytes, nodes: chunkNodes },
+      )
+      firstMessage += chunk.length
       chunk = []
       chunkBytes = splitBaseBytes
       chunkNodes = splitBaseNodes
@@ -285,8 +347,21 @@ export function buildConversationSaveBatches(
     }
 
     flushChunk()
+    const framed =
+      frames.length > 1 &&
+      (splitBaseNodes + messagesNodes > MAX_CONVERSATION_SAVE_BATCH_NODES ||
+        splitBaseBytes + messagesBytes > MAX_CONVERSATION_SAVE_BATCH_BYTES)
+    transfers.push({
+      count: frames.length,
+      frames: framed ? frames : undefined,
+      bytes: framed
+        ? frames.reduce((sum, frame) => sum + frame.bytes, 0)
+        : splitBaseBytes + messagesBytes,
+      nodes: splitBaseNodes + messagesNodes,
+      batch: { ...makeEmptyBatch(), conversations: { [id]: { ...conversation, messageOrder } } },
+    })
   }
 
   flushCurrent()
-  return batches
+  return { batches, transfers }
 }

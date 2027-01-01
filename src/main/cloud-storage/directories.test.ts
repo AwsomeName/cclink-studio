@@ -74,6 +74,9 @@ it('traverses beyond empty pages, skips shortcut cycles and deduplicates IDs', a
         }
   const result = await browse(p, { action: 'search', type: 'weights', name: 'model' }, 'Studio')
   expect(result.files).toEqual([weight])
+  expect(
+    (await browse(p, { action: 'search', type: 'weights', name: 'work' }, 'Studio')).files,
+  ).toEqual([weight])
   expect(result.incomplete).toBe(false)
 })
 it('stops repeating tokens and reports partial Drive responses', async () => {

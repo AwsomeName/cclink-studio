@@ -1,5 +1,6 @@
 import { traceSwitchSyncStep } from './workspace-switch-trace'
 import type { WorkspaceStateSnapshot } from '@shared/ipc/workspace-state'
+import { isTerminalFinalStatus, sameTerminalRuntime } from '@shared/terminal'
 import type { TerminalSessionSnapshot } from '@shared/ipc/terminal'
 import { persistConversationWorkspaceByKey, useAgentStore } from '../stores/agent-store'
 import { openBrowserTabIds } from '../features/agent-conversations/tab-mounts'
@@ -413,6 +414,8 @@ export function applyTerminalRuntimeStatuses(
     if (
       session?.runtime.workspaceRef &&
       sameWorkspaceIdentity(session.runtime.workspaceRef, tab.workspaceRef) &&
+      sameTerminalRuntime(session.runtime, tab.terminal.runtime) &&
+      (!isTerminalFinalStatus(tab.terminal.status) || isTerminalFinalStatus(session.status)) &&
       (session.workspaceKey === undefined || session.workspaceKey === workspaceKey)
     )
       tabStore.reconcileTerminalSession(session)

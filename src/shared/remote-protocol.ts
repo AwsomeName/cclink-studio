@@ -146,6 +146,7 @@ export interface RemoteFileTreeResult {
   success: boolean
   tree?: CclinkTreeNode
   truncated?: boolean
+  treeLimit?: number
   /** Agent-owned opaque workspace identity returned by file_tree_response. */
   workspaceId?: string
   error?: string
@@ -175,6 +176,8 @@ export interface RemoteFileMutationResult {
 
 export interface RemoteProvider {
   readonly treeLimit?: number
+  /** Main-process only. Null means confirmed absence. */
+  stat?(ref: RemoteWorkspaceRef, path: string): Promise<{ size: number; version: string } | null>
   readGit?(
     request: import('./git').RemoteGitRequest,
     signal: AbortSignal,
@@ -198,6 +201,7 @@ export interface RemoteProvider {
     ref: RemoteWorkspaceRef,
     path: string,
     limit: number,
+    signal?: AbortSignal,
   ): Promise<Uint8Array | null>
   getStatus(ref: RemoteWorkspaceRef): Promise<RemoteStatus>
   diagnose(ref: RemoteWorkspaceRef, sessionId?: string): Promise<RemoteDiagnosticReport>

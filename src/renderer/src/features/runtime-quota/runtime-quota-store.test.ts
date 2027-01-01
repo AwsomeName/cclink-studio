@@ -230,6 +230,24 @@ describe('远程主机可信状态', () => {
     expect(useCclinkStore.getState().serversStale).toBe(false)
   })
 
+  it('地址核验刷新了 probedAt 也不算读过额度，按额度观测时间判断是否重读', async () => {
+    const store = await freshStore()
+    const refreshNodes = vi.fn(async () => {})
+    const now = Date.now()
+    const open = (observedAt: number | null) => {
+      store.setState({
+        board: board(node('codexhost:a', { probedAt: now, observedAt })),
+        refreshNodes,
+      })
+      store.getState().refreshIfStale({ nodeId: 'codexhost:a' })
+    }
+    open(now)
+    expect(refreshNodes).not.toHaveBeenCalled()
+    open(null)
+    open(now - 120_000)
+    expect(refreshNodes).toHaveBeenCalledTimes(2)
+  })
+
   it('中断前的成功探测待核实，重新检查成功后恢复单次可达', () => {
     expect(quotaHost(node('codexhost:a'), undefined, 3000, 2000, false)).toMatchObject({
       status: 'unchecked',

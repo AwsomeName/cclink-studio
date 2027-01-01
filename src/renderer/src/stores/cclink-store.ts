@@ -1,5 +1,8 @@
 import { leaveRemoteBinding } from '../features/agent-conversations/bound-tab-context'
-import { captureBindingDeletion, ordinaryRemoteFilter } from '../features/promotion/remote-binding'
+import {
+  captureBindingDeletion,
+  ordinaryRemoteFilter,
+} from '../features/remote-session/project-session-bindings'
 import { INTERRUPTED_DELIVERY } from '../features/agent-conversations/conversation-queue'
 import type { CapabilityBinding } from '@shared/custom-capability/capability-prompt'
 import { remoteSessionRef, sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'

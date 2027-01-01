@@ -1186,7 +1186,7 @@ it('keeps the original asset when a queued message is dispatched after switching
       current: () => true,
       phase: 'ready',
       retry: vi.fn(),
-      assets: () => ({ 相对路径: file, 类型: '图片', 大小: '9 KB' }),
+      promotion: { stage: 'assets', read: () => ({ 相对路径: file, 类型: '图片', 大小: '9 KB' }) },
     },
     true,
   )
@@ -1232,7 +1232,10 @@ it('keeps inline references and pasted files intact when binding and editing ass
       phase: 'ready',
       current: () => true,
       retry: vi.fn(),
-      assets: () => ({ 相对路径: '封面.png', 类型: '图片', 大小: '12 KB' }),
+      promotion: {
+        stage: 'assets',
+        read: () => ({ 相对路径: '封面.png', 类型: '图片', 大小: '12 KB' }),
+      },
     },
     true,
   )

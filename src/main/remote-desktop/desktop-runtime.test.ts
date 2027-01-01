@@ -31,7 +31,10 @@ const runtime = {
   trustedRendererGuard: { assert: vi.fn(), isTrusted: () => true },
   mainWindow: { webContents: Object.assign(new EventEmitter(), { id: 1, isFocused: () => true }) },
   workbenchTabModel: { getProjection: vi.fn() },
-  workspaceStateService: { getFixedSpaces: () => ({ hosts: { workspacePath: '/hosts' } }) },
+  workspaceStateService: {
+    getActiveLocalWorkspace: vi.fn(),
+    getFixedSpaces: () => ({ hosts: { workspacePath: '/hosts' }, hub: { workspacePath: '/hub' } }),
+  },
 }
 function invoke(method: string, value: unknown, sender = 1) {
   return handlers.get('remoteDesktop:' + method)!({ sender: { id: sender } }, value)
@@ -230,4 +233,65 @@ it('only accepts host clipboard gestures for the reporting sender and active Tab
   expect(await call('copyText', 3, 'ok')).toBe(true)
   expect(writeText).toHaveBeenCalledExactlyOnceWith('ok')
   expect(runtime.workbenchTabModel.getProjection).not.toHaveBeenCalled()
+})
+
+it.each(['hosts', 'hub'])(
+  'isolates unbound VNC in the registered %s space',
+  async (manualSpace) => {
+    const device = (await invoke('saveDevice', {
+      id: null,
+      name: 'Mac',
+      host: 'mac.local',
+      port: 5900,
+    })) as { id: string }
+    const sessionId = crypto.randomUUID()
+    const input = {
+      manualSpace,
+      workspaceKey: '/' + manualSpace,
+      ownerKey: null,
+      sessionId,
+      tabId: 'manual',
+      deviceId: device.id,
+    }
+    const denied = { ok: false, reason: 'tab-mismatch' }
+    const active = runtime.workspaceStateService.getActiveLocalWorkspace
+    active.mockReturnValue({ workspacePath: '/other' })
+    expect(await invoke('open', input)).toEqual(denied)
+    active.mockReturnValue({ workspacePath: input.workspaceKey })
+    expect(await invoke('open', input, 2)).toEqual(denied)
+    expect(await invoke('open', { ...input, workspaceKey: '/other' })).toEqual(denied)
+    expect(await invoke('open', { ...input, hostKey: 'ssh:s' })).toEqual(denied)
+    expect(await invoke('open', input)).toMatchObject({ ok: true })
+    await invoke('read', sessionId)
+    expect(await invoke('bindHost', sessionId)).toBe(false)
+    expect(
+      await handlers.get('remoteDesktop:setActive')!({ sender: { id: 1 } }, sessionId, true),
+    ).toBe(true)
+  },
+)
+
+it('rejects host binding from a verified standalone project VNC tab', async () => {
+  const device = (await invoke('saveDevice', {
+    id: null,
+    name: 'other',
+    host: 'other.local',
+    port: 5900,
+  })) as { id: string }
+  const sessionId = crypto.randomUUID()
+  runtime.workbenchTabModel.getProjection.mockResolvedValue({
+    activeTabId: 'manual',
+    tabs: [{ id: 'manual', type: 'remote-desktop', desktopTarget: { deviceId: device.id } }],
+  })
+  expect(
+    await invoke('open', {
+      workspaceKey: 'codexhost://mac/project',
+      ownerKey: null,
+      sessionId,
+      tabId: 'manual',
+      deviceId: device.id,
+    }),
+  ).toMatchObject({ ok: true })
+  await invoke('read', sessionId)
+  expect(await invoke('bindHost', sessionId)).toBe(false)
+  expect(await invoke('hostTarget', 'codexhost:mac')).toMatchObject({ device: null })
 })

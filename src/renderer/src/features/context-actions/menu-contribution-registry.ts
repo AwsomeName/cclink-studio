@@ -13,6 +13,7 @@ export interface MenuContribution {
   group: string
   order: number
   commandId: string
+  heading?: (context: CommandContext) => string | undefined
   hint?: string
   showShortcut?: boolean
   icon?: string

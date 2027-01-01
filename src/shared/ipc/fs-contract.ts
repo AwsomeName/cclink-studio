@@ -1,9 +1,11 @@
+import { projectRefSchema } from './remote-workspace-ref-schema'
 import type { IpcInvokeDefinition } from './contract'
 import { bindIpcParser, bindNoArgsIpc, ipcArgs } from './contract'
 import { writingInputSchema } from '../promotion-writing'
 import { promotionAssetsInputSchema } from '../promotion-assets'
 import { fsIpc } from './fs'
 import {
+  productScanSchema,
   productCasesActionSchema,
   productCasesReadInputSchema,
   productTreeActionSchema,
@@ -55,6 +57,16 @@ function bindPathPair<Result>(definition: IpcInvokeDefinition<[string, string], 
   })
 }
 
+function localProductInput(value: unknown) {
+  if (
+    value &&
+    typeof value === 'object' &&
+    ('workspaceRef' in value || 'projectRef' in value || 'ref' in value)
+  )
+    throw Error('远程项目目前仅支持查看')
+  return value
+}
+
 export const fsIpcContracts = {
   promotionWriting: bindIpcParser(fsIpc.promotionWriting, (args) => {
     requireArgs(args, 1, fsIpc.promotionWriting.channel)
@@ -66,8 +78,16 @@ export const fsIpcContracts = {
   }),
   getHomePath: bindNoArgsIpc(fsIpc.getHomePath),
   scanProduct: bindIpcParser(fsIpc.scanProduct, (args) => {
-    requireArgs(args, 2, fsIpc.scanProduct.channel)
-    return ipcArgs(fsPathSchema.parse(args[0]), fsWatchIdSchema.parse(args[1]))
+    if (args.length !== 3) requireArgs(args, 2, fsIpc.scanProduct.channel)
+    return ipcArgs(
+      projectRefSchema.parse(args[0]),
+      fsWatchIdSchema.parse(args[1]),
+      productScanSchema.shape.scanSequence.optional().parse(args[2]),
+    )
+  }),
+  acceptProductScan: bindIpcParser(fsIpc.acceptProductScan, (args) => {
+    requireArgs(args, 1, fsIpc.acceptProductScan.channel)
+    return ipcArgs(productScanSchema.shape.scanSequence.parse(args[0]))
   }),
   cancelProductScan: bindIpcParser(fsIpc.cancelProductScan, (args) => {
     requireArgs(args, 1, fsIpc.cancelProductScan.channel)
@@ -75,15 +95,15 @@ export const fsIpcContracts = {
   }),
   productTreeAction: bindIpcParser(fsIpc.productTreeAction, (args) => {
     requireArgs(args, 1, fsIpc.productTreeAction.channel)
-    return ipcArgs(productTreeActionSchema.parse(args[0]))
+    return ipcArgs(productTreeActionSchema.parse(localProductInput(args[0])))
   }),
   productDefineAction: bindIpcParser(fsIpc.productDefineAction, (args) => {
     requireArgs(args, 1, fsIpc.productDefineAction.channel)
-    return ipcArgs(productDefineActionSchema.parse(args[0]))
+    return ipcArgs(productDefineActionSchema.parse(localProductInput(args[0])))
   }),
   productDevelopAction: bindIpcParser(fsIpc.productDevelopAction, (args) => {
     requireArgs(args, 1, fsIpc.productDevelopAction.channel)
-    return ipcArgs(productDevelopActionSchema.parse(args[0]))
+    return ipcArgs(productDevelopActionSchema.parse(localProductInput(args[0])))
   }),
   readProductCases: bindIpcParser(fsIpc.readProductCases, (args) => {
     requireArgs(args, 1, fsIpc.readProductCases.channel)
@@ -91,7 +111,7 @@ export const fsIpcContracts = {
   }),
   productCasesAction: bindIpcParser(fsIpc.productCasesAction, (args) => {
     requireArgs(args, 1, fsIpc.productCasesAction.channel)
-    return ipcArgs(productCasesActionSchema.parse(args[0]))
+    return ipcArgs(productCasesActionSchema.parse(localProductInput(args[0])))
   }),
   previewProductRound: bindIpcParser(fsIpc.previewProductRound, (args) => {
     requireArgs(args, 1, fsIpc.previewProductRound.channel)
@@ -103,7 +123,7 @@ export const fsIpcContracts = {
   }),
   productIterateAction: bindIpcParser(fsIpc.productIterateAction, (args) => {
     requireArgs(args, 1, fsIpc.productIterateAction.channel)
-    return ipcArgs(productIterateActionSchema.parse(args[0]))
+    return ipcArgs(productIterateActionSchema.parse(localProductInput(args[0])))
   }),
   readDir: bindPath(fsIpc.readDir),
   browseDirectory: bindIpcParser(fsIpc.browseDirectory, (args) => {
@@ -218,7 +238,10 @@ export const fsIpcContracts = {
   delete: bindPath(fsIpc.delete),
   extractZip: bindPath(fsIpc.extractZip),
   openPath: bindPath(fsIpc.openPath),
-  watchDirStart: bindPath(fsIpc.watchDirStart),
+  watchDirStart: bindIpcParser(fsIpc.watchDirStart, (args) => {
+    requireArgs(args, 1, fsIpc.watchDirStart.channel)
+    return ipcArgs(fsPathSchema.or(projectRefSchema).parse(args[0]))
+  }),
   watchDirStop: bindIpcParser(fsIpc.watchDirStop, (args) => {
     requireArgs(args, 1, fsIpc.watchDirStop.channel)
     return ipcArgs(fsWatchIdSchema.parse(args[0]))

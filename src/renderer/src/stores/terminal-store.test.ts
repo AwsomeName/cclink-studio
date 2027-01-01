@@ -171,3 +171,41 @@ describe('useTerminalStore', () => {
     ])
   })
 })
+
+it('keeps this session snapshot through remount and never restores it after a clear', () => {
+  const store = useTerminalStore.getState()
+  const record = {
+    sessionId: 'active',
+    resumedFromSessionId: 'old',
+    runtime: createRequest('test').runtime,
+    status: 'running' as const,
+    createdAt: 0,
+    updatedAt: 1,
+    outputBuffer: [
+      { kind: 'input' as const, text: 'private', timestamp: 0, id: '1' },
+      { kind: 'stdout' as const, text: 'initial', timestamp: 1, id: '2' },
+    ],
+  }
+  const lines = () => useTerminalStore.getState().outputBySessionId.active?.map((l) => l.text)
+  store.restoreOutput('active', { ...record, sessionId: 'old' })
+  expect(lines()).toBeUndefined()
+  store.restoreOutput('active', record)
+  store.appendExecutionEvent({
+    kind: 'output',
+    stream: 'stdout',
+    sessionId: 'active',
+    timestamp: 2,
+    data: 'new',
+  })
+  store.appendExecutionEvent({
+    kind: 'shell',
+    sessionId: 'active',
+    timestamp: 3,
+    command: 'hidden',
+  })
+  store.restoreOutput('active', record)
+  expect(lines()).toEqual(['initial', 'new'])
+  store.clearOutput('active')
+  store.restoreOutput('active', record)
+  expect(lines()).toEqual([])
+})

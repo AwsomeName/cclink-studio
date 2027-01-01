@@ -318,11 +318,7 @@ async function checkWindows(
     const url = `http://127.0.0.1:${bound.port}/`
     const dismiss = page.getByRole('button', { name: '关闭首次使用', exact: true })
     if (await dismiss.isVisible()) await dismiss.click()
-    await page.locator('.tab-create-plus-button:visible').first().click()
-    await page
-      .getByRole('menu', { name: '新建', exact: true })
-      .getByRole('menuitem', { name: '网页', exact: true })
-      .click()
+    await page.locator('.tab-new-browser:visible').first().click()
     const address = page.getByRole('textbox', { name: '浏览器地址', exact: true })
     const site = page.locator('.browser-site-chip:visible')
     await address.or(site).first().waitFor()

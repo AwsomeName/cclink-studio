@@ -1,10 +1,11 @@
+import { ProjectFiles } from '../fs/project-files'
 import { command, editManifest, skeleton } from './capability-remote-command'
 import {
   capabilityPrompt,
   type CapabilityBinding,
   type CapabilityContext,
 } from '../../shared/custom-capability/capability-prompt'
-import type { CapabilityInputs } from '../../shared/ipc/custom-capability-contract'
+import type { CapabilityAction } from '../../shared/ipc/custom-capability-contract'
 import type { CapabilityRecord } from './capability-local-store'
 import {
   sameWorkspaceIdentity,
@@ -89,6 +90,9 @@ export class CustomCapabilityService {
   private closed = false
   private listeners = new Set<(root: Workspace, id: string | null, reason: string) => void>()
   private remote?: RemoteCapabilitySource
+  private unsubscribe?: () => void
+  private sources: ProjectFiles
+  private readonly options?: RemoteCapabilityOptions
   private controllers = new Map<string, AbortController>()
   private controller(id: string) {
     let controller = this.controllers.get(id)
@@ -104,42 +108,36 @@ export class CustomCapabilityService {
   }
   reset() {
     for (const id of this.controllers.keys()) this.cancel(id)
-    this.plans.clear()
+    if (this.remote) this.changes?.forgetCommand(this.remote.project)
+    this.unsubscribe?.()
+    this.unsubscribe = undefined
     this.remote = undefined
   }
   remoteChanged(matches: (ref: RemoteWorkspaceRef) => boolean, disconnect = false) {
-    const source = this.remote
-    if (!source || !matches(source.project.ref)) return
-    if (disconnect) for (const id of this.controllers.keys()) this.cancel(id)
-    source.refresh(disconnect)
-    for (const listener of this.listeners)
-      listener(source.project.ref, null, disconnect ? 'offline' : 'refresh')
+    this.sources.notify(matches, disconnect)
   }
   private local(root: string) {
     const project = projectRef(root)
     return new LocalCapabilitySource(project, this.files, this.store.journal(project.key))
   }
   source(ref: Workspace): CapabilityWorkspaceSource {
-    if (ref.kind === 'local') return this.local(ref.path)
-    const provider = this.options?.provider(ref)
-    if (!provider) throw new CapabilityError('unavailable')
-    const account = () => {
-      if (ref.transport !== 'cclink') return undefined
-      const id = this.options?.accountId(ref)
-      if (!id) throw new CapabilityError('denied', '请先登录当前远程账号')
-      return id
+    if (ref.kind === 'local') {
+      const source = this.sources.open(ref)
+      return new LocalCapabilitySource(
+        source.project,
+        this.files,
+        this.store.journal(source.project.key),
+        source,
+      )
     }
-    if (this.remote && sameWorkspaceIdentity(this.remote.project.ref, ref)) {
-      try {
-        this.remote.project.assertCurrent()
-        return this.remote
-      } catch {
-        // Withdraw the previous account's native views before creating a new source.
-        this.remote.refresh(true)
-      }
-    }
+    const files = this.sources.open(ref)
+    if (this.remote?.source === files) return this.remote
     this.reset()
-    return (this.remote = new RemoteCapabilitySource(ref, provider, account))
+    this.unsubscribe = files.subscribe('', (disconnect) => {
+      if (disconnect) for (const id of this.controllers.keys()) this.cancel(id)
+      for (const listener of this.listeners) listener(ref, null, disconnect ? 'offline' : 'refresh')
+    })
+    return (this.remote = new RemoteCapabilitySource(files))
   }
   private signal(p: CapabilityProject, id: string) {
     return p.ref.kind === 'local' ? new AbortController().signal : this.controller(id).signal
@@ -149,8 +147,14 @@ export class CustomCapabilityService {
     userData: string,
     private files: FileService,
     private gitVersion: (root: string) => number | null = () => 0,
-    private options?: RemoteCapabilityOptions,
+    options?: RemoteCapabilityOptions | ProjectFiles,
+    private readonly changes?: Pick<
+      import('../fs/project-change-set').ProjectChangeSet,
+      'commandFor' | 'forgetCommand'
+    >,
   ) {
+    this.options = options instanceof ProjectFiles ? options.options : options
+    this.sources = options instanceof ProjectFiles ? options : new ProjectFiles(files, this.options)
     this.store = new CapabilityLocalStore(userData)
   }
 
@@ -451,7 +455,6 @@ export class CustomCapabilityService {
   ) {
     return this.store.session(project, id, mode, change)
   }
-  private plans = new Map<string, ReturnType<typeof command>>()
   private attached(ref: RemoteWorkspaceRef) {
     const source = this.remote
     if (!source || !sameWorkspaceIdentity(source.project.ref, ref))
@@ -471,6 +474,7 @@ export class CustomCapabilityService {
       if (this.attached(ref) !== source) throw new CapabilityError('stale')
     }
     if (!(await source.access(signal)).canUseAgent) throw Error('当前连接不支持远端 Agent')
+    check()
     const previous = await this.store.session(source.project, id, mode)
     check()
     return {
@@ -491,22 +495,24 @@ export class CustomCapabilityService {
     text: string,
     first?: CapabilityBinding,
   ) {
+    const project = this.remote?.project
     const owner = first ? null : await this.conversationOwner(sessionId)
     if (!owner && !first) return text
+    project?.assertCurrent()
     const source = this.attached(ref)
     if (owner && owner.key !== source.project.key)
       throw new CapabilityError('denied', '会话与能力项目不匹配')
     const { capabilityId: id, mode } = first ?? { capabilityId: owner!.id, mode: owner!.mode }
     const signal = this.signal(source.project, id)
-    const plan = [...this.plans.values()].find(
-      (p) => p.id === id && p.text === text && mode === 'design',
-    )
+    const active = this.changes?.commandFor(source.project)
+    const plan = active?.id === id && active.text === text && mode === 'design' ? active : undefined
     let info: CapabilityContext
     if (plan?.original === null) {
       if (await source.exists(id, signal)) throw Error('能力目录已存在，请重新新建')
       info = plan.context
     } else {
       const current = await source.readDefinition(id, signal)
+      source.project.assertCurrent()
       if (plan && current.hash !== plan.original) throw new CapabilityError('conflict')
       const entry = await this.store.transaction(source.project.key, id)
       if (owner && entry.sessions?.[mode] !== sessionId) throw new CapabilityError('stale')
@@ -528,27 +534,34 @@ export class CustomCapabilityService {
     }
     signal.throwIfAborted()
     if (this.attached(ref) !== source) throw new CapabilityError('stale')
-    return capabilityPrompt(text, info, ref.transport === 'cclink' ? 8192 : Infinity)
+    return capabilityPrompt(text, info, source.source.messageByteLimit)
   }
-  async plan(ref: Workspace, action: CapabilityInputs['plan']['action']) {
+  async prepareCommand(ref: Workspace, action: CapabilityAction) {
     if (ref.kind !== 'remote') throw new CapabilityError('denied')
     const source = this.attached(ref)
     const p = source.project
     const signal = this.signal(p, action.type === 'create' ? '' : action.id)
+    const check = () => {
+      signal.throwIfAborted()
+      p.assertCurrent()
+    }
     return this.serial(p, async () => {
-      if (!(await source.access(signal)).canUseAgent) throw Error('当前连接不支持远端 Agent')
+      check()
       let result: ReturnType<typeof command>
       if (action.type === 'create') {
         const ids = await source.listIds(signal)
+        check()
         const { id, files } = skeleton(ids, action)
         if (await source.exists(id, signal)) throw Error('能力目录已存在')
-        result = command(id, action.name, null, files, ref.transport === 'cclink')
+        result = command(id, action.name, null, files, source.source.messageByteLimit)
       } else {
         const { id } = action
         const current = await source.readDefinition(id, signal)
+        check()
         verify(current, action)
         const snapshots = new CapabilitySnapshots(this.store, p, id)
         const entry = await this.store.transaction(p.key, id)
+        check()
         if (
           (action.type === 'rename' || action.type === 'sidebar') &&
           entry.trust?.hash !== current.hash
@@ -564,57 +577,59 @@ export class CustomCapabilityService {
                   id,
                   action.type === 'rename' ? { name: action.name } : { hasSidebar: action.enabled },
                 )
+        check()
         const detail = await this.detail(p, id, current)
+        check()
         result = command(
           id,
           detail.name,
           current,
           files,
-          ref.transport === 'cclink',
+          source.source.messageByteLimit,
           action.type === 'restore',
         )
         await snapshots.save(current, action.type)
       }
       signal.throwIfAborted()
       if (this.attached(ref) !== source) throw new CapabilityError('stale')
-      // Only the foreground operation is eligible for automatic trust. Never replay a previous receipt.
-      this.plans.clear()
-      this.plans.set(result.marker, result)
-      const { id, name, marker, text } = result
-      return { id, name, marker, text }
+      return result
     })
   }
-  async verifyPlan(ref: Workspace, marker: string) {
-    const plan = this.plans.get(marker)
-    if (ref.kind !== 'remote' || !plan) throw new CapabilityError('stale')
+  // Keep trust and deletion bookkeeping inside the original capability lock.
+  async inspectCommand(
+    ref: RemoteWorkspaceRef,
+    id: string,
+    reconcile: (bytes: DefinitionBytes | null) => 'revoke' | 'trust' | undefined,
+  ) {
     const source = this.attached(ref)
     const p = source.project
-    const { id, expected } = plan
     const signal = this.signal(p, id)
+    const check = () => {
+      signal.throwIfAborted()
+      p.assertCurrent()
+    }
     return this.serial(p, async () => {
-      if (this.plans.get(marker) !== plan) throw new CapabilityError('stale')
-      const mismatch = () => Error('内容不一致，未核对成功。请查看远端文件和会话。')
       const exists = await source.exists(id, signal)
-      if (expected === null) {
-        if (exists) throw mismatch()
+      check()
+      const bytes = exists ? await source.readDefinition(id, signal) : null
+      check()
+      const action = reconcile(bytes)
+      if (!bytes) {
+        if (action !== 'revoke') return
         await this.store.transaction(p.key, id, (entry) => {
-          signal.throwIfAborted()
-          p.assertCurrent()
+          check()
           clearRecord(entry)
           delete entry.sessions
         })
-        this.plans.delete(marker)
+        check()
         this.changed(p, id)
         return null
       }
-      if (!exists) throw mismatch()
-      const bytes = await source.readDefinition(id, signal)
-      if (bytes.hash !== expected) throw mismatch()
+      if (action !== 'trust') return
       const def = parseDefinition(bytes, id)
       await new CapabilitySnapshots(this.store, p, id).save(def, 'trust')
-      const detail = await this.remember(p, id, def, signal)
-      this.plans.delete(marker)
-      return detail
+      check()
+      return this.remember(p, id, def, signal)
     })
   }
   async preview(ref: Workspace, id: string, snapshotId: string): Promise<TrustedDefinition> {

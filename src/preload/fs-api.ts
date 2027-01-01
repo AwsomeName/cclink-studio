@@ -9,7 +9,9 @@ export const fsApi: FsApiContract = {
   fileCopyRevision: () => invokeIpcContract(fsIpc.fileCopyRevision),
   pasteFiles: (input) => invokeIpcContract(fsIpc.pasteFiles, input),
   getHomePath: () => invokeIpcContract(fsIpc.getHomePath),
-  scanProduct: (root, scanId) => invokeIpcContract(fsIpc.scanProduct, root, scanId),
+  scanProduct: (root, scanId, displayedSequence) =>
+    invokeIpcContract(fsIpc.scanProduct, root, scanId, displayedSequence),
+  acceptProductScan: (sequence) => invokeIpcContract(fsIpc.acceptProductScan, sequence),
   cancelProductScan: (scanId) => invokeIpcContract(fsIpc.cancelProductScan, scanId),
   productTreeAction: (input) => invokeIpcContract(fsIpc.productTreeAction, input),
   productDefineAction: (input) => invokeIpcContract(fsIpc.productDefineAction, input),

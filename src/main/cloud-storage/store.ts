@@ -226,6 +226,20 @@ export class StorageStore {
         }
       })
   }
+  changedChild(id: string, files: Map<string, import('../../shared/cloud-storage').CloudFile>) {
+    const rows = this.db
+      .prepare(
+        'SELECT remote,child FROM items WHERE job=? AND remote IN (SELECT value FROM json_each(?))',
+      )
+      .all(id, JSON.stringify([...files.keys()]))
+    return rows.some((row) => {
+      const file = files.get(String(row.remote))!
+      return (
+        file.trashed ||
+        (row.child && jobSchema.parse(JSON.parse(String(row.child))).version !== file.version)
+      )
+    })
+  }
   contains(id: string, remote: string) {
     return !!this.db.prepare('SELECT 1 FROM items WHERE job=? AND remote=? LIMIT 1').get(id, remote)
   }

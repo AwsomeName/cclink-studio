@@ -146,3 +146,12 @@ it('merges legacy hosting placements with explicit pins taking precedence', () =
   })
   expect(readCapabilities(next)).toEqual(next)
 })
+
+it.each([
+  ['terminal', 'new-terminal'],
+  ['new-terminal', 'terminal'],
+])('migrates terminal ids once, preferring visible %s over hidden %s', (show, hide) => {
+  expect(
+    readCapabilities({ visible: [show], hidden: [hide], order: [show, 'files', hide] }),
+  ).toMatchObject({ visible: ['terminal'], hidden: [], order: ['terminal', 'files'] })
+})

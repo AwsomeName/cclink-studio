@@ -72,6 +72,39 @@ describe('collectRestorableAgentSessions', () => {
     expect(state.conversations['owner-desk-global'].sessionId).toBe('native-owner-desk-global')
   })
 
+  it('restores local history after an agy handoff without resuming a native session or importing remote sessions', () => {
+    const store = useAgentStore.getState()
+    const local = { kind: 'local', path: '/workspace' } as const
+    const remote = remoteWorkspaceRef({ endpointId: 'host', workspaceId: 'ws', path: '/remote' })
+    const id = store.createConversation({
+      id: 'agent-123-agy',
+      runtime: createConversationRuntimeForWorkspace(local),
+      runtimeBinding: { kind: 'acp', implementationId: 'agy' },
+    })
+    const chat = useAgentStore.getState().conversations[id]
+    expect(collectRestorableAgentSessions({ [id]: chat }, [id])).toEqual([])
+    const history = { ...chat, messages: [{ ...chat.messages[0], id: 'reply' }] }
+    expect(collectRestorableAgentSessions({ [id]: history }, [id])).toMatchObject([
+      {
+        conversationId: id,
+        sessionId: null,
+        sessionCompatibilityFingerprint: null,
+        runtimeBinding: { kind: 'acp', implementationId: 'agy' },
+        workspaceRef: local,
+      },
+    ])
+    for (const patch of [
+      { loading: true },
+      { runtimeBinding: { kind: 'acp', implementationId: 'opencode' } as const },
+      {
+        runtime: createConversationRuntimeForWorkspace(remote),
+        sessionId: 'remote',
+        sessionCompatibilityFingerprint,
+      },
+    ])
+      expect(collectRestorableAgentSessions({ [id]: { ...history, ...patch } }, [id])).toEqual([])
+  })
+
   it('does not restore a legacy session that has no compatibility provenance', () => {
     const conversationId = useAgentStore.getState().activeConversationId
     useAgentStore.getState().setSessionId('legacy-session', conversationId)

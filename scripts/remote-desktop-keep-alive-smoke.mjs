@@ -30,7 +30,7 @@ await withDesktopSmoke(async ({ s, launch, port, stats }) => {
     await itemA.click()
     await page.locator(`.project-strip-item.active[data-project-path="${projectA}"]`).waitFor()
 
-    await createFromTabMenu(page, '桌面 / 屏幕预览')
+    await createFromTabMenu(page, '桌面')
     await page.getByRole('button', { name: '远程 VNC', exact: true }).click()
     const desk = page.locator('section.remote-desktop:not([hidden])')
     await desk.getByLabel('主机名或 IP').fill('127.0.0.1')
@@ -69,7 +69,7 @@ await withDesktopSmoke(async ({ s, launch, port, stats }) => {
     assert.equal(stats.closed, 1, 'closing the Tab disconnects')
 
     // Closing a project disconnects its parked desktop at once instead of after ten minutes.
-    await createFromTabMenu(page, '桌面 / 屏幕预览')
+    await createFromTabMenu(page, '桌面')
     await page.getByRole('button', { name: '远程 VNC', exact: true }).click()
     await desk.getByRole('combobox').selectOption({ label: `127.0.0.1 · 127.0.0.1` })
     await desk.getByRole('button', { name: '连接', exact: true }).click()

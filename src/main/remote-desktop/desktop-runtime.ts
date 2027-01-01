@@ -63,6 +63,8 @@ function clipboardSnapshot() {
 
 interface Session {
   hostKey?: string
+  manual?: boolean
+  scoped: boolean
   active?: boolean
   remoteCopy?: {
     sequence: number
@@ -206,7 +208,7 @@ export function createDesktopRuntime(runtime: CclinkStudioRuntimeState): Runtime
         )
       }
       const isSessionActive = async (session: Session) => {
-        if (session.hostKey) return session.active === true
+        if (session.scoped) return session.active === true
         const projection = await runtime.workbenchTabModel?.getProjection(
           session.workspaceKey,
           session.ownerKey,
@@ -215,7 +217,7 @@ export function createDesktopRuntime(runtime: CclinkStudioRuntimeState): Runtime
       }
       registerTrustedIpcContract(desktopIpc.setActive, guard, (event, id, active) => {
         const session = sessions.get(id)
-        if (!session?.hostKey || session.senderId !== event.sender.id) return false
+        if (!session?.scoped || session.senderId !== event.sender.id) return false
         session.active = active
         if (!active) session.remoteCopy = undefined
         return true
@@ -257,6 +259,7 @@ export function createDesktopRuntime(runtime: CclinkStudioRuntimeState): Runtime
       registerTrustedIpcContract(desktopIpc.bindHost, guard, async (event, id) => {
         const session = sessions.get(id)
         if (!session?.verified || session.senderId !== event.sender.id) return false
+        if (session.manual) return false
         const key = session.hostKey ?? remoteHostKeyFromWorkspaceKey(session.workspaceKey)
         if (!key) return false
         return devices.bindHost(desktopHostKeys(sshHosts(), key), session.deviceId)
@@ -284,7 +287,17 @@ export function createDesktopRuntime(runtime: CclinkStudioRuntimeState): Runtime
             )
             ? input.hostKey
             : undefined
-        if (hostKey) {
+        // Scoped tabs are not part of the persisted project projection. Only the main
+        // workbench in a registered fixed space may open a standalone scoped connection.
+        let manual = !!input.manualSpace
+        if (input.manualSpace) {
+          const space = input.manualSpace
+          const path = optionalSource(
+            () => runtime.workspaceStateService?.getFixedSpaces()[space]?.workspacePath,
+          )
+          if (event.sender.id !== wc.id || input.hostKey || !path || path !== input.workspaceKey)
+            return { ok: false, reason: 'tab-mismatch' } as const
+        } else if (hostKey) {
           if (event.sender.id !== wc.id || !knownHost(hostKey))
             return { ok: false, reason: 'tab-mismatch' } as const
         } else {
@@ -305,9 +318,17 @@ export function createDesktopRuntime(runtime: CclinkStudioRuntimeState): Runtime
             target.deviceId !== input.deviceId
           )
             return { ok: false, reason: 'tab-mismatch' } as const
+          manual = !target.hostKey
         }
         const device = await devices.get(input.deviceId)
         if (!device) return { ok: false, reason: 'device-missing' } as const
+        // Recheck after device I/O, immediately before opening the socket.
+        if (
+          input.manualSpace &&
+          runtime.workspaceStateService?.getActiveLocalWorkspace().workspacePath !==
+            input.workspaceKey
+        )
+          return { ok: false, reason: 'tab-mismatch' } as const
         if (
           generation !== revision ||
           sessions.has(input.sessionId) ||
@@ -322,6 +343,8 @@ export function createDesktopRuntime(runtime: CclinkStudioRuntimeState): Runtime
         const session: Session = {
           socket,
           hostKey,
+          manual,
+          scoped: !!(hostKey || input.manualSpace),
           chunks: socket[Symbol.asyncIterator](),
           workspaceKey: input.workspaceKey,
           ownerKey: input.ownerKey,

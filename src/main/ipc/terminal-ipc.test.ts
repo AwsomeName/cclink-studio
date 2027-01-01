@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mockIpcMain = vi.hoisted(() => ({
@@ -5,6 +8,9 @@ const mockIpcMain = vi.hoisted(() => ({
   handle: vi.fn((channel: string, handler: (...args: any[]) => any) => {
     const foreground = [
       'terminal:submitCommand',
+      'terminal:listSessionSummaries',
+      'terminal:readSession',
+      'terminal:readHistory',
       'terminal:writePty',
       'terminal:startPty',
     ].includes(channel)
@@ -19,6 +25,7 @@ vi.mock('electron', () => ({
   ipcMain: mockIpcMain,
 }))
 
+import type { TerminalRuntimeRef } from '../../shared/terminal'
 import { remoteWorkspaceRef } from '../../shared/workspace-ref'
 import { TerminalSessionRegistry } from '../terminal/terminal-session-registry'
 import { registerTerminalIpc as registerProductionTerminalIpc } from './terminal-ipc'
@@ -42,7 +49,7 @@ function registerTerminalIpc(...args: any[]): () => void {
   )
 }
 
-const terminalRuntime = {
+const terminalRuntime: TerminalRuntimeRef = {
   location: 'local',
   transport: 'local',
   backend: 'local-shell',
@@ -150,7 +157,7 @@ describe('registerTerminalIpc', () => {
 
     const dispose = registerTerminalIpc(null, undefined, undefined, undefined, { onEvent } as never)
 
-    expect(mockIpcMain.handle).toHaveBeenCalledTimes(13)
+    expect(mockIpcMain.handle).toHaveBeenCalledTimes(16)
     expect(onEvent).toHaveBeenCalledOnce()
     dispose()
     dispose()
@@ -300,6 +307,8 @@ describe('registerTerminalIpc', () => {
     expect(await request({ hostId }, { launch: { command: 'evil', args: [] } })).toMatchObject({
       success: false,
     })
+    for (const extra of [{ shellIntegration: true }, { startCwd: '/other' }, { program: 'bash' }])
+      expect(await request({}, extra)).toMatchObject({ success: false })
     expect(start).not.toHaveBeenCalled()
     const result = await request({ hostId })
     expect(result).toMatchObject({ success: true })
@@ -321,6 +330,10 @@ describe('registerTerminalIpc', () => {
       success: true,
     })
     expect(hostLaunch).toHaveBeenCalledWith('android:192.168.31.104:41927')
+    for (const [args] of start.mock.calls) {
+      expect(args).not.toHaveProperty('shellIntegration')
+      expect(args).not.toHaveProperty('startCwd')
+    }
     await request({})
     expect(start.mock.calls.at(-1)![0]).not.toHaveProperty('launch')
 
@@ -389,6 +402,85 @@ describe('registerTerminalIpc', () => {
       'terminal:executionEvent',
       expect.objectContaining({ kind: 'exit', sessionId: 'terminal-1' }),
     )
+  })
+
+  it('masks command metadata before IPC and never writes a shell audit line', async () => {
+    let emit!: (event: unknown) => Promise<void>
+    const audit = { recordEvent: vi.fn() }
+    const web = { send: vi.fn() }
+    const adapter = {
+      onEvent: (listener: typeof emit) => {
+        emit = listener
+      },
+    }
+    registerTerminalIpc(null, audit, undefined, undefined, adapter, web)
+    await emit({ kind: 'shell', sessionId: 'test', timestamp: 10, command: 'export TOKEN=example' })
+    expect(web.send).toHaveBeenCalledWith(
+      'terminal:executionEvent',
+      expect.objectContaining({ command: 'export [已隐藏]' }),
+    )
+    expect(audit.recordEvent).not.toHaveBeenCalled()
+  })
+
+  it.each(['codexhost', 'cclink'] as const)(
+    'leaves %s remote PTY start parameters unchanged',
+    async (transport) => {
+      const workspaceRef = remoteWorkspaceRef(
+        { endpointId: 'host', workspaceId: '/demo', path: '/demo' },
+        transport,
+      )
+      const activation = vi
+        .spyOn(trustedRendererGuard, 'workspaceActivation')
+        .mockReturnValue({ workspacePath: null, ref: workspaceRef, generation: 7 } as any)
+      try {
+        const runtime = {
+          location: 'remote',
+          transport,
+          backend: 'remote-shell',
+          workspaceRef,
+          cwd: '/demo',
+          endpointId: 'host',
+          shell: '/bin/zsh',
+        }
+        const adapter = { start: vi.fn(async () => ({ processId: 1 })), onEvent: vi.fn() }
+        registerTerminalIpc(null, undefined, new TerminalSessionRegistry(), undefined, adapter)
+        await mockIpcMain.handlers.get('terminal:startPty')!(
+          {},
+          { runtime, terminalSessionId: 'remote' },
+        )
+        expect(adapter.start).toHaveBeenCalledWith({
+          runtime,
+          sessionId: 'remote',
+          size: { columns: 80, rows: 24 },
+        })
+      } finally {
+        activation.mockRestore()
+      }
+    },
+  )
+
+  it('attaches code blocks without enabling shell integration', async () => {
+    const runtime = { ...terminalRuntime, shell: '/bin/bash' } as const
+    const registry = new TerminalSessionRegistry()
+    registry.register({
+      sessionId: 'block',
+      runtime,
+      codeBlockSource: { conversationId: 'c', messageId: 'm', line: 1, contentIndex: 0 },
+    })
+    registry.transition('block', 'starting')
+    registry.transition('block', 'running', { processId: 1 })
+    const adapter = { start: vi.fn(async () => ({ processId: 1 })), onEvent: vi.fn() }
+    registerTerminalIpc(null, undefined, registry, undefined, adapter)
+    await mockIpcMain.handlers.get('terminal:startPty')!(
+      {},
+      { runtime, terminalSessionId: 'block' },
+    )
+    expect(adapter.start).toHaveBeenCalledWith({
+      runtime,
+      sessionId: 'block',
+      size: { columns: 80, rows: 24 },
+      requireCwd: true,
+    })
   })
 
   it('submits terminal commands through the orchestrator with normalized input', async () => {
@@ -484,7 +576,7 @@ describe('registerTerminalIpc', () => {
 
   it('rejects input, reattachment and re-registration of an id owned by another project', async () => {
     const services = createTerminalPriorityServices()
-    const other = {
+    const other: TerminalRuntimeRef = {
       ...terminalRuntime,
       workspaceRef: { kind: 'local', path: '/other' },
       cwd: '/other',
@@ -630,6 +722,7 @@ describe('registerTerminalIpc', () => {
     } as any
     const terminalSessionStore = {
       appendInput: vi.fn(),
+      markInput: vi.fn(),
     } as any
 
     registerTerminalIpc(
@@ -654,6 +747,7 @@ describe('registerTerminalIpc', () => {
       actor: 'user',
     })
     expect(terminalSessionStore.appendInput).not.toHaveBeenCalled()
+    expect(terminalSessionStore.markInput).toHaveBeenCalledWith('terminal-1')
   })
 
   it.each(['exited', 'error'] as const)(
@@ -1512,6 +1606,7 @@ function createTerminalPriorityServices() {
     upsertSession: vi.fn(async () => undefined),
     patchSession: vi.fn(async () => undefined),
     appendCommand: vi.fn(async () => undefined),
+    markInput: vi.fn(),
     clearSession: vi.fn(async () => undefined),
     clearAll: vi.fn(async () => undefined),
   }
@@ -1539,3 +1634,249 @@ function createTerminalPriorityServices() {
     },
   }
 }
+
+describe('L1 terminal history IPC', () => {
+  function fixture() {
+    const registry = new TerminalSessionRegistry()
+    const record = (sessionId: string, patch: Record<string, unknown> = {}) => ({
+      sessionId,
+      runtime: terminalRuntime,
+      status: 'exited',
+      createdAt: 1,
+      updatedAt: 2,
+      attachable: false,
+      commandHistory: [{ command: 'private' }],
+      outputBuffer: [
+        { kind: 'system', text: 'system' },
+        { kind: 'input', text: 'private' },
+        { kind: 'stdout', text: sessionId },
+      ],
+      ...patch,
+    })
+    const rows = new Map<string, ReturnType<typeof record>>()
+    const put = (id: string, patch: Record<string, unknown> = {}) => rows.set(id, record(id, patch))
+    const store = {
+      currentSession: (id: string) => rows.get(id) ?? null,
+      getSession: async (id: string) => rows.get(id) ?? null,
+      listSessions: async () => [...rows.values()],
+      upsertSession: vi.fn(),
+      markInput: vi.fn(),
+      appendExecutionEvent: vi.fn(),
+      appendCommand: vi.fn(),
+    }
+    const adapter = { start: vi.fn(async () => ({ processId: 1 })), onEvent: vi.fn() }
+    const submitCommand = vi
+      .fn()
+      .mockResolvedValue({ success: true, status: 'accepted', execution: 'started' })
+    registerTerminalIpc(null, undefined, registry, { submitCommand }, adapter, undefined, store)
+    const invoke = (name: string, ...args: unknown[]) =>
+      mockIpcMain.handlers.get('terminal:' + name)!({}, ...args)
+    const start = (resumedFromSessionId: string, terminalSessionId = 'new') =>
+      invoke('startPty', { terminalSessionId, resumedFromSessionId, runtime: terminalRuntime })
+    const history = (sessionId: string) => invoke('readHistory', { sessionId })
+    return { invoke, put, store, adapter, start, history }
+  }
+
+  it('lists only foreground summaries, scopes individual snapshots and never returns input or system chunks', async () => {
+    const { put, invoke, history } = fixture()
+    put('other', {
+      runtime: {
+        ...terminalRuntime,
+        cwd: '/other',
+        workspaceRef: { kind: 'local', path: '/other' },
+      },
+    })
+    put('old', { codeBlockSource: { messageId: 'm' }, endedByApp: true })
+    const list = await invoke('listSessionSummaries')
+    expect(list).toEqual([
+      expect.objectContaining({ sessionId: 'old', fromCodeBlock: true, endedByApp: true }),
+    ])
+    for (const k of ['outputBuffer', 'commandHistory', 'codeBlockSource'])
+      expect(list[0]).not.toHaveProperty(k)
+    await expect(history('other')).rejects.toThrow('工作空间')
+    await expect(invoke('readSession', { sessionId: 'other' })).rejects.toThrow('工作空间')
+    expect((await history('old')).segments[0].output).toBe('old')
+    expect((await history('gone')).segments).toEqual([])
+    put('nested', { resumedFromSessionId: 'other' })
+    await expect(history('nested')).rejects.toThrow('工作空间')
+    expect(() => invoke('readHistory', { sessionId: 'old', extra: true })).toThrow()
+  })
+
+  it('rejects invalid, live, cross-workspace, self and mismatched sources before invoking the PTY', async () => {
+    const { put, start, adapter } = fixture()
+    put('active', { status: 'running' })
+    put('other', { workspaceKey: '/elsewhere' })
+    put('shell', { runtime: { ...terminalRuntime, shell: 'zsh' } })
+    put('cycle', { hasInput: false, resumedFromSessionId: 'cycle' })
+    put('nested', { hasInput: true, resumedFromSessionId: 'other' })
+    put('loop', { hasInput: true, resumedFromSessionId: 'loop' })
+    for (const source of ['active', 'other', 'shell', 'new', 'cycle', 'nested', 'loop', ''])
+      expect(await start(source)).toMatchObject({ success: false })
+    expect(adapter.start).not.toHaveBeenCalled()
+  })
+
+  it('rejects a snapshot whose recorded workspace key conflicts with the runtime', async () => {
+    const { put, invoke } = fixture()
+    put('bad', { workspaceKey: '/other' })
+    await expect(invoke('readSession', { sessionId: 'bad' })).rejects.toThrow('工作空间')
+  })
+
+  it('rechecks the foreground after asynchronous history resolution', async () => {
+    const { put, history } = fixture()
+    put('old')
+    const initial = trustedRendererGuard.workspaceActivation()
+    const activation = vi.spyOn(trustedRendererGuard, 'workspaceActivation')
+    try {
+      const pending = history('old')
+      await Promise.resolve()
+      await Promise.resolve()
+      activation.mockReturnValue({ ...initial, generation: 8 })
+      await expect(pending).rejects.toThrow('工作空间')
+    } finally {
+      activation.mockRestore()
+    }
+  })
+
+  it('redacts command metadata from the live registry before the persisted record arrives', async () => {
+    const registry = new TerminalSessionRegistry()
+    registry.register({ sessionId: 'live', runtime: terminalRuntime })
+    registry.transition('live', 'starting', { lastCommand: 'export TOKEN=HIDDEN' })
+    registerTerminalIpc(null, undefined, registry)
+    const list = await mockIpcMain.handlers.get('terminal:listSessionSummaries')!({})
+    expect(list[0].lastCommand).toBe('export [已隐藏]')
+  })
+
+  it('starts fresh on eviction and flattens empty links while preserving a code block as history only', async () => {
+    const { put, start, store, adapter, invoke } = fixture()
+    put('origin', { hasInput: true, codeBlockSource: { messageId: 'm' } })
+    put('empty', { hasInput: false, resumedFromSessionId: 'origin' })
+    expect(await start('empty')).toMatchObject({ success: true })
+    expect(store.upsertSession.mock.calls[0][0].resumedFromSessionId).toBe('origin')
+    expect(adapter.start.mock.calls[0]).toEqual([
+      expect.not.objectContaining({ codeBlockSource: expect.anything() }),
+    ])
+    expect(await start('missing', 'new2')).toMatchObject({ success: true })
+    expect(store.upsertSession.mock.calls[1][0].resumedFromSessionId).toBeUndefined()
+    await invoke('submitCommand', {
+      terminalSessionId: 'new',
+      command: 'pwd',
+      actor: 'user',
+      permissionPolicy: { mode: 'ask-every-command' },
+    })
+    expect(store.markInput).toHaveBeenCalledWith('new')
+  })
+
+  it('keeps failed starts final and reports the failure even if the view was unmounted', async () => {
+    const { put, store, start, adapter } = fixture()
+    put('old')
+    adapter.start.mockRejectedValueOnce(Error('shell unavailable'))
+    await expect(start('old')).resolves.toMatchObject({
+      success: false,
+      error: 'shell unavailable',
+    })
+    expect(store.appendExecutionEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'error', sessionId: 'new', message: 'shell unavailable' }),
+    )
+    await expect(start('old')).resolves.toMatchObject({ success: false })
+    expect(adapter.start).toHaveBeenCalledOnce()
+  })
+
+  it.skipIf(process.platform === 'win32')(
+    'derives the latest absolute directory from the checked chain without changing runtime.cwd',
+    async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'studio-history-'))
+      vi.stubEnv('SHELL', '/bin/zsh')
+      vi.stubEnv('CCLINK_STUDIO_SHELL_INTEGRATION', undefined)
+      try {
+        const { put, start, history, invoke, adapter } = fixture()
+        put('base', { lastCwd: tmpdir(), commandHistory: [{ command: 'first' }] })
+        put('middle', {
+          lastCwd: dir,
+          resumedFromSessionId: 'base',
+          commandHistory: [{ command: 'second' }],
+        })
+        put('tip', { lastCwd: 'relative', resumedFromSessionId: 'middle', commandHistory: [] })
+        expect(await history('tip')).toMatchObject({
+          lastCwd: dir,
+          lastCwdExists: true,
+          commandHistory: [{ command: 'first' }, { command: 'second' }],
+        })
+        expect(await invoke('readSession', { sessionId: 'middle' })).toMatchObject({
+          lastCwd: dir,
+          commandHistory: [{ command: 'second' }],
+        })
+        expect(await invoke('listSessionSummaries')).toContainEqual(
+          expect.objectContaining({ sessionId: 'middle', lastCwd: dir }),
+        )
+        expect(await start('tip')).toMatchObject({ success: true })
+        expect(adapter.start).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            startCwd: dir,
+            shellIntegration: true,
+            runtime: terminalRuntime,
+          }),
+        )
+        await rm(dir, { recursive: true })
+        for (const id of ['deleted', 'file']) {
+          if (id === 'file') await writeFile(dir, 'not a directory')
+          expect(await history('tip')).toMatchObject({ lastCwd: dir, lastCwdExists: false })
+          await start('tip', id)
+          expect(adapter.start).toHaveBeenLastCalledWith({
+            sessionId: id,
+            shellIntegration: true,
+            runtime: terminalRuntime,
+            requireCwd: true,
+            size: { columns: 80, rows: 24 },
+          })
+        }
+        vi.stubEnv('CCLINK_STUDIO_SHELL_INTEGRATION', '0')
+        await start('base', 'disabled')
+        expect(adapter.start).toHaveBeenLastCalledWith({
+          sessionId: 'disabled',
+          runtime: terminalRuntime,
+          requireCwd: true,
+          size: { columns: 80, rows: 24 },
+        })
+        expect(terminalRuntime.cwd).toBe('/workspace')
+      } finally {
+        vi.unstubAllEnvs()
+        await rm(dir, { recursive: true, force: true })
+      }
+    },
+  )
+
+  it('folds superseded untouched shells after source compression', async () => {
+    const { put, invoke } = fixture()
+    put('first', { resumedFromSessionId: 'root', hasInput: false })
+    put('next', { resumedFromSessionId: 'root', createdAt: 3, hasInput: true })
+    expect(await invoke('listSessionSummaries')).toEqual([
+      expect.objectContaining({ sessionId: 'next' }),
+    ])
+  })
+
+  it('limits depth and UTF-8 tail bytes, skips empty ancestors and detects cycles', async () => {
+    const { put, history } = fixture()
+    put('a', { resumedFromSessionId: 'b' })
+    put('b', { resumedFromSessionId: 'c', hasInput: false })
+    put('c', { resumedFromSessionId: 'a' })
+    const result = await history('a')
+    expect(result.truncated).toBe(true)
+    expect(result.segments.map((s: { output: string }) => s.output)).toEqual(['c', 'a'])
+    expect((await history('b')).segments.at(-1).output).toBe('b')
+    for (let i = 0; i < 52; i++) put(String(i), { resumedFromSessionId: String(i + 1) })
+    const deep = await history('0')
+    expect(deep.segments).toHaveLength(50)
+    expect(deep.truncated).toBe(true)
+    put('large', {
+      outputBuffer: [
+        { kind: 'stderr', text: '世'.repeat(800000) },
+        { kind: 'error', text: 'end' },
+      ],
+    })
+    const large = await history('large')
+    expect(large.truncated).toBe(true)
+    expect(Buffer.byteLength(large.segments[0].output)).toBeLessThanOrEqual(2 * 1024 * 1024)
+    expect(large.segments[0].output).not.toContain('�')
+    expect(large.segments[0].output.endsWith('end')).toBe(true)
+  })
+})

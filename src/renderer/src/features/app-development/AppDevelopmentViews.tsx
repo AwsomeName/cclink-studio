@@ -1,3 +1,5 @@
+import { remoteViewOnly } from '@shared/project-view'
+import type { ProductScan } from '@shared/app-development'
 import { productMenuEvents } from '../context-actions/app-development-context-surface'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { productNodeRound } from '@shared/app-development'
@@ -38,6 +40,7 @@ export type ProductActionFeedback = {
 }
 
 export type AppDevelopmentViewProps = {
+  readOnly?: boolean
   snapshot: ProductSnapshot | null
   mockupOrigin?: string
   selected: ProductNode | null
@@ -2620,6 +2623,7 @@ function projectTasks(nodes: ProductNode[]) {
 }
 
 export function AppDevelopmentDetail({
+  readOnly,
   overviewVersion,
   onViewRun,
   onTreeAction,
@@ -2786,6 +2790,13 @@ export function AppDevelopmentDetail({
         </div>
       )}
       <div className="appdev-detail-inner" ref={scroller}>
+        {readOnly && (
+          <div className="appdev-banner" role="status">
+            {remoteViewOnly}
+            {(snapshot as ProductScan | null)?.canReadBinary === false &&
+              ' · 当前连接不支持读取图片'}
+          </div>
+        )}
         {notice && (
           <div className="appdev-banner" role="status">
             {notice}
@@ -2814,7 +2825,7 @@ export function AppDevelopmentDetail({
               snapshot={snapshot}
               mockupOrigin={mockupOrigin}
               selectedState={selectedState ?? null}
-              actionBusy={Boolean(actionBusy || checking)}
+              actionBusy={Boolean(readOnly || actionBusy || checking)}
               actionFeedback={actionFeedback}
               casesReloadToken={casesReloadToken}
               index={index}

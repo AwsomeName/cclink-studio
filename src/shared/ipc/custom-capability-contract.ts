@@ -21,17 +21,15 @@ const rect = z.strictObject({
   height: z.number().nonnegative(),
 })
 const { name, description } = capabilityManifest.shape
+export const capabilityAction = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('create'), name, description: description.optional() }),
+  remoteEdit.extend({ type: z.literal('rename'), name }),
+  remoteEdit.extend({ type: z.literal('sidebar'), enabled: z.boolean() }),
+  remoteEdit.extend({ type: z.literal('remove') }),
+  remoteEdit.extend({ type: z.literal('restore'), snapshotId: z.uuid() }),
+])
+export type CapabilityAction = z.infer<typeof capabilityAction>
 const inputs = {
-  plan: base.extend({
-    action: z.discriminatedUnion('type', [
-      z.strictObject({ type: z.literal('create'), name, description: description.optional() }),
-      remoteEdit.extend({ type: z.literal('rename'), name }),
-      remoteEdit.extend({ type: z.literal('sidebar'), enabled: z.boolean() }),
-      remoteEdit.extend({ type: z.literal('remove') }),
-      remoteEdit.extend({ type: z.literal('restore'), snapshotId: z.uuid() }),
-    ]),
-  }),
-  verify: base.extend({ marker: z.uuid() }),
   preview: mounted.extend({ snapshotId: z.uuid().optional() }),
   list: base,
   open: item,
@@ -60,8 +58,6 @@ const inputs = {
 }
 export type CapabilityInputs = { [K in keyof typeof inputs]: z.output<(typeof inputs)[K]> }
 export const customCapabilityIpcContracts = {
-  plan: bindIpcParser(customCapabilityIpc.plan, (args) => z.tuple([inputs.plan]).parse(args)),
-  verify: bindIpcParser(customCapabilityIpc.verify, (args) => z.tuple([inputs.verify]).parse(args)),
   preview: bindIpcParser(customCapabilityIpc.preview, (args) =>
     z.tuple([inputs.preview]).parse(args),
   ),

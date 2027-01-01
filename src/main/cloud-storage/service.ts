@@ -31,6 +31,7 @@ export class CloudStorageService {
   private pending = new Set<Promise<CloudResult>>()
   private closing?: Promise<void>
   private bindingRevision = 0
+  private contentRevision = 0
   private binding = false
   private resettingTransfers = false
   private cursors = new Map<
@@ -50,7 +51,34 @@ export class CloudStorageService {
       this.cursors.clear()
       this.notify()
     })
-    this.queue = new TransferQueue(this.store, this.connection, credentials, notify, files, saved)
+    this.queue = new TransferQueue(
+      this.store,
+      this.connection,
+      credentials,
+      (contentChanged) => {
+        if (contentChanged) {
+          this.contentRevision++
+          this.refreshUsage()
+        }
+        notify()
+      },
+      files,
+      saved,
+    )
+  }
+  private refreshUsage() {
+    // Never delay the task receipt or turn a failed capacity read into a failed upload.
+    if (this.closing) return
+    void this.track('quota', async () => {
+      const status = this.connection.status()
+      if (status.connected && !status.authorizing)
+        await this.connection.manage({
+          action: 'verify',
+          connectionId: 'default',
+          revision: status.revision,
+        })
+      return { ok: true, status: this.connection.status() }
+    })
   }
   get revision() {
     return this.connection.revision
@@ -89,7 +117,8 @@ export class CloudStorageService {
   }
   private status(scope?: StorageScope) {
     const status = this.connectionStatus()
-    Object.assign(status, this.queue.summary())
+    if (status.authorized) Object.assign(status, this.queue.summary())
+    status.contentRevision = this.contentRevision
     const account = this.store.profile().accountKey
     if (scope && status.authorized && account) {
       if (!scope.current()) throw new DriveError('workspace')
@@ -103,6 +132,7 @@ export class CloudStorageService {
     return this.track(input.action, async () => {
       if (input.action === 'status') return { ok: true, status: this.status(scope) }
       if (input.action === 'transfers') {
+        if (!this.connection.status().authorized) throw new DriveError('not_connected')
         const transfers = taskIds
           ? taskIds.map((id) => project(this.queue.lookup(id)))
           : this.queue.list(input.taskId, input.before)
@@ -129,7 +159,14 @@ export class CloudStorageService {
             throw new DriveError('unknown_task')
           entries = this.store.details(this.queue.lookup(input.taskId), input.itemOffset)
         }
-        return { ok: true, status: this.status(scope), transfers, entries }
+        const space =
+          scope && !taskIds
+            ? await statfs(scope.root, { bigint: true }).catch(() => undefined)
+            : undefined
+        this.connection.check(revision)
+        const status = this.status(scope)
+        if (space) status.available = String(space.bavail * space.bsize)
+        return { ok: true, status, transfers, entries }
       }
       if (input.action === 'colabPath') {
         const path = await this.connection.use((provider) => {
@@ -210,6 +247,8 @@ export class CloudStorageService {
         }, signal)
         check()
         this.queue.observe([file])
+        this.contentRevision++
+        this.refreshUsage()
         this.cursors.clear()
         this.notify()
         return { ok: true as const, status: this.status(scope), files: [file] }
@@ -250,6 +289,7 @@ export class CloudStorageService {
               fingerprint,
             )
             this.bindingRevision++
+            this.contentRevision++
             this.cursors.clear()
             this.notify()
           }
@@ -299,6 +339,9 @@ export class CloudStorageService {
   }
   inspect(path: string, scope: StorageScope, access: FileAccessContext, revision: number) {
     return this.track('inspect', async () => {
+      this.connection.check(revision)
+      // After a restart the saved grant has not yet been matched to a live account.
+      if (!this.connection.status().connected) await this.connection.use(async () => undefined)
       this.connection.check(revision)
       const local = await source(this.files, access, scope.root, resolve(scope.root, path))
       this.connection.check(revision)

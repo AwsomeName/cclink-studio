@@ -1,12 +1,16 @@
+import { ProjectChangeSet } from '../fs/project-change-set'
+import { ProjectFiles } from '../fs/project-files'
+import type { CapabilityAction } from '../../shared/ipc/custom-capability-contract'
 import { expect, it, vi } from 'vitest'
-import { mkdir, writeFile, readFile, readdir, stat } from 'node:fs/promises'
+import { mkdir, writeFile, readFile, readdir, stat, rename, rmdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { localWorkspaceRef, remoteWorkspaceRef } from '../../shared/workspace-ref'
 import { FileService } from '../fs/file-service'
 import { fixture } from './test-fixture'
 import { projectRef } from './capability-local-store'
 import { LocalCapabilitySource } from './capability-local-source'
-import { RemoteCapabilitySource, remoteProjectKey } from './capability-remote-source'
+import { RemoteProjectFiles, remoteProjectKey } from '../fs/remote-project-files'
+import { RemoteCapabilitySource } from './capability-remote-source'
 import { fingerprint, sha256 } from './capability-definition'
 import { capabilitySkeleton } from '../../shared/custom-capability/capability-skeleton'
 import type { RemoteStatus } from '../../shared/remote-protocol'
@@ -74,7 +78,14 @@ async function setup() {
   }
   const fs = new FileService({ getActiveWorkspace: () => root })
   const local = new LocalCapabilitySource(projectRef(root), fs, join(user, 'journal'))
-  const remote = new RemoteCapabilitySource(ref, provider, () => undefined)
+  const remote = new RemoteCapabilitySource(
+    new RemoteProjectFiles(
+      ref,
+      provider,
+      () => undefined,
+      () => {},
+    ),
+  )
   return { root, user, ref, fs, files, dir, local, remote, provider }
 }
 it.each(['local', 'remote'] as const)(
@@ -207,9 +218,12 @@ it('lists manifests only, rejects incomplete text, and names unsupported resourc
     Buffer.from([0, 255, 1]),
   )
   const textOnly = new RemoteCapabilitySource(
-    ref,
-    { ...provider, readDocumentAsset: undefined },
-    () => undefined,
+    new RemoteProjectFiles(
+      ref,
+      { ...provider, readDocumentAsset: undefined },
+      () => undefined,
+      () => {},
+    ),
   )
   await expect(textOnly.readDefinition('demo', signal)).rejects.toThrow('asset.png')
   expect(provider.readFile).not.toHaveBeenCalled()
@@ -341,16 +355,31 @@ it.each(['codexhost', 'cclink'] as const)(
       state: 'online',
       capabilities: { file: { tree: true, read: true }, agent: { session: true, stream: true } },
     } as RemoteStatus)
-    const service = new CustomCapabilityService(user, fs, undefined, {
-      provider: () => provider,
-      accountId: () => 'one',
-    })
+    const sources = new ProjectFiles(fs, { provider: () => provider, accountId: () => 'one' })
+    const changes = new ProjectChangeSet(user, sources, () => null)
+    const service = new CustomCapabilityService(user, fs, undefined, sources, changes)
+    await mkdir(user, { recursive: true })
     await service.list(ref)
-    const plan = await service.plan(ref, { type: 'create', name: 'Test' })
+    const prepare = async (action: CapabilityAction) => {
+      const { status, command } = await changes.apply(
+        { workspaceRef: ref, request: { op: 'prepare', plan: { scope: 'capability', action } } },
+        service,
+      )
+      return { ...command!, marker: status!.marker }
+    }
+    const verify = async (marker: string) => {
+      const { status, detail } = await changes.apply(
+        { workspaceRef: ref, request: { op: 'verify', scope: 'capability', marker } },
+        service,
+      )
+      if (status?.state !== 'verified') throw Error('未核对成功')
+      return detail
+    }
+    const plan = await prepare({ type: 'create', name: 'Test' })
     const binding = await service.captureBinding(ref, { capabilityId: plan.id, mode: 'design' })
     const wire = await service.remotePrompt(ref, 'new', plan.text, binding.binding)
     expect(Buffer.byteLength(wire)).toBeLessThanOrEqual(8192)
-    await expect(service.verifyPlan(ref, plan.marker)).rejects.toThrow('未核对成功')
+    await expect(verify(plan.marker)).rejects.toThrow('未核对成功')
     await binding.commit('new')
     await binding.commit('new')
     const apply = async (text: string) => {
@@ -360,7 +389,7 @@ it.each(['codexhost', 'cclink'] as const)(
       for (const file of request.changes) await writeFile(join(folder, file.path), file.content)
     }
     await apply(plan.text)
-    const created = (await service.verifyPlan(ref, plan.marker))!
+    const created = (await verify(plan.marker))!
     expect(created.status).toBe('ready')
     const id = plan.id
     const snapshot = (await service.snapshots(ref, id))[0]
@@ -371,39 +400,39 @@ it.each(['codexhost', 'cclink'] as const)(
     expect(await service.remotePrompt(ref, 'worker', 'hello')).toContain('工作模式')
     expect(await service.remotePrompt(ref, 'new', 'hello')).toContain('定制模式')
     expect(await service.remotePrompt(ref, 'other', 'hello')).toBe('hello')
-    const rename = await service.plan(ref, {
+    const rename = await prepare({
       type: 'rename',
       id,
       name: 'New',
       expectedHash: created.hash,
     })
-    await expect(service.verifyPlan(ref, rename.marker)).rejects.toThrow('未核对成功')
+    await expect(verify(rename.marker)).rejects.toThrow('未核对成功')
     await apply(rename.text)
-    let detail = (await service.verifyPlan(ref, rename.marker))!
+    let detail = (await verify(rename.marker))!
     expect(detail.name).toBe('New')
-    const sidebar = await service.plan(ref, {
+    const sidebar = await prepare({
       type: 'sidebar',
       id,
       enabled: true,
       expectedHash: detail.hash,
     })
     await apply(sidebar.text)
-    detail = (await service.verifyPlan(ref, sidebar.marker))!
+    detail = (await verify(sidebar.marker))!
     expect((await service.preview(ref, id, snapshot.snapshotId)).hash).toBe(created.hash)
-    const restore = await service.plan(ref, {
+    const restore = await prepare({
       type: 'restore',
       id,
       snapshotId: snapshot.snapshotId,
       expectedHash: detail.hash,
     })
     await apply(restore.text)
-    expect((await service.verifyPlan(ref, restore.marker))?.hash).toBe(created.hash)
-    const remove = await service.plan(ref, { type: 'remove', id, expectedHash: created.hash })
-    await expect(service.verifyPlan(ref, remove.marker)).rejects.toThrow('未核对成功')
+    expect((await verify(restore.marker))?.hash).toBe(created.hash)
+    const remove = await prepare({ type: 'remove', id, expectedHash: created.hash })
+    await expect(verify(remove.marker)).rejects.toThrow('未核对成功')
     await (
       await import('node:fs/promises')
     ).rename(join(root, created.definitionPath), join(root, 'removed'))
-    expect(await service.verifyPlan(ref, remove.marker)).toBeNull()
+    expect(await verify(remove.marker)).toBeNull()
     expect(await service.remoteSession(ref, id, 'work')).toBeUndefined()
     service.reset()
     await expect(work.commit('late')).rejects.toThrow()
@@ -421,7 +450,7 @@ it('lists binary and oversized restore files without sending their contents', as
       'Demo',
       before,
       new Map([...files, ['logo.png', Buffer.from([0, 1])]]),
-      true,
+      8192,
       true,
     ),
   ).toThrow('logo.png')
@@ -431,8 +460,115 @@ it('lists binary and oversized restore files without sending their contents', as
       'Demo',
       before,
       new Map([...files, ['main.html', Buffer.from('中'.repeat(3000))]]),
-      true,
+      8192,
       true,
     ),
   ).toThrow('main.html')
 })
+
+async function recoverySetup() {
+  const { ref, fs, user, provider, root, dir } = await setup()
+  await mkdir(user, { recursive: true })
+  provider.getStatus.mockResolvedValue({
+    ref,
+    state: 'online',
+    capabilities: { file: { tree: true, read: true }, agent: { session: true, stream: true } },
+  } as RemoteStatus)
+  const sources = new ProjectFiles(fs, { provider: () => provider, accountId: () => undefined })
+  const start = async () => {
+    const changes = new ProjectChangeSet(user, sources, () => null)
+    const service = new CustomCapabilityService(user, fs, undefined, sources, changes)
+    await service.list(ref)
+    return { changes, service }
+  }
+  return { start, sources, ref, root, dir, user }
+}
+
+it('reconciles a recovered HTML creation without granting trust or restoring a sendable prompt', async () => {
+  const { start, sources, ref, root } = await recoverySetup()
+  const first = await start()
+  const { status, command } = await first.changes.apply(
+    {
+      workspaceRef: ref,
+      request: {
+        op: 'prepare',
+        plan: { scope: 'capability', action: { type: 'create', name: 'Fresh' } },
+      },
+    },
+    first.service,
+  )
+  const request = JSON.parse(command!.text.split('\n').at(-1)!)
+  await mkdir(join(root, request.directory))
+  for (const file of request.changes)
+    await writeFile(join(root, request.directory, file.path), file.content)
+  await first.service.dispose()
+  sources.reset()
+  const { changes, service } = await start()
+  const result = await changes.apply(
+    { workspaceRef: ref, request: { op: 'verify', marker: status!.marker, scope: 'capability' } },
+    service,
+  )
+  expect(result.status?.state).toBe('verified')
+  expect(result.detail).toBeUndefined()
+  expect(changes.commandFor(sources.open(ref).project)).toBeUndefined()
+  expect((await service.open(ref, command!.id)).status).toBe('untrusted')
+  await service.dispose()
+})
+
+it.each(['restart', 'reactivation'] as const)(
+  'revokes trust and both bindings on recovered HTML removal after %s',
+  async (mode) => {
+    const { start, sources, ref, root, dir, user } = await recoverySetup()
+    const first = await start()
+    const id = 'demo'
+    const expectedHash = (await first.service.open(ref, id)).hash
+    await first.service.trust(ref, id, { expectedHash })
+    for (const mode of ['design', 'work'] as const) {
+      const binding = await first.service.captureBinding(ref, { capabilityId: id, mode })
+      await binding.commit('old-' + mode)
+    }
+    const scope = 'capability' as const
+    const { status } = await first.changes.apply(
+      {
+        workspaceRef: ref,
+        request: { op: 'prepare', plan: { scope, action: { type: 'remove', id, expectedHash } } },
+      },
+      first.service,
+    )
+    const removed = join(root, 'removed')
+    await rename(dir, removed)
+    if (mode === 'restart') await first.service.dispose()
+    else first.service.reset()
+    sources.reset()
+    const { changes, service } = mode === 'restart' ? await start() : first
+    if (mode === 'reactivation') await service.list(ref)
+    const verify = () =>
+      changes.apply(
+        { workspaceRef: ref, request: { op: 'verify', scope, marker: status!.marker } },
+        service,
+      )
+    const pending = () => changes.apply({ workspaceRef: ref, request: { op: 'pending', scope } })
+    if (mode === 'reactivation') {
+      // A real registry I/O failure must leave the receipt available for a retry.
+      const registry = join(user, 'custom-capabilities', 'registry.json')
+      await rename(registry, registry + '.saved')
+      await mkdir(registry)
+      try {
+        expect((await verify()).status?.state).not.toBe('verified')
+        expect((await pending()).status?.marker).toBe(status!.marker)
+      } finally {
+        await rmdir(registry)
+        await rename(registry + '.saved', registry)
+      }
+    }
+    expect((await verify()).status?.state).toBe('verified')
+    expect(await pending()).toEqual({})
+    await rename(removed, dir)
+    expect.soft((await service.open(ref, id)).status).toBe('untrusted')
+    for (const mode of ['design', 'work'] as const) {
+      expect.soft(await service.remoteSession(ref, id, mode)).toBeUndefined()
+      expect.soft(await service.conversationOwner('old-' + mode)).toBeNull()
+    }
+    await service.dispose()
+  },
+)

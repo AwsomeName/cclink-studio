@@ -1,3 +1,9 @@
+import type { ProjectRef, RemoteWorkspaceRef } from '@shared/workspace-ref'
+import { projectView, modelUnsupported, remoteViewOnly } from '@shared/project-view'
+import { openDirectory } from '../../agent-conversations/directory-capability'
+import { openRemoteFile } from '../../cclink-remote/remote-file-navigation'
+import { useDesignRead, useDesignKey, absoluteDesignPath } from './design-reader'
+import { DesignInspection, InspectionAssembly, RefreshDesign } from './DesignInspection'
 import { useState, useEffect, useCallback } from 'react'
 import type { DesignResult } from '@shared/cad/speaker-fit'
 import type { Tab } from '../../../types'
@@ -12,77 +18,121 @@ import { StepPicker } from './StepEntry'
 import { PartEditTop, usePartEdit } from './PartEdit'
 import './design-view.css'
 
-export function DesignLibrary({ root }: { root: string }) {
-  const [items, setItems] = useState<{ path: string; title: string }[]>([])
+export function DesignLibrary({ project }: { project: ProjectRef }) {
+  return <Library key={useDesignKey(project)} project={project} />
+}
+function Library({ project }: { project: ProjectRef }) {
+  const root = project.path
+  const { readOnly } = projectView(project, 'product-design')
   const active = useTabStore(
     (s) => s.tabs.find((t) => t.id === s.activeTabId && t.type === 'product-design')?.filePath,
   )
-  const [error, setError] = useState('')
-  useEffect(() => {
-    let ticket = 0
-    const scan = async () => {
-      const key = ++ticket
-      const rows = await window.cclinkStudio.fs.readDir(root + '/产品设计').catch(() => [])
-      const paths = await Promise.all(
-        rows
-          .filter((r) => r.type === 'directory' && !r.symbolicLink && !r.name.startsWith('.'))
-          .map(async (r) => {
-            try {
-              const file = await window.cclinkStudio.fs.stat(r.path + '/design.json')
-              if (file.type !== 'file') return null
-              const snapshot = await designDocuments
-                .read({ path: r.path + '/design.json' })
-                .catch(() => null)
-              return { path: r.path, title: snapshot?.document.title ?? r.name }
-            } catch {
-              return null
-            }
-          }),
-      )
-      if (ticket === key) setItems(paths.filter((item) => item !== null))
-    }
-    const refresh = () => void scan().catch((e) => setError(String(e)))
-    refresh()
-    const off = designDocuments.onChanged((r) => {
-      if (root === r) refresh()
-    })
-    window.addEventListener('focus', refresh)
-    return () => {
-      ticket++
-      off()
-      window.removeEventListener('focus', refresh)
-    }
-  }, [root, active])
+  const read = useDesignRead(project, { kind: 'listDesigns' })
+  const [folder, browse] = useState<string>()
   return (
     <section className="writing-sidebar board-sidebar design-library">
       <div className="sidebar-header">已有零件 · 产品设计</div>
-      {items.map(({ path, title }) => (
+      <RefreshDesign read={read} />
+      {read.value?.items.map(({ path, title }) => {
+        const dir = absoluteDesignPath(project, path)
+        return (
+          <button
+            key={path}
+            className={dir === active ? 'current' : ''}
+            onClick={() => openDirectory(root, dir, 'product-design', undefined, title, project)}
+          >
+            {title}
+          </button>
+        )
+      })}
+      {readOnly && project.kind === 'remote' ? (
+        <>
+          <small>{remoteViewOnly}</small>
+          {read.value && !read.value.canReadBinary && <p>{modelUnsupported}</p>}
+          <InspectionAssembly project={project} />
+          <button
+            className="sidebar-primary-button"
+            onClick={() => browse(folder === undefined ? '' : undefined)}
+          >
+            打开 STEP · 查看资料 {folder === undefined ? '▾' : '▴'}
+          </button>
+          {folder !== undefined ? (
+            <BrowseFiles project={project} folder={folder} browse={browse} />
+          ) : (
+            <DesignFiles project={project} files={read.value?.files ?? []} browse={browse} />
+          )}
+          <button disabled title={remoteViewOnly}>
+            新建或导入设计
+          </button>
+        </>
+      ) : (
+        <>
+          <ProductAssembly root={root} documents={designDocuments} />
+          <StepPicker root={root} />
+          <StepPicker root={root} purpose="part" />
+          <button
+            onClick={() =>
+              useTabStore.getState().openTab({
+                type: 'product-shape',
+                title: '新建产品造型',
+                icon: '◇',
+                workspaceRef: project,
+              })
+            }
+          >
+            新建设计 · 简单造型
+          </button>
+          <HistoryList root={root} mode="part-edit" />
+        </>
+      )}
+    </section>
+  )
+}
+type BrowserProps = { project: RemoteWorkspaceRef; browse: (path: string) => void }
+function BrowseFiles({ project, folder, browse }: BrowserProps & { folder: string }) {
+  const read = useDesignRead(project, { kind: 'listDesigns', folder })
+  return (
+    <div className="step-picker">
+      {folder && (
+        <button onClick={() => browse(folder.split('/').slice(0, -1).join('/'))}>
+          ‹ 上级 · {folder}
+        </button>
+      )}
+      <RefreshDesign read={read} />
+      <DesignFiles project={project} files={read.value?.files ?? []} browse={browse} />
+    </div>
+  )
+}
+function DesignFiles({
+  project,
+  files,
+  browse,
+}: BrowserProps & { files: import('@shared/cad/speaker-fit').DesignListing['files'] }) {
+  return (
+    <>
+      {files.map(({ path, type }) => (
         <button
-          className={path === active ? 'current' : ''}
           key={path}
-          onClick={() => openDesign(root, path, undefined, title)}
+          title={path}
+          onClick={() => {
+            if (type === 'directory') browse(path)
+            else if (type === 'text') openRemoteFile(project, path, { viewOnly: true })
+            else
+              openDirectory(
+                project.path,
+                absoluteDesignPath(project, path),
+                'product-design',
+                undefined,
+                undefined,
+                project,
+              )
+          }}
         >
-          {title}
+          {type === 'directory' ? '› ' : type === 'step' ? '◇ ' : ''}
+          {path.replace(/^产品设计\//, '')}
         </button>
       ))}
-      {error && <p>{error}</p>}
-      <ProductAssembly root={root} documents={designDocuments} />
-      <StepPicker root={root} />
-      <StepPicker root={root} purpose="part" />
-      <button
-        onClick={() =>
-          useTabStore.getState().openTab({
-            type: 'product-shape',
-            title: '新建产品造型',
-            icon: '◇',
-            workspaceRef: { kind: 'local', path: root },
-          })
-        }
-      >
-        新建设计 · 简单造型
-      </button>
-      <HistoryList root={root} mode="part-edit" />
-    </section>
+    </>
   )
 }
 
@@ -178,7 +228,15 @@ export function MigrateDesign({ path, root, hash }: { path: string; root: string
   )
 }
 
-export function DesignView({ root, dir, tab }: { root: string; dir: string; tab: Tab }) {
+export function DesignView({ project, dir, tab }: { project: ProjectRef; dir: string; tab: Tab }) {
+  const key = useDesignKey(project)
+  return projectView(project, 'product-design').readOnly && project.kind === 'remote' ? (
+    <DesignInspection key={key} project={project} dir={dir} tab={tab} />
+  ) : (
+    <LocalDesignView root={project.path} dir={dir} tab={tab} />
+  )
+}
+function LocalDesignView({ root, dir, tab }: { root: string; dir: string; tab: Tab }) {
   const path = dir + '/design.json'
   const [snapshot, setSnapshot] = useState<Extract<DesignResult, { kind: 'readDesign' }>>()
   const [error, setError] = useState('')

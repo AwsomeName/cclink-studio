@@ -1,6 +1,6 @@
-import { resolveRemoteWorkspaceFilePath } from './remote-file-path'
+import { projectRemotePath, remoteReader, deadline } from './project-remote-read'
 import type { RemoteProvider } from './remote-protocol'
-import type { RemoteWorkspaceRef } from './workspace-ref'
+import { workspaceRefKey, type RemoteWorkspaceRef } from './workspace-ref'
 import { assetNameSchema, ASSET_METADATA } from './promotion-assets'
 
 export const planPath = '宣发/选题与排期.json'
@@ -10,59 +10,67 @@ export function remoteFiles(
   api: Pick<RemoteProvider, 'listFileTree' | 'readFile'>,
   check: () => void,
 ) {
+  const reader = remoteReader(ref, api, check)
   function absolute(relative: string) {
-    const path = resolveRemoteWorkspaceFilePath(ref, relative)
     if (
-      !path ||
       relative.split('/').some((s) => s !== ASSET_METADATA && !assetNameSchema.safeParse(s).success)
     )
       throw Error('远程路径无效或越界')
-    return path
+    return projectRemotePath(ref, relative)
+  }
+  function entries(dir: string) {
+    if (dir) absolute(dir)
+    return reader.list(dir, deadline())
   }
   async function list(dir = '') {
+    const children = await entries(dir)
     check()
-    const path = dir ? absolute(dir) : ref.path
-    const result = await api.listFileTree({ ref, path, depth: 1 })
-    check()
-    const tree = result.tree
-    if (
-      !result.success ||
-      !tree ||
-      tree.type !== 'directory' ||
-      tree.path !== path ||
-      !tree.children
-    )
-      throw Error(result.remoteError?.message || result.error || '远程目录读取不完整：' + path)
-    return tree.children
+    return children
       .filter((e) => e.name === ASSET_METADATA || assetNameSchema.safeParse(e.name).success)
-      .map((e) => {
-        if (e.path !== absolute(dir ? dir + '/' + e.name : e.name)) throw Error('远程文件来源不符')
-        return { ...e, extension: e.type === 'file' ? e.name.split('.').pop() : undefined }
-      })
+      .map((e) => ({ ...e, extension: e.type === 'file' ? e.name.split('.').pop() : undefined }))
   }
-  async function read(relative: string) {
-    check()
-    const path = absolute(relative)
-    const res = await api.readFile({ ref, path })
-    check()
-    if (
-      !res.success ||
-      !res.file?.complete ||
-      res.file.path !== path ||
-      res.file.content.includes('\0')
-    )
-      throw Error(res.remoteError?.message || res.error || '远程文件未读完：' + relative)
-    return res.file.content
+  function read(relative: string) {
+    absolute(relative)
+    return reader.text(relative, deadline())
   }
   async function optional(relative: string) {
+    absolute(relative)
     const parts = relative.split('/')
     let dir = ''
     for (const name of parts) {
       const entry = (await list(dir)).find((e) => e.name === name)
+      check()
       if (!entry) return null
       dir = dir ? dir + '/' + name : name
     }
     return read(relative)
   }
-  return { list, read, absolute, optional }
+  return { entries, list, read, absolute, optional }
+}
+
+export function generationBase(plan: import('./promotion-topics').TopicPlan, feature?: string) {
+  return {
+    ...plan,
+    summary: '',
+    candidates: feature ? plan.candidates.filter((c) => c.feature !== feature) : [],
+  }
+}
+
+// Preserve existing binding and legacy receipt keys byte for byte.
+export function promotionBindingKey(
+  ref: RemoteWorkspaceRef,
+  scope: string,
+  owner: string | null,
+  account?: string,
+) {
+  return (
+    'promotion:' +
+    JSON.stringify([
+      owner,
+      ref.transport === 'cclink' ? account : null,
+      workspaceRefKey(ref),
+      ref.path,
+      scope,
+    ])
+  )
 }

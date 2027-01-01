@@ -121,6 +121,7 @@ export function IterateStationView({
   )
   const online = useAndroidStore(
     (s) =>
+      !!onIterateAction &&
       s.deviceMode === 'physical' &&
       !!s.activeSerial &&
       s.adbAvailable !== false &&
@@ -146,7 +147,7 @@ export function IterateStationView({
       live = false
     }
   }, [feature.path, onReadIterate, reloadToken, retry])
-  if (!data)
+  if (!data || data.featurePath !== feature.path)
     return (
       <div className="appdev-banner">
         {notice || (!onReadIterate ? '当前仅供查看' : '正在读取实测记录…')}
@@ -731,6 +732,7 @@ export function IterateStationView({
             {scope.ready && !scope.accepted && (
               <input
                 className="appdev-iterate-note-input"
+                disabled={busy}
                 aria-label="签收备注"
                 placeholder="签收备注（选填）"
                 maxLength={2000}

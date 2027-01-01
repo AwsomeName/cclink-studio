@@ -1,3 +1,4 @@
+import { matchesProjectView, supportsRemoteView } from './project-view'
 import { resolveRemoteWorkspaceFilePath } from './remote-file-path'
 import { sameWorkspaceIdentity, workspaceRefKey, type WorkspaceRef } from './workspace-ref'
 
@@ -29,6 +30,16 @@ function isLocalExternalFile(tab: Record<string, unknown>): boolean {
     tab.remoteFile === undefined &&
     tab.type !== 'remote-file'
   )
+}
+
+/** Live terminals rehydrate from the session store. A read-only terminal-record needs its snapshot. */
+export function stripLiveTerminalRecord<T extends { type?: unknown; terminalRecord?: unknown }>(
+  tab: T,
+): T {
+  if (tab.type !== 'terminal' || !('terminalRecord' in tab)) return tab
+  const copy = { ...tab }
+  delete copy.terminalRecord
+  return copy
 }
 
 /** Missing top-level bindings are allowed only for migration of older workspace snapshots. */
@@ -71,6 +82,30 @@ export function tabMatchesWorkspace(
   const ref = record(tab.workspaceRef)
   if (key && /^(cclink|codexhost):\/\//.test(key)) {
     if (!ref || ref.kind !== 'remote') return false
+    if (typeof tab.type === 'string' && supportsRemoteView(tab.type)) {
+      const project = tab.workspaceRef as WorkspaceRef
+      const design = tab.type === 'product-design'
+      const path = tab.filePath
+      const root =
+        typeof ref.path === 'string' ? ref.path.replaceAll('\\', '/').replace(/\/+$/, '') : ''
+      const validPath = design
+        ? typeof path === 'string' &&
+          typeof ref.path === 'string' &&
+          path.startsWith(root + '/') &&
+          !path
+            .slice(root.length + 1)
+            .split('/')
+            .some((p) => !p || p === '.' || p === '..' || p.includes('\\')) &&
+          resolveRemoteWorkspaceFilePath({ path: ref.path }, path)?.replaceAll('\\', '/') === path
+        : path === undefined
+      return (
+        !remote &&
+        !tab.localExternal &&
+        validPath &&
+        matchesProjectView(expected ?? project, { type: tab.type, workspaceRef: project })
+      )
+    }
+    if (tab.type === 'product-shape' || tab.type === 'production-board') return false
     if (remote)
       return (
         !!ref &&

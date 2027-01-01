@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { createFromTabMenu, openTabCreateMenu } from './tab-create-menu.mjs'
+import { assertProjectMenu, createFromTabMenu, openTabCreateMenu } from './tab-create-menu.mjs'
 
 const assert = (condition, message) => {
   if (!condition) throw new Error(message)
@@ -73,26 +73,9 @@ export async function checkBrowserToolbar({
     }, value)
   // 先验收“并入切页栏”的单行布局；两行是默认值，结束时恢复。
   await setCompact(true)
-  const actions = page.locator('.tab-create-plus-button').first()
+  const actions = page.locator('.tab-quick-tools').first()
   const createMenu = await openTabCreateMenu(page)
-  const creationLabels = await createMenu
-    .getByRole('menuitem')
-    .evaluateAll((buttons) => buttons.map((button) => button.getAttribute('aria-label')))
-  assert(
-    JSON.stringify(creationLabels) ===
-      JSON.stringify([
-        '网页',
-        'Markdown',
-        '终端',
-        '桌面 / 屏幕预览',
-        '打开文件…',
-        '打开文件夹…',
-        '重新打开关闭的标签',
-        '最近关闭…',
-      ]),
-    `creation strip has unexpected actions: ${JSON.stringify(creationLabels)}`,
-  )
-
+  await assertProjectMenu(createMenu)
   await page.keyboard.press('Escape')
   await createMenu.waitFor({ state: 'hidden' })
 
@@ -189,13 +172,14 @@ export async function checkBrowserToolbar({
       }
       return {
         width: workbench.clientWidth,
-        actions: box('.tab-create-plus-button'),
+        actions: box('.tab-quick-tools'),
         bar: box('.tab-bar'),
         site: box('.browser-site-chip, .browser-page-bar .url-input'),
         toolbar: box('.browser-strip-controls, .browser-page-bar'),
         more: box('.browser-more-button'),
       }
     })
+    assert(geometry.actions.width === 118, 'quick tools width changed')
     assert(geometry.site.width >= 60, `site name squeezed: ${JSON.stringify(geometry)}`)
     assert(geometry.more.right <= geometry.toolbar.right + 1, 'toolbar controls overflow')
     if (compact)

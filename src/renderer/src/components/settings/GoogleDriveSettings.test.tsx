@@ -16,6 +16,12 @@ it('keeps BYO guidance, scope, client fields and separate local disconnect visib
     )
     for (const text of [
       'Desktop app',
+      '3 分钟',
+      'NO_SYSTEM_KEYCHAIN',
+      '系统默认浏览器',
+      '项目绑定',
+      '二期预留 NAS',
+      'data-studio-credential',
       '7 天',
       'drive.file',
       '无需绑卡',

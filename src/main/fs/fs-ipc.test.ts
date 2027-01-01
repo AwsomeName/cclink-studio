@@ -1,3 +1,7 @@
+import { ProjectFileError } from '../../shared/project-file-error'
+import { productMockupProtocol } from './product-mockup-protocol'
+import { ProjectFiles } from './project-files'
+import { localWorkspaceRef, remoteWorkspaceRef } from '../../shared/workspace-ref'
 import { EventEmitter } from 'node:events'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -370,12 +374,28 @@ describe('registerFsIpc directory watcher lifecycle', () => {
     let root = '/project'
     const readDir = vi.fn(async () => [])
     const fs = withAccess({ getCurrentAccessRoot: () => root, readDir }) as unknown as FileService
-    registerFsIpc(fs, {} as SettingsService, trustedRendererGuard as never)
+    const projects = new ProjectFiles(fs)
+    const ref = localWorkspaceRef(root)
+    const guard = {
+      ...trustedRendererGuard,
+      workspaceActivation: () => ({ generation: 3, workspacePath: ref.path, ref }),
+    }
+    const source = {
+      project: { ref, assertCurrent: () => {} },
+      access: async () => ({ online: true, canList: true, canReadText: true, canReadBinary: true }),
+      readGroup: async (scan: (signal: AbortSignal) => Promise<unknown>) => {
+        await scan(new AbortController().signal)
+        return new Map()
+      },
+      list: readDir,
+    }
+    vi.spyOn(projects, 'open').mockReturnValue(source as never)
+    registerFsIpc(fs, {} as SettingsService, guard as never, undefined, projects)
     const scan = getHandler('fs:scanProduct')
     const id = crypto.randomUUID()
-    await expect(scan({ sender }, '/other', id)).rejects.toThrow()
+    await expect(scan({ sender }, 3, localWorkspaceRef('/other'), id)).rejects.toThrow()
     expect(readDir).not.toHaveBeenCalled()
-    await expect(scan({ sender }, root, id)).resolves.toMatchObject({
+    await expect(scan({ sender }, 3, ref, id)).resolves.toMatchObject({
       status: 'empty',
       productRoot: 'product',
       workspacePath: root,
@@ -389,14 +409,15 @@ describe('registerFsIpc directory watcher lifecycle', () => {
           finishRead = resolve
         }),
     )
-    const cancelled = scan({ sender }, root, id)
+    const cancelled = scan({ sender }, 3, ref, id)
+    await vi.waitFor(() => expect(finishRead).toBeDefined())
     const cancel = getHandler('fs:cancelProductScan')
     expect(await cancel({ sender: createSender() }, id)).toBe(false)
     expect(await cancel({ sender }, crypto.randomUUID())).toBe(false)
     expect(await cancel({ sender }, id)).toBe(true)
     finishRead([])
     await expect(cancelled).rejects.toThrow()
-    const pending = scan({ sender }, root, crypto.randomUUID())
+    const pending = scan({ sender }, 3, ref, crypto.randomUUID())
     root = '/other'
     await expect(pending).rejects.toThrow()
     expect(sender.listenerCount('destroyed')).toBe(0)
@@ -424,8 +445,10 @@ describe('registerFsIpc directory watcher lifecycle', () => {
 
     const readCases = getHandler('fs:readProductCases')
     await expect(
-      readCases({ sender }, { workspacePath: '/project', featurePath: 'product/f1' }),
-    ).rejects.toThrow('请在当前本地工作空间读取 App 开发用例')
+      Promise.resolve().then(() =>
+        readCases({ sender }, 3, { workspaceRef: ref, scanSequence: 1, featurePath: 'product/f1' }),
+      ),
+    ).rejects.toThrow('请在当前项目打开 App 开发')
 
     const casesAction = getHandler('fs:productCasesAction')
     await expect(
@@ -441,8 +464,14 @@ describe('registerFsIpc directory watcher lifecycle', () => {
 
     const readIterate = getHandler('fs:readProductIterate')
     await expect(
-      readIterate({ sender }, { workspacePath: '/project', featurePath: 'product/f1' }),
-    ).rejects.toThrow('请在当前本地工作空间读取 App 开发验收数据')
+      Promise.resolve().then(() =>
+        readIterate({ sender }, 3, {
+          workspaceRef: ref,
+          scanSequence: 1,
+          featurePath: 'product/f1',
+        }),
+      ),
+    ).rejects.toThrow('请在当前项目打开 App 开发')
 
     await expect(
       getHandler('fs:previewProductRound')(
@@ -459,6 +488,412 @@ describe('registerFsIpc directory watcher lifecycle', () => {
         featurePath: 'product/f1',
       }),
     ).rejects.toThrow('请在当前本地工作空间执行 App 开发操作')
+  })
+
+  it('serves cases and iteration from the same verified scan only to its renderer', async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'product-ipc-')))
+    const ref = localWorkspaceRef(root)
+    const guard = {
+      ...trustedRendererGuard,
+      workspaceActivation: () => ({ generation: 3, workspacePath: root, ref }),
+    }
+    const fs = new FileService({ getActiveWorkspace: () => root })
+    const projects = new ProjectFiles(fs)
+    try {
+      const dir = join(root, 'product/f')
+      await mkdir(join(dir, 'screens'), { recursive: true })
+      await writeFile(join(root, 'product/product.yaml'), 'id: p')
+      await writeFile(join(dir, 'node.yaml'), 'id: f\nkind: feature')
+      await writeFile(join(dir, 'screens/a.yaml'), 'id: a')
+      registerFsIpc(fs, {} as SettingsService, guard as never, undefined, projects)
+      const sender = createSender()
+      const scan = () => getHandler('fs:scanProduct')({ sender }, 3, ref, crypto.randomUUID())
+      const { scanSequence } = await scan()
+      const input = { workspaceRef: ref, scanSequence, featurePath: 'product/f' }
+      const read = (name: string, owner = sender) =>
+        Promise.resolve().then(() =>
+          getHandler('fs:readProduct' + name)({ sender: owner }, 3, input),
+        )
+      await rm(dir, { recursive: true })
+      for (const name of ['Cases', 'Iterate']) {
+        await expect(read(name)).resolves.toMatchObject({ featureId: 'f' })
+        await expect(read(name, createSender())).rejects.toThrow('请刷新')
+      }
+      await scan()
+      await expect(read('Cases')).rejects.toThrow('请刷新')
+    } finally {
+      projects.reset()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it.each(['ack', 'refresh', 'authorization', 'denied', 'race', 'missing', 'other window'])(
+    'preserves the displayed preview across %s transitions',
+    async (mode) => {
+      const ref = remoteWorkspaceRef({ path: '/p', workspaceId: 'p', endpointId: 'host' })
+      const guard = {
+        ...trustedRendererGuard,
+        workspaceActivation: () => ({ generation: 3, workspacePath: null, ref }),
+      }
+      const files: Record<string, string> = {
+        '/p/product/product.yaml': 'id: p',
+        '/p/product/f/node.yaml': 'id: f\nkind: feature',
+        '/p/product/f/screens/a.yaml': 'id: a',
+        '/p/product/f/mockups/a.html': 'A',
+        '/p/product/f/mockups/b/a.html': 'B',
+        '/p/product/f/mockups/style.css': 'one',
+      }
+      let allowed = true
+      const fs = new FileService({ getActiveWorkspace: () => null })
+      const projects = new ProjectFiles(fs, {
+        activation: guard.workspaceActivation,
+        accountId: () => 'one',
+        provider: () => ({
+          getStatus: async () =>
+            ({
+              ref,
+              state: 'online',
+              capabilities: { file: { tree: true, read: allowed }, agent: {} },
+            }) as never,
+          listFileTree: async ({ path = '/p' }) => {
+            const entry = (name: string, path: string) => ({
+              name,
+              id: path,
+              path,
+              type: path in files ? ('file' as const) : ('directory' as const),
+              modifiedByAgent: false,
+            })
+            const names = new Set(
+              Object.keys(files)
+                .filter((f) => f.startsWith(path + '/'))
+                .map((f) => f.slice(path.length + 1).split('/')[0]),
+            )
+            return {
+              success: true,
+              tree: {
+                ...entry('dir', path),
+                children: [...names].map((name) => entry(name, path + '/' + name)),
+              },
+            }
+          },
+          readFile: async ({ path }) => ({
+            success: true,
+            file: { path, content: files[path], complete: true, totalLines: 1 },
+          }),
+        }),
+      })
+      const sender = createSender()
+      try {
+        registerFsIpc(fs, {} as SettingsService, guard as never, undefined, projects)
+        const scan = (displayed?: number) =>
+          getHandler('fs:scanProduct')(
+            { sender },
+            3,
+            ref,
+            crypto.randomUUID(),
+            ...(displayed ? [displayed] : []),
+          )
+        const ack = (seq: number, owner = sender) =>
+          getHandler('fs:acceptProductScan')({ sender: owner }, 3, seq)
+        const preview = (origin: string, file = 'a.html') =>
+          productMockupProtocol.respond(new Request(origin + '/product/f/mockups/' + file))
+        const first = await scan()
+        if (mode === 'ack') {
+          files['/p/product/f/mockups/a.html'] = 'other'
+          const discarded = await scan(first.scanSequence)
+          expect(await ack(first.scanSequence, createSender())).toBe(false)
+          expect(await ack(first.scanSequence)).toBe(true)
+          expect(await ack(first.scanSequence)).toBe(true)
+          expect((await preview(discarded.mockupOrigin)).status).toBe(200)
+          const next = await scan(first.scanSequence)
+          expect((await preview(discarded.mockupOrigin)).status).toBe(404)
+          expect(await (await preview(first.mockupOrigin)).text()).toBe('A')
+          for (const kind of ['Cases', 'Iterate']) {
+            expect(
+              await getHandler('fs:readProduct' + kind)({ sender }, 3, {
+                workspaceRef: ref,
+                featurePath: 'product/f',
+                scanSequence: first.scanSequence,
+              }),
+            ).toMatchObject({ featureId: 'f' })
+          }
+          expect(await ack(next.scanSequence)).toBe(true)
+          expect(await ack(first.scanSequence)).toBe(false)
+          expect((await preview(first.mockupOrigin)).status).toBe(404)
+          return
+        }
+        expect(await ack(first.scanSequence)).toBe(true)
+        const source = projects.open(ref)
+        if (mode === 'denied') {
+          vi.spyOn(source, 'access').mockRejectedValueOnce(new ProjectFileError('denied'))
+          await expect(scan()).rejects.toThrow()
+          expect((await preview(first.mockupOrigin)).status).toBe(404)
+          return
+        }
+        if (mode === 'missing') {
+          vi.spyOn(source, 'readBytes').mockRejectedValueOnce(new ProjectFileError('not-found'))
+          expect((await preview(first.mockupOrigin, 'style.css')).status).toBe(404)
+          expect((await scan()).mockupOrigin).not.toBe(first.mockupOrigin)
+          return
+        }
+        if (mode === 'race') {
+          await preview(first.mockupOrigin, 'style.css')
+          const original = source.readBytes.bind(source)
+          let finish!: () => void
+          let start!: () => void
+          const ready = new Promise<void>((resolve) => {
+            start = resolve
+          })
+          vi.spyOn(source, 'readBytes').mockImplementation((path, limit, signal) => {
+            if (path.endsWith('style.css'))
+              return new Promise((resolve) => {
+                finish = () => resolve(Buffer.from('changed'))
+                start()
+              })
+            return original(path, limit, signal)
+          })
+          const pending = scan()
+          await ready
+          sender.emit('destroyed')
+          finish()
+          await expect(pending).rejects.toThrow()
+          expect((await preview(first.mockupOrigin)).status).toBe(404)
+          return
+        }
+        if (mode === 'other window') {
+          const other = createSender()
+          other.id = 8
+          const otherScan = () =>
+            getHandler('fs:scanProduct')(
+              { sender: other },
+              3,
+              ref,
+              crypto.randomUUID(),
+              first.scanSequence,
+            )
+          try {
+            const second = await otherScan()
+            expect(await ack(first.scanSequence, other)).toBe(false)
+            expect(await ack(second.scanSequence, other)).toBe(true)
+            const list = source.list.bind(source)
+            let release!: () => void
+            let start!: () => void
+            const started = new Promise<void>((resolve) => {
+              start = resolve
+            })
+            vi.spyOn(source, 'list').mockImplementationOnce(async (path, signal) => {
+              start()
+              await new Promise<void>((resolve) => {
+                release = resolve
+              })
+              return list(path, signal)
+            })
+            const pending = otherScan()
+            await started
+            allowed = false
+            await expect(scan()).rejects.toThrow()
+            release()
+            await expect(pending).rejects.toThrow()
+            expect((await preview(second.mockupOrigin)).status).toBe(404)
+          } finally {
+            other.emit('destroyed')
+          }
+          return
+        }
+        if (mode === 'authorization') {
+          allowed = false
+          await expect(scan()).rejects.toThrow()
+          expect((await preview(first.mockupOrigin)).status).toBe(404)
+          allowed = true
+          expect((await scan()).mockupOrigin).not.toBe(first.mockupOrigin)
+          return
+        }
+        const css = '/p/product/f/mockups/style.css'
+        files[css] = 'first load'
+        expect(await (await preview(first.mockupOrigin, 'style.css')).text()).toBe('first load')
+        const same = await scan()
+        expect(same.mockupOrigin).toBe(first.mockupOrigin)
+        expect(await ack(same.scanSequence)).toBe(true)
+        files[css] = 'two'
+        expect(await (await preview(same.mockupOrigin, 'style.css')).text()).toBe('first load')
+        const renewed = await scan()
+        expect(renewed.mockupOrigin).not.toBe(same.mockupOrigin)
+        expect(await (await preview(renewed.mockupOrigin, 'style.css')).text()).toBe('two')
+        expect(await ack(renewed.scanSequence)).toBe(true)
+        files['/p/product/f/mockups/b/a.html'] = 'B2'
+        expect((await scan()).mockupOrigin).not.toBe(renewed.mockupOrigin)
+      } finally {
+        sender.emit('destroyed')
+        projects.reset()
+      }
+    },
+  )
+
+  it('keeps accepted details and token through discarded scans and a disconnect, then retires both', async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'product-grant-')))
+    const ref = localWorkspaceRef(root)
+    const guard = {
+      ...trustedRendererGuard,
+      workspaceActivation: () => ({ generation: 3, workspacePath: root, ref }),
+    }
+    const fs = new FileService({ getActiveWorkspace: () => root })
+    const projects = new ProjectFiles(fs)
+    const sender = createSender()
+    try {
+      const dir = join(root, 'product/f')
+      await mkdir(join(dir, 'screens'), { recursive: true })
+      await mkdir(join(dir, 'mockups'))
+      await writeFile(join(root, 'product/product.yaml'), 'id: p')
+      await writeFile(join(dir, 'node.yaml'), 'id: f\nkind: feature')
+      await writeFile(join(dir, 'screens/a.yaml'), 'id: a')
+      const file = join(dir, 'mockups/a.html')
+      await writeFile(file, 'first')
+      registerFsIpc(fs, {} as SettingsService, guard as never, undefined, projects)
+      const scan = () => getHandler('fs:scanProduct')({ sender }, 3, ref, crypto.randomUUID())
+      const preview = (result: { mockupOrigin: string }) =>
+        productMockupProtocol.respond(
+          new Request(result.mockupOrigin + '/product/f/mockups/a.html'),
+        )
+      const read = (scanSequence: number) =>
+        Promise.resolve().then(() =>
+          getHandler('fs:readProductCases')({ sender }, 3, {
+            workspaceRef: ref,
+            featurePath: 'product/f',
+            scanSequence,
+          }),
+        )
+      const first = await scan()
+      const ack = getHandler('fs:acceptProductScan')
+      expect(await ack({ sender }, 3, first.scanSequence)).toBe(true)
+      const unchanged = await scan()
+      expect(unchanged.mockupOrigin).toBe(first.mockupOrigin)
+      await writeFile(file, 'second')
+      const second = await scan()
+      vi.spyOn(projects.open(ref), 'access').mockRejectedValueOnce(new Error('断线'))
+      await expect(scan()).rejects.toThrow('断线')
+      expect(await (await preview(first)).text()).toBe('first')
+      await expect(read(first.scanSequence)).resolves.toMatchObject({ featureId: 'f' })
+      const fourth = await scan()
+      expect((await preview(second)).status).toBe(404)
+      await expect(read(second.scanSequence)).rejects.toThrow()
+      expect((await preview(first)).status).toBe(200)
+      expect(await ack({ sender }, 3, second.scanSequence)).toBe(false)
+      expect(await ack({ sender }, 3, fourth.scanSequence)).toBe(true)
+      expect((await preview(first)).status).toBe(404)
+      await expect(read(first.scanSequence)).rejects.toThrow()
+      expect(await (await preview(fourth)).text()).toBe('second')
+      const last = await scan()
+      sender.emit('destroyed')
+      for (const result of [fourth, last]) {
+        expect((await preview(result)).status).toBe(404)
+        await expect(read(result.scanSequence)).rejects.toThrow()
+      }
+    } finally {
+      sender.emit('destroyed')
+      projects.reset()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it.each(['account', 'workspace'])(
+    'revokes both grants permanently on a %s change',
+    async (change) => {
+      const ref = remoteWorkspaceRef({ path: '/project', endpointId: 'device', workspaceId: 'id' })
+      const listeners = new Set<() => void>()
+      const guard = {
+        ...trustedRendererGuard,
+        workspaceActivation: () => ({ generation: 3, workspacePath: null, ref }),
+        onWorkspaceChanged: (fn: () => void) => {
+          listeners.add(fn)
+          return () => listeners.delete(fn)
+        },
+      }
+      let account = 'first'
+      const fs = new FileService({ getActiveWorkspace: () => null })
+      const projects = new ProjectFiles(fs, {
+        activation: guard.workspaceActivation,
+        accountId: () => account,
+        provider: () => ({
+          getStatus: async () =>
+            ({
+              ref,
+              state: 'online',
+              capabilities: { file: { tree: true, read: true }, agent: {} },
+            }) as never,
+          listFileTree: async () => ({
+            success: true,
+            tree: {
+              type: 'directory',
+              id: 'root',
+              name: 'project',
+              path: ref.path,
+              modifiedByAgent: false,
+              children: [],
+            },
+          }),
+          readFile: vi.fn(),
+        }),
+      })
+      const sender = createSender()
+      try {
+        registerFsIpc(fs, {} as SettingsService, guard as never, undefined, projects)
+        const scan = () => getHandler('fs:scanProduct')({ sender }, 3, ref, crypto.randomUUID())
+        const preview = (origin: string) =>
+          productMockupProtocol.respond(
+            new Request(origin + '/__studio_frame__.html?src=/product/a.html'),
+          )
+        const first = await scan()
+        const ack = getHandler('fs:acceptProductScan')
+        expect(await ack({ sender: createSender() }, 3, first.scanSequence)).toBe(false)
+        expect(() => ack({ sender }, 2, first.scanSequence)).toThrow('工作空间已变化')
+        expect(await ack({ sender }, 3, first.scanSequence)).toBe(true)
+        const next = await scan()
+        projects.notify(() => true, true)
+        expect((await preview(first.mockupOrigin)).status).toBe(200)
+        if (change === 'account') {
+          account = 'second'
+          projects.notify(() => true)
+          account = 'first'
+        } else {
+          for (const listener of listeners) listener()
+        }
+        for (const scan of [first, next])
+          expect((await preview(scan.mockupOrigin)).status).toBe(404)
+        expect(await ack({ sender }, 3, next.scanSequence)).toBe(false)
+        expect(sender.listenerCount('destroyed')).toBe(0)
+      } finally {
+        sender.emit('destroyed')
+        projects.reset()
+      }
+    },
+  )
+
+  it('rejects remote project writes even with a matching local path or a forged ref', async () => {
+    const ref = remoteWorkspaceRef({ path: '/project', endpointId: 'device', workspaceId: 'id' })
+    const guard = {
+      ...trustedRendererGuard,
+      workspaceActivation: () => ({ generation: 3, workspacePath: null, ref }),
+    }
+    const fs = withAccess({ getCurrentAccessRoot: () => ref.path }) as unknown as FileService
+    registerFsIpc(fs, {} as SettingsService, guard as never)
+    const sender = createSender()
+    const target = { workspacePath: ref.path, featurePath: 'product/f1' }
+    for (const [name, input] of Object.entries({
+      Tree: { action: 'recover', workspacePath: ref.path },
+      Define: { ...target, action: 'withdraw', screenId: 's' },
+      Develop: { ...target, action: 'enqueue', screens: { s: 'd' }, requestId: 'r' },
+      Cases: { ...target, action: 'quickAdd', name: '登录', screenId: 's', expectedDigest: 'd' },
+      Iterate: { ...target, action: 'withdrawFinal' },
+    })) {
+      const invoke = getHandler('fs:product' + name + 'Action')
+      await expect(invoke({ sender }, 3, input)).rejects.toThrow('远程项目目前仅支持查看')
+      expect(() => invoke({ sender }, 3, { ...input, workspaceRef: ref })).toThrow(
+        '远程项目目前仅支持查看',
+      )
+    }
+    await expect(
+      getHandler('fs:scanProduct')({ sender }, 3, { ...ref, path: '/wrong' }, crypto.randomUUID()),
+    ).rejects.toThrow('操作目标与当前项目不一致')
   })
 
   it('uses a main-owned native prompt for linked directory approval', async () => {

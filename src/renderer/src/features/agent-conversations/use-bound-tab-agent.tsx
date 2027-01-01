@@ -7,8 +7,9 @@ import {
 } from '../codexhost-workspace/codexhost-session-store'
 import { remoteAgentComposerKey, sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
 import { useCapabilities } from '../custom-capability/capability-projection'
-import { assetsScope, ordinaryRemoteFilter } from '../promotion/remote-binding'
-import { bindRemote, storageKey } from '../promotion/remote-session'
+import { promotionPage, type PromotionStage } from '../promotion/promotion-stages'
+import { ordinaryRemoteFilter } from '../remote-session/project-session-bindings'
+import { ProjectSessionPort, storageKey } from '../remote-session/project-session-port'
 import {
   remoteSelection,
   selectRemote,
@@ -62,8 +63,8 @@ function kindOf(tab?: Tab) {
   if (tab?.type === 'production-board') return '硬件生产'
   if (tab?.type === 'editor' && tab.manuscriptId && tab.workspaceRef?.kind === 'local')
     return '写作'
-  if (tab?.type === 'promotion' && tab.promotionStage === 'assets') return '素材库'
-  if (tab?.type === 'promotion' && tab.writing) return '稿件'
+  if (tab?.type === 'promotion')
+    return tab.writing ? '稿件' : promotionPage(tab.promotionStage)?.name
   if (
     tab?.type === 'media-production' &&
     tab.mediaProject &&
@@ -237,7 +238,7 @@ export function useBoundTabNavigation(tab?: Tab, hosting?: string) {
 
 export function useBoundProjectId(
   ref: WorkspaceRef,
-  kind: 'frontend' | 'backend' | 'assets' | undefined,
+  kind: 'frontend' | 'backend' | PromotionStage | undefined,
 ) {
   const [state, set] = useState<{ key: string; id?: string; error?: string }>()
   const [attempt, retry] = useState(0)
@@ -278,7 +279,7 @@ interface Options {
   reload?: () => void
   pending?: boolean
   contextHeader?: Binding['contextHeader']
-  assets?: Binding['assets']
+  promotion?: Binding['promotion']
   hosting?: Binding['hosting']
   video?: () => VideoContext | undefined
 }
@@ -291,7 +292,7 @@ export function useBoundTabAgent({
   error,
   reload,
   video,
-  assets,
+  promotion,
   hosting,
   manuscript,
   contextHeader,
@@ -302,7 +303,7 @@ export function useBoundTabAgent({
   const committing = useWorkspaceStore((s) => s.committing)
   const generation = useWorkspaceStore((s) => s.generation)
   const remote = active && ref?.kind === 'remote' ? ref : undefined
-  const scope = assets ? assetsScope : folder
+  const scope = promotion?.stage ?? folder
   const key = remote && scope ? storageKey(remote, scope) : undefined
   const account = useCclinkStore((s) =>
     remote?.transport === 'cclink' ? s.session.user?.id : undefined,
@@ -366,7 +367,7 @@ export function useBoundTabAgent({
         error: undefined,
         video: undefined,
         hosting: undefined,
-        assets: undefined,
+        promotion: undefined,
       })
     }
     const base = {
@@ -377,7 +378,7 @@ export function useBoundTabAgent({
       workspacePath: ref.path,
       current,
       hosting,
-      assets,
+      promotion,
       contextHeader,
       manuscript,
       retry: () => {
@@ -440,7 +441,7 @@ export function useBoundTabAgent({
         if (!valid()) return
         const mapped = localStorage.getItem(key)
         try {
-          const result = await bindRemote(remote, scope, valid)
+          const result = await ProjectSessionPort.bind(remote, scope, valid)
           if (result === undefined || !valid()) return
           if (
             (localStorage.getItem(key) ?? '') !== result ||
@@ -588,7 +589,7 @@ export function useBoundTabAgent({
       }
       if (!current() || interrupted.current) return
       if (
-        (!chat || video || assets || manuscript) &&
+        (!chat || video || promotion || manuscript) &&
         useAgentStore.getState().conversations[id]?.title !== title
       )
         agent.renameConversation(id, title)
@@ -621,7 +622,7 @@ export function useBoundTabAgent({
     error,
     reload,
     video,
-    assets,
+    promotion,
     hosting,
     contextHeader,
     manuscript,
@@ -643,7 +644,7 @@ export function RemoteBoundPanel({
   if (binding?.returning && binding.current())
     return claimBoundPanel('普通会话', binding, sessionId ?? '')?.(children) ?? children
   const kind = kindOf(tab)
-  if (!kind || (kind !== '素材库' && kind !== '稿件')) return children
+  if (!kind || tab?.type !== 'promotion') return children
   const bound =
     binding?.remote && binding.tabId === tab?.id && binding.current() ? binding : undefined
   return claimBoundPanel(kind, bound, sessionId ?? '')?.(children) ?? children

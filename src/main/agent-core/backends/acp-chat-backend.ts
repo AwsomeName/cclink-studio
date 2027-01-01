@@ -57,6 +57,7 @@ export interface AcpTurnResult {
   text: string
   stopReason: string
   usage?: unknown
+  afterComplete?: () => void
 }
 
 /**
@@ -163,10 +164,10 @@ export abstract class AcpChatBackend implements IAgentBackend {
     this.controller = controller
     this.cleanupError = undefined
     this.pending = this.turn(message, o, id, controller.signal)
-      .then((result) => {
+      .then(async (result) => {
         if (controller.signal.aborted) return
         this.controller = undefined
-        this.listener?.('complete', {
+        const delivery = this.listener?.('complete', {
           protocol: 'studio-agent-event-v1',
           event: {
             type: 'complete',
@@ -179,6 +180,10 @@ export abstract class AcpChatBackend implements IAgentBackend {
           session_id: result.sessionId,
           is_error: false,
         })
+        if (result.afterComplete) {
+          await delivery
+          result.afterComplete()
+        }
       })
       .catch((error) => {
         // abort() waits for cleanup. The runtime owns the cancelled terminal event.
@@ -268,7 +273,10 @@ export abstract class AcpChatBackend implements IAgentBackend {
   }
 
   /** Maps ACP updates to Studio stream events; returns the visible text it added. */
-  protected createUpdateMapper(getModel?: () => string | null) {
+  protected createUpdateMapper(
+    getModel?: () => string | null,
+    transformVisibleText?: (text: string, messageId: string | null) => string,
+  ) {
     const terminalCalls = new Set<string>()
     const turn = this.controller
     let canOfferRestart = !!this.conversationId && ordinaryAgentChat(this.conversationId)
@@ -300,12 +308,19 @@ export abstract class AcpChatBackend implements IAgentBackend {
         u.content.type === 'text'
       ) {
         const visible = u.sessionUpdate === 'agent_message_chunk'
-        this.stream({
-          type: visible ? 'text-delta' : 'thought-delta',
-          messageId: u.messageId ?? null,
-          text: u.content.text,
-        })
-        return visible ? u.content.text : ''
+        const messageId = u.messageId ?? null
+        const out =
+          visible && transformVisibleText
+            ? transformVisibleText(u.content.text, messageId)
+            : u.content.text
+        if (!visible || out) {
+          this.stream({
+            type: visible ? 'text-delta' : 'thought-delta',
+            messageId,
+            text: out,
+          })
+        }
+        return visible ? out : ''
       }
       if (u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update') {
         if (

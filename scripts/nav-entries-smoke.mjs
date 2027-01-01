@@ -73,7 +73,7 @@ const openDirectory = () => page.locator('.activity-bar .activity-all').click()
 const checkDirectory = async (limited = false) => {
   await openDirectory()
   const directory = page.locator('.activity-popup')
-  for (const name of ['终端记录', '网站与账号', '数据源'])
+  for (const name of ['终端', '网站与账号', '数据源'])
     await directory.getByRole('button', { name, exact: true }).waitFor()
   assert.equal(
     await directory.getByRole('button', { name: '定时任务', exact: true, disabled: false }).count(),
@@ -101,7 +101,7 @@ const checkGrid = async (company = false) => {
   await resizeSidebar(250)
   assert.deepEqual(await pinnedNames(page), [
     '默认能力',
-    ...(company ? ['App 开发']:[]),
+    ...(company ? ['App 开发'] : []),
     '文件',
     ...(company ? ['进度'] : []),
     '交办',
@@ -109,8 +109,9 @@ const checkGrid = async (company = false) => {
     '浏览器',
     '前端',
     '后端',
+    '云盘',
     '写作',
-    ...(company ? ['视频创作', '业务项目', '推广', '客户与售后', '公司账目'] : []),
+    ...(company ? ['视频创作', '业务项目', '推广', '客户与售后', '公司账目', '看板'] : []),
   ])
   const list = await openCapabilityList(page)
   assert(
@@ -291,12 +292,14 @@ try {
   await page.keyboard.press('Escape')
   await returnTab.click()
   await openDirectory()
-  await page
-    .locator('.activity-popup')
-    .getByRole('button', { name: '终端记录', exact: true })
-    .click()
+  await page.locator('.activity-popup').getByRole('button', { name: '终端', exact: true }).click()
   const terminal = page.locator('.activity-panel[data-panel=terminal]')
-  await terminal.getByRole('button', { name: '新建 Terminal' }).click()
+  await terminal.getByRole('button', { name: '新建终端' }).click()
+  await terminal
+    .getByRole('region', { name: '已打开' })
+    .locator('.terminal-sidebar-session')
+    .first()
+    .waitFor()
   await page.locator('.tab.active').waitFor()
   assert.equal(
     await terminal
@@ -422,6 +425,10 @@ try {
   await page.locator('.agent-workspace[data-agent-navigation="chat"]').waitFor()
   assert(await page.locator('.app-topbar-right [aria-label="项目 Bot"]').isDisabled())
   await checkDirectory(true)
+  await selectCapability(page, '终端')
+  const offline = page.locator('.activity-panel[data-panel=terminal]')
+  await offline.getByRole('button', { name: '新建终端', disabled: true }).waitFor()
+  await offline.locator('.project-operations-message').waitFor()
   await shot('远程项目')
   console.log('nav-entries smoke passed')
 } catch (error) {

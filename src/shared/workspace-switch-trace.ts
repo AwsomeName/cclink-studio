@@ -50,6 +50,10 @@ export interface WorkspaceSwitchTraceReport {
 
 export const WORKSPACE_SWITCH_TRACE_MAX_ENTRIES = 300
 export const WORKSPACE_SWITCH_TRACE_MAX_PREVIOUS_RUNS = 3
+/** 报告只取本次运行最近 30 分钟；已结束的运行按其最后一条记录往前算。 */
+const REPORT_RECENT_MS = 30 * 60_000
+const REPORT_CURRENT_ENTRIES = 40
+const REPORT_PREVIOUS_ENTRIES = 20
 const MAX_STAGE_LENGTH = 80
 const MAX_DETAIL_LENGTH = 600
 const PHASES = new Set<WorkspaceSwitchTraceEntry['phase']>([
@@ -125,28 +129,60 @@ function formatStall(stall: MainEventLoopStallRecord | null | undefined): string
   )
 }
 
-function formatRun(label: string, run: WorkspaceSwitchTraceRun, limit: number): string[] {
+/** 已有结果的步骤只留结果行，开始行没有额外信息；未完成步骤的开始行必须保留。 */
+function dropFinishedBegins(entries: readonly WorkspaceSwitchTraceEntry[]) {
+  const finished = new Set<string>()
+  const kept: WorkspaceSwitchTraceEntry[] = []
+  for (const entry of [...entries].reverse()) {
+    const key = JSON.stringify([entry.source, entry.switchId, entry.stage])
+    if (entry.phase === 'begin' && finished.delete(key)) continue
+    if (entry.phase !== 'begin' && entry.phase !== 'event') finished.add(key)
+    kept.push(entry)
+  }
+  return kept.reverse()
+}
+
+function formatRun(
+  label: string,
+  run: WorkspaceSwitchTraceRun,
+  limit: number,
+  now?: number,
+): string[] {
   const unfinished = findUnfinishedSwitchStages(run.entries)
-  const shown = run.entries.slice(-limit)
+  const since = (now ?? Date.parse(run.entries.at(-1)?.at ?? '')) - REPORT_RECENT_MS
+  const shown =
+    limit === 0
+      ? []
+      : dropFinishedBegins(run.entries)
+          .filter((entry) => !(Date.parse(entry.at) < since))
+          .slice(-limit)
   return [
     `### ${label}`,
     `- 启动时间：${run.startedAt} · 版本：${run.appVersion} · pid=${run.pid}`,
     `- 主进程停顿：${formatStall(run.mainStall)}`,
-    `- 记录数：${run.entries.length}（显示最后 ${shown.length} 条，已丢弃 ${run.droppedCount}）`,
+    `- 记录数：${run.entries.length}（显示最近 30 分钟内 ${shown.length} 条，已完成步骤只列结果；已丢弃 ${run.droppedCount}）`,
     `- 未完成的切换步骤：${unfinished.length === 0 ? '无' : unfinished.join('；')}`,
-    ...(shown.length === 0 ? ['- 无切换记录'] : shown.map(formatEntry)),
+    ...(shown.length === 0
+      ? [limit === 0 ? '- 运行正常，明细从略' : '- 无近期切换记录']
+      : shown.map(formatEntry)),
   ]
 }
 
-export function formatWorkspaceSwitchTraceReport(report: WorkspaceSwitchTraceReport): string {
+export function formatWorkspaceSwitchTraceReport(
+  report: WorkspaceSwitchTraceReport,
+  now = Date.now(),
+): string {
   return [
-    ...formatRun('本次运行', report.current, 60),
+    ...formatRun('本次运行', report.current, REPORT_CURRENT_ENTRIES, now),
     ...report.previousRuns.flatMap((run, index) => [
       '',
       ...formatRun(
         index === 0 ? '上一次运行（含强制退出前的最后记录）' : `更早第 ${index + 1} 次运行`,
         run,
-        60,
+        // 更早的运行只有卡住过才需要明细。
+        index === 0 || run.mainStall || findUnfinishedSwitchStages(run.entries).length
+          ? REPORT_PREVIOUS_ENTRIES
+          : 0,
       ),
     ]),
     ...(report.previousRuns.length === 0 ? ['', '### 之前的运行', '- 无记录'] : []),

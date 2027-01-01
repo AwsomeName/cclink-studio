@@ -124,12 +124,6 @@ export function registerCustomCapabilityIpc(
     for (const request of pending.values()) request.finish('busy')
   }
   win.webContents.on('did-start-loading', reset)
-  registerTrustedIpcContract(customCapabilityIpcContracts.plan, guard, async (_, i) =>
-    service.plan(i.workspaceRef, i.action),
-  )
-  registerTrustedIpcContract(customCapabilityIpcContracts.verify, guard, async (_, i) =>
-    service.verifyPlan(i.workspaceRef, i.marker),
-  )
   registerTrustedIpcContract(customCapabilityIpcContracts.preview, guard, async (_, i) => {
     current(i)
     await views.preview(i.instance, i.snapshotId)

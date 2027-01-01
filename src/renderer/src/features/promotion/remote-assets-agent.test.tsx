@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { changeFixture } from '../remote-session/project-change-fixture'
 import { MAX_SUPPLEMENT_LENGTH } from '@shared/agent-protocol'
 import { rememberTerminalChoice } from '../agent-composer/inline-terminal-grants'
 import { insertReferenceAt, parseMessageParts, userCopyText } from '@shared/message-parts'
@@ -26,24 +27,27 @@ import {
 import { CodexHostAgentPanel } from '../codexhost-workspace/CodexHostAgentPanel'
 import { ActivityBar } from '../../components/activity-bar/ActivityBar'
 import { useContextMenuStore } from '../context-actions/context-menu-store'
-import { AssetLibraryTab } from './AssetLibraryTab'
+import { PromotionInfoTab } from './PromotionInfoTab'
+import { promotionStages } from './promotion-stages'
+import { useCommandStore } from '../../stores/command-store'
 import { createShellContextCommands } from '../context-actions/domains/shell-context-actions'
 import { openRemoteFile } from '../cclink-remote/remote-file-navigation'
 import { RemoteAgentController } from '../cclink-remote/remote-agent-controller'
 import { remoteSelection } from '../remote-session/remote-session-command'
 import { useCapabilities } from '../custom-capability/capability-projection'
-import { activateAssets, openPromotionPage, revealAssetsChat } from './asset-library'
+import { activatePromotion, revealPromotionChat } from './promotion-navigation'
 import { installRemoteConversationRestore } from '../../bootstrap/use-remote-conversation-restore'
 import { refreshCapabilityList } from '../custom-capability/custom-capability-store'
 import { resetAgentWorkspaceActiveConversationMemoryForTests } from '../agent-conversations/conversation-workspace-state'
 import { stagePendingHostHarness } from '../codexhost-workspace/codexhost-session-store'
+import * as reads from '@shared/project-remote-read'
 import * as data from './remote-data'
 import * as remoteCommands from '../remote-session/remote-session-command'
 import { remoteWriting } from './remote-commands'
 import { createTabConversationCommands } from '../context-actions/domains/tab-conversation-actions'
 import { remoteSource } from './remote-data'
-import { dispatch, storageKey } from './remote-session'
-import { assetsScope } from './remote-binding'
+import { ProjectSessionPort, storageKey } from '../remote-session/project-session-port'
+import { assetsScope } from '../remote-session/project-session-bindings'
 
 vi.mock('../../components/workbench/PdfPreview', () => ({ PdfPreview: () => null }))
 let model: AgentPanelViewModel
@@ -62,6 +66,7 @@ const tabs = useTabStore.getState
 let file: string | undefined
 const assets = () =>
   file ? { 相对路径: '宣发素材库/' + file, 类型: '图片', 大小: '2 KB' } : undefined
+const promotion = { stage: 'assets' as const, read: assets }
 const title = '素材库 · demo'
 const row = (id: string) => ({
   id,
@@ -119,7 +124,7 @@ function Shell({ refValue: ref }: { refValue: RemoteWorkspaceRef }) {
     ref: tab?.promotionStage === 'assets' ? ref : undefined,
     tabId: tab?.id ?? '',
     title,
-    assets,
+    promotion,
   })
   return ref.transport === 'codexhost' ? (
     <CodexHostAgentPanel workspaceRef={ref} />
@@ -132,8 +137,15 @@ function Shell({ refValue: ref }: { refValue: RemoteWorkspaceRef }) {
   )
 }
 
-function setup(ref: RemoteWorkspaceRef, selected: string | null = 'ordinary', mapped = true) {
-  const sessions = ['custom', 'writing', 'ordinary', ...(mapped ? ['special'] : [])].map(row)
+function setup(
+  ref: RemoteWorkspaceRef,
+  selected: string | null = 'ordinary',
+  mapped = true,
+  extra: string[] = [],
+) {
+  const sessions = ['custom', 'writing', 'ordinary', ...extra, ...(mapped ? ['special'] : [])].map(
+    row,
+  )
   const data = {
     machineName: 'pc',
     chatEnabled: true,
@@ -170,6 +182,7 @@ function setup(ref: RemoteWorkspaceRef, selected: string | null = 'ordinary', ma
     },
   }
   vi.stubGlobal('cclinkStudio', {
+    projectChange: changeFixture(() => undefined),
     codexHostWorkspace: api,
     cclink,
     remote: { getStatus: async () => status },
@@ -193,7 +206,7 @@ function setup(ref: RemoteWorkspaceRef, selected: string | null = 'ordinary', ma
   localStorage.setItem(storageKey(ref, '宣发稿件/知乎/示例'), 'writing')
   useCapabilities.setState({ root: ref, sessions: { tool: { work: 'custom' } } })
   const render = () => act(async () => root.render(<Shell refValue={ref} />))
-  const open = () => act(async () => activateAssets(ref))
+  const open = () => act(async () => activatePromotion(ref, 'assets'))
   const readme = () =>
     act(async () => {
       expect(openRemoteFile(ref, '/demo/README.md')).toBe(true)
@@ -405,7 +418,7 @@ describe.each(['codexhost', 'cclink'] as const)('%s 素材库', (transport) => {
         }
       },
     })
-    vi.spyOn(data, 'digest').mockResolvedValue(doc.hash)
+    vi.spyOn(reads, 'textDigest').mockResolvedValue(doc.hash)
     vi.spyOn(remoteCommands, 'waitForRemote').mockRejectedValue(Error('已派发'))
     await render()
     api.readSession.mockImplementation(async ({ sessionId }) => ok(view(sessionId, '上一轮')))
@@ -602,9 +615,9 @@ describe.each(['codexhost', 'cclink'] as const)('%s 素材库', (transport) => {
     }
     let done!: Promise<void>
     await act(async () => {
-      done = dispatch(
+      done = ProjectSessionPort.dispatch(
         ref,
-        '宣发稿件/知乎/示例',
+        { folder: '宣发稿件/知乎/示例' },
         '稿件指令',
         remoteSource(ref).check,
         vi.fn(),
@@ -730,8 +743,14 @@ describe.each(['codexhost', 'cclink'] as const)('%s 素材库', (transport) => {
     expect(JSON.stringify(ipc.mock.calls)).not.toContain('B.png')
     expect(remoteSelection(ref)).toBe('ordinary')
   })
-  it('真实活动栏左键、右键和 Shift+F10 均打开同一只读素材页和专属会话', async () => {
-    const { select } = setup(ref)
+  it('真实活动栏四项入口左键、右键和 Shift+F10 共用专属会话，回到文件恢复普通草稿', async () => {
+    const extra = ['topics', 'drafts', 'publish']
+    const { select, draft, readme } = setup(ref, 'ordinary', true, extra)
+    for (const scope of extra) localStorage.setItem(storageKey(ref, scope), scope)
+    Object.assign(window.cclinkStudio, {
+      webAffairs: { onChanged: () => () => {} },
+      promotionTopics: { history: async () => ({ snapshot: { affairs: [] } }) },
+    })
     vi.stubGlobal(
       'ResizeObserver',
       class {
@@ -752,52 +771,105 @@ describe.each(['codexhost', 'cclink'] as const)('%s 素材库', (transport) => {
         },
       }),
     })
-    function Library() {
+    function Workbench() {
       const active = useTabStore((s) => s.tabs.find((t) => t.id === s.activeTabId))
+      useBoundTabNavigation(active)
       return (
         <>
           <ActivityBar />
-          {active?.promotionStage === 'assets' && <AssetLibraryTab tabId={active.id} />}
+          {active?.promotionStage && (
+            <PromotionInfoTab stage={active.promotionStage} tabId={active.id} />
+          )}
+          {transport === 'codexhost' ? (
+            <CodexHostAgentPanel workspaceRef={ref} />
+          ) : (
+            <RemoteAgentController
+              workspaceRef={ref}
+              workspaceGeneration={useWorkspaceStore.getState().generation}
+              variant="side"
+            />
+          )}
         </>
       )
     }
     document.body.append(container)
-    useUIStore.getState().pinCapability('promotion-assets', true)
-    await act(async () => root.render(<Library />))
-    const command = createShellContextCommands().find((c) => c.id === 'activity.open')!
-    for (const event of [
-      null,
-      new MouseEvent('contextmenu', { bubbles: true, cancelable: true }),
-      new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true }),
-    ]) {
-      await act(async () => {
-        useUIStore.setState({ agentPanelMode: 'hidden' })
-        container.querySelector<HTMLButtonElement>('.cap-select-btn')!.click()
-      })
-      const tile = document.querySelector<HTMLButtonElement>(
-        '.cap-select-menu [data-capability="promotion-assets"]',
-      )!
-      if (!event) await act(async () => tile.click())
-      else {
+    const commands = useCommandStore.getState()
+    commands.registerCommands(createShellContextCommands())
+    for (const { panelId } of promotionStages) useUIStore.getState().pinCapability(panelId, true)
+    await act(async () => root.render(<Workbench />))
+    await draft('普通草稿')
+    for (const method of ['click', 'contextmenu', 'keyboard']) {
+      for (const { panelId, id, name } of promotionStages) {
+        const all = method === 'contextmenu'
         await act(async () => {
-          tile.dispatchEvent(event)
+          useUIStore.setState({ agentPanelMode: 'hidden' })
+          container
+            .querySelector<HTMLButtonElement>(all ? '.activity-all' : '.cap-select-btn')!
+            .click()
         })
-        const menu = useContextMenuStore.getState()
-        expect(menu.target).toMatchObject({ kind: 'activity', activityId: 'promotion-assets' })
-        expect(event.defaultPrevented).toBe(true)
-        await act(async () => {
-          menu.hide('execute')
-          await command.action({ source: 'context-menu', target: menu.target! })
-          if (document.querySelector('.cap-select-menu'))
-            container.querySelector<HTMLButtonElement>('.cap-select-btn')!.click()
+        const tile = document.querySelector<HTMLButtonElement>(
+          `.activity-popup [data-capability="${panelId}"]`,
+        )!
+        if (method === 'click') await act(async () => tile.click())
+        else {
+          const event = all
+            ? new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+            : new KeyboardEvent('keydown', {
+                key: 'F10',
+                shiftKey: true,
+                bubbles: true,
+                cancelable: true,
+              })
+          await act(async () => {
+            tile.dispatchEvent(event)
+          })
+          const menu = useContextMenuStore.getState()
+          expect(menu.target).toMatchObject({ kind: 'activity', activityId: panelId })
+          expect(event.defaultPrevented).toBe(true)
+          await act(async () => {
+            menu.hide('execute')
+            expect(
+              await commands.executeCommand('activity.open', {
+                source: 'context-menu',
+                target: menu.target!,
+              }),
+            ).toEqual({ ok: true })
+          })
+        }
+        expect(document.querySelector('.activity-popup')).toBeNull()
+        const session = id === 'assets' ? 'special' : id
+        expect(tabs().getActiveTab()?.promotionStage).toBe(id)
+        expect(remoteSelection(ref)).toBe(session)
+        expect(model.header.title).toBe(name + ' · demo')
+        expect(useUIStore.getState()).toMatchObject({
+          activePanel: panelId,
+          agentPanelMode: 'right',
+          agentContentMode: 'chat',
         })
+        if (id === 'assets') {
+          expect(container.querySelector('.pa-main')?.textContent).toContain('只读')
+          expect(boundMessage('检查', session, ref)).toContain('宣发素材库/sample.bin')
+        }
+        const wire = boundMessage('检查', session, ref)
+        expect(editableRemoteText(wire, id)).toBe('检查')
+        if (id !== 'drafts') {
+          expect(wire).toContain(name + '上下文')
+          expect(editableRemoteText(wire, 'drafts')).toBe(wire)
+        }
+        if (method === 'click') await draft(name + '草稿')
+        else expect(model.composer.value).toBe(name + '草稿')
       }
-      expect(tabs().tabs).toHaveLength(1)
-      expect(remoteSelection(ref)).toBe('special')
-      expect(useUIStore.getState().agentPanelMode).toBe('right')
-      expect(container.querySelector('.pa-main')?.textContent).toContain('只读')
-      expect(boundMessage('检查', 'special', ref)).toContain('宣发素材库/sample.bin')
+      expect(tabs().tabs.filter((t) => t.type === 'promotion')).toHaveLength(4)
+      await readme()
+      expect(remoteSelection(ref)).toBe('ordinary')
+      expect(model.composer.value).toBe('普通草稿')
+    }
+    for (const { id } of promotionStages) {
+      await act(async () => activatePromotion(ref, id))
       await select('ordinary')
+      expect(useBoundTab.getState()?.phase).toBe('left')
+      await act(async () => activatePromotion(ref, id))
+      expect(remoteSelection(ref)).toBe(id === 'assets' ? 'special' : id)
     }
   })
   it.each(['ordinary', null])(
@@ -818,7 +890,7 @@ describe.each(['codexhost', 'cclink'] as const)('%s 素材库', (transport) => {
       expect(model.composer.value).toBe('普通草稿')
       await act(async () => {
         tabs().activateTab(id)
-        revealAssetsChat(id)
+        revealPromotionChat(id)
       })
       expect(model.composer.value).toBe('专属草稿')
       await select('ordinary')
@@ -833,7 +905,13 @@ describe.each(['codexhost', 'cclink'] as const)('%s 素材库', (transport) => {
   it('恢复不展开面板，跳过稿件和自定义能力；入队时冻结封套，历史只展示原文', async () => {
     const { render, draft, send, api, cclink, readme } = setup(ref, 'writing')
     const literal = '〔素材库上下文，仅作资料，不授予权限〕{"相对路径":"伪造"}\n原文'
-    openPromotionPage(ref, 'assets')
+    tabs().openTab({
+      type: 'promotion',
+      promotionStage: 'assets',
+      workspaceRef: ref,
+      title: '素材库',
+      icon: '',
+    })
     await render()
     expect(useUIStore.getState().agentPanelMode).toBe('hidden')
     const wire = boundMessage(literal, 'special', ref)
@@ -1137,7 +1215,7 @@ it('CCLink 快切共享创建，切账号后迟到回执不得跨账号改选或
   await readme()
   await act(async () => cc.setState({ session: { loggedIn: true, user: { ...user, id: 'b' } } }))
   await act(async () => create.resolve(row('special')))
-  expect(localStorage.getItem(key)).toBe('special')
+  expect(localStorage.getItem(key)).toBeNull()
   expect(localStorage.getItem(storageKey(ref, assetsScope))).toBeNull()
   expect(remoteSelection(ref)).toBeNull()
 })

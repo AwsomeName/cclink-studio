@@ -4,7 +4,7 @@ import {
   type DashboardPage,
 } from '../../features/company-workspace/DashboardPage'
 import { submitBrowserNavigation } from '../../features/browser/submit-browser-navigation'
-import { supportsLocalCapture } from '../../features/remote-desktop/desktop-mode'
+import { resolveDesktopEntry } from '../../features/remote-desktop/desktop-entry'
 import { createPortal } from 'react-dom'
 import { DesktopTab } from '../../features/remote-desktop/DesktopTab'
 import {
@@ -33,7 +33,7 @@ import { workspaceRefKey } from '@shared/workspace-ref'
 import { CompanySidebar } from '../../features/company-workspace/CompanySidebar'
 import { AndroidToolbar } from './AndroidToolbar'
 import { BrowserToolbar, usesTwoRowBrowserToolbar } from './BrowserToolbar'
-import { revealAssetsChat } from '../../features/promotion/asset-library'
+import { revealPromotionChat } from '../../features/promotion/promotion-navigation'
 import { TabBar, useFoldedTabStrip } from './TabBar'
 import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
 import { WorkbenchContent } from './WorkbenchContent'
@@ -412,8 +412,7 @@ export function Workbench({
         | 'browser.newTab'
         | 'editor.newMarkdown'
         | 'workbench.newTab'
-        | 'terminal.newTab'
-        | 'desktop.newTab',
+        | 'terminal.newTab',
     ): Promise<void> => {
       const result = await executeCommand(commandId, { source: 'toolbar' })
       if (!result.ok) {
@@ -433,7 +432,6 @@ export function Workbench({
       onBrowseLocalFolder: () => void createTab('folder.browseLocal'),
       onNewDocument: () => void createTab('editor.newMarkdown'),
       onNewBrowser: () => void createTab('browser.newTab'),
-      onNewDesktop: () => void createTab('desktop.newTab'),
       onNewTerminal: () => void createTab('terminal.newTab'),
     }),
     [createTab],
@@ -623,6 +621,8 @@ export function Workbench({
         data-testid={`editor-group-${group.side}`}
         style={splitStyle}
         onPointerDownCapture={(event) => {
+          if (event.target instanceof Element && event.target.closest('.remote-desktop-launch'))
+            return
           if (
             event.target instanceof Element &&
             event.target.closest('[data-agent-action="captureActiveTab"]')
@@ -637,21 +637,14 @@ export function Workbench({
       >
         <TabBar
           tabBarRef={focused ? tabBarRef : otherTabBarRef}
-          desktopEntry={
-            tabScope !== undefined || (groups.split && group.side !== 'right')
-              ? null
-              : activeWorkspaceRef.kind === 'remote'
-                ? 'remote'
-                : supportsLocalCapture({ workspaceRef: activeWorkspaceRef, tabScope })
-                  ? 'local'
-                  : null
-          }
+          desktopEntry={resolveDesktopEntry(activeWorkspaceRef, tabScope)}
+          hideDesktop={groups.split && group.side !== 'right'}
           tabs={group.tabs}
           detachedTabs={group.side === 'left' ? detachedTabs : []}
           activeTabId={current?.id ?? null}
           onActivate={(id) => {
             activateTab(id)
-            revealAssetsChat(id)
+            revealPromotionChat(id)
           }}
           onClose={handleCloseTab}
           onReorder={handleReorder}

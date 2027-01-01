@@ -1,5 +1,7 @@
+import { projectChangeIpc } from '../../shared/ipc/project-change'
 import { cloudStorageIpc } from '../../shared/ipc/cloud-storage'
 import { modalIpc } from '../../shared/ipc/modal-compute'
+import { kaggleIpc } from '../../shared/ipc/kaggle-compute'
 import { colabIpc } from '../../shared/ipc/colab-compute'
 import { localBackendsIpc } from '../../shared/ipc/local-backends'
 import { voiceBarIpc } from '../../shared/voice-bar'
@@ -143,6 +145,14 @@ export const ipcInvokeContractInventory: readonly IpcInvokeContractInventory[] =
     definitions: modalIpc,
     handlerFiles: ['src/main/modal-compute/runtime.ts'],
     preloadFiles: ['src/preload/modal-api.ts'],
+  }),
+  ...expandInvokeGroup({
+    owner: 'KaggleCompute',
+    definitionFile: 'src/shared/ipc/kaggle-compute.ts',
+    definitionName: 'kaggleIpc',
+    definitions: kaggleIpc,
+    handlerFiles: ['src/main/kaggle-compute/runtime.ts'],
+    preloadFiles: ['src/preload/kaggle-api.ts'],
   }),
   ...expandInvokeGroup({
     owner: 'CloudStorage',
@@ -534,6 +544,14 @@ export const ipcInvokeContractInventory: readonly IpcInvokeContractInventory[] =
     definitions: botSupervisorIpc,
     handlerFiles: ['src/main/bot-supervisor/bot-supervisor-ipc.ts'],
     preloadFiles: ['src/preload/bot-supervisor-api.ts'],
+  }),
+  ...expandInvokeGroup({
+    owner: 'ProjectChangeSet',
+    definitionFile: 'src/shared/ipc/project-change.ts',
+    definitionName: 'projectChangeIpc',
+    definitions: projectChangeIpc,
+    handlerFiles: ['src/main/fs/project-change-ipc.ts'],
+    preloadFiles: ['src/preload/index.ts'],
   }),
   ...expandInvokeGroup({
     // ADR 0105 — local and remote ProjectRef, including the active workspace receipt for calls.

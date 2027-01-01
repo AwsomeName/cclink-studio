@@ -359,10 +359,12 @@ export class AgentRuntime {
       // 后端取消/终止后可能仍收到传输层尾部事件。没有活动 run 的事件没有状态所有权，
       // 不能以 runId=null 转给 renderer；否则兼容旧协议的 UI 会把已终止会话重新置为运行中。
       if (!runId) return
-      this.onEvent?.({ conversationId, runId, type, data })
+      const delivery = this.onEvent?.({ conversationId, runId, type, data })
       if ((type === 'complete' || type === 'error') && conversation.activeRunId === runId) {
         conversation.activeRunId = null
       }
+      // A post-result prediction must wait for async terminal handling (including worktree snapshots).
+      return delivery
     })
   }
 }

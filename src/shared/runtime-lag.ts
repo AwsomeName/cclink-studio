@@ -11,6 +11,13 @@ export const RUNTIME_LAG_WINDOW_MS = 10_000
 /** 保留最近 15 分钟。 */
 export const RUNTIME_LAG_MAX_WINDOWS = 90
 export const RUNTIME_LAG_MAX_TOP = 8
+/** 报告只逐行列出最近 5 分钟；更早的窗口仅保留卡顿的。采样本身仍保留 15 分钟。 */
+export const RUNTIME_LAG_REPORT_RECENT_MS = 5 * 60_000
+const REPORT_LAGGING_WINDOWS = 20
+const REPORT_SLOW_CALLS = 15
+const REPORT_PROCESS_WINDOWS = 5
+/** 低于该占用的子进程窗口对排查没有帮助。 */
+const REPORT_PROCESS_MIN_CPU = 1
 export const RUNTIME_LAG_MAX_WORK = 12
 export const RENDERER_WORK_STREAM_FLUSH = 'agent-stream:flush'
 export const RENDERER_WORK_CONVERSATION_SNAPSHOT = 'conversation-save:snapshot'
@@ -386,10 +393,29 @@ function formatProfiles(profiles: RuntimeLagMainProfile[]): string[] {
 
 function formatSlowCalls(calls: RuntimeLagSlowCall[]): string[] {
   if (calls.length === 0) return ['- 无']
-  return calls.map(
-    (call) =>
-      `- ${call.at} · ${call.kind} · ${call.channel} · 同步 ${ms(call.syncMs)}ms · 总 ${ms(call.totalMs)}ms`,
+  const shown = calls.slice(-REPORT_SLOW_CALLS)
+  return [
+    ...(shown.length < calls.length
+      ? [`- 仅列最近 ${shown.length} 条，另有更早 ${calls.length - shown.length} 条`]
+      : []),
+    ...shown.map(
+      (call) =>
+        `- ${call.at} · ${call.kind} · ${call.channel} · 同步 ${ms(call.syncMs)}ms · 总 ${ms(call.totalMs)}ms`,
+    ),
+  ]
+}
+
+/** 最近 5 分钟全部列出，更早的只留卡顿窗口；已结束的运行只列卡顿窗口。 */
+function reportWindows(run: RuntimeLagRun, onlyLagging: boolean): RuntimeLagWindow[] {
+  const since = onlyLagging
+    ? Infinity
+    : (run.windows.at(-1)?.start ?? 0) - RUNTIME_LAG_REPORT_RECENT_MS
+  const lagging = new Set(
+    run.windows
+      .filter((window) => window.start <= since && isRuntimeLagWindowLagging(window))
+      .slice(-REPORT_LAGGING_WINDOWS),
   )
+  return run.windows.filter((window) => window.start > since || lagging.has(window))
 }
 
 function formatTab(tab: LagTab, live?: LagTab[]) {
@@ -415,19 +441,23 @@ function formatTab(tab: LagTab, live?: LagTab[]) {
 }
 function formatProcesses(windows: RuntimeLagWindow[], live?: LagTab[]) {
   const ranked = windows
-    .filter((w) => w.processes?.length)
+    .filter((w) => w.processes?.length && (w.cpu.other ?? 0) >= REPORT_PROCESS_MIN_CPU)
     .sort((a, b) => (b.cpu.other ?? 0) - (a.cpu.other ?? 0) || b.start - a.start)
   if (!ranked.length)
     return [
       windows.some((w) => w.processes)
-        ? '- 无非零子进程占用'
+        ? `- 无占用 ${REPORT_PROCESS_MIN_CPU}% 以上的子进程`
         : '- 无明细（旧记录、采样基线或指标不可用）',
     ]
   const lines = [
     '- 按其他进程 CPU 降序，单核为 100%。B 为浏览器视图编号。文件和模型预览共用工作台进程。',
   ]
-  let budget = 12500
+  let budget = 4000
   for (const [index, w] of ranked.entries()) {
+    if (index >= REPORT_PROCESS_WINDOWS) {
+      lines.push('- 另有 ' + (ranked.length - index) + ' 个低占用窗口未展开')
+      break
+    }
     const block = ['- ' + time(w.start) + ' · 其他合计 ' + w.cpu.other + '%']
     for (const p of w.processes ?? []) {
       const targets =
@@ -464,15 +494,15 @@ function formatRun(
   onlyLagging: boolean,
   live?: LagTab[],
 ): string[] {
-  const windows = onlyLagging ? run.windows.filter(isRuntimeLagWindowLagging) : run.windows
+  const windows = reportWindows(run, onlyLagging)
   return [
     `### ${label}`,
     ...summarize(run),
     '',
-    onlyLagging ? '#### 卡顿窗口' : '#### 每 10 秒窗口（⚠ 为卡顿窗口）',
+    onlyLagging ? '#### 卡顿窗口' : '#### 每 10 秒窗口（最近 5 分钟，更早的只列卡顿窗口 ⚠）',
     ...(windows.length === 0
       ? ['- 无']
-      : [...WINDOW_TABLE_HEADER, ...windows.slice(-RUNTIME_LAG_MAX_WINDOWS).map(formatWindowRow)]),
+      : [...WINDOW_TABLE_HEADER, ...windows.map(formatWindowRow)]),
     '',
     '#### 子进程 CPU 明细（UTC）',
     ...formatProcesses(windows, live),
@@ -517,13 +547,13 @@ function formatRun(
     ...formatSlowCalls(run.slowCalls),
     '',
     '#### 主进程 IPC 调用排行（本次运行累计，按同步耗时）',
-    ...formatInvokeTotals(run.totals.invokes, onlyLagging ? 10 : 15),
+    ...formatInvokeTotals(run.totals.invokes, onlyLagging ? 5 : 10),
     '',
     '#### 主进程推送到界面排行（累计）',
-    ...formatSendTotals(run.totals.sends, onlyLagging ? 10 : 15),
+    ...formatSendTotals(run.totals.sends, onlyLagging ? 5 : 10),
     '',
     '#### 界面长帧脚本排行（累计）',
-    ...formatScriptTotals(run.totals.scripts, onlyLagging ? 10 : 15),
+    ...formatScriptTotals(run.totals.scripts, onlyLagging ? 5 : 10),
     '',
     '#### 界面主要工作量（累计，含不足 50ms 的短任务）',
     ...formatWorkTotals(run.totals.work, RUNTIME_LAG_MAX_WORK),
@@ -532,7 +562,7 @@ function formatRun(
 
 export function formatRuntimeLagReport(report: RuntimeLagReport): string {
   return [
-    '- 说明：每 10 秒一个窗口，保留最近 15 分钟；CPU 为单核百分比（多核可超过 100）；主循环延迟反映主进程能否及时处理 IPC 与界面请求。',
+    '- 说明：每 10 秒一个窗口，采样保留最近 15 分钟，汇总按全部窗口计算；CPU 为单核百分比（多核可超过 100）；主循环延迟反映主进程能否及时处理 IPC 与界面请求。',
     '',
     ...formatRun('本次运行', report.current, false, report.liveTabs),
     '',

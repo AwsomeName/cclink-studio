@@ -1,3 +1,4 @@
+import type { ProjectFileCode as BridgeCode } from '../project-file-error'
 import { z } from 'zod'
 import { isCapabilityDataPath, isCapabilityDataPattern } from './capability-schema'
 
@@ -64,26 +65,8 @@ export const selectionSchema = z.strictObject({
   summary: z.string().max(4000).optional(),
 })
 
-export const errorMessages = {
-  'read-only': '远程项目暂不支持写入',
-  invalid: '参数无效',
-  denied: '访问被拒绝',
-  'not-found': '文件不存在',
-  conflict: '文件已变化，请重新读取',
-  'too-large': '超过大小限制',
-  'rate-limited': '调用过于频繁',
-  stale: '视图已失效',
-  unavailable: '服务暂不可用',
-}
-export type BridgeCode = keyof typeof errorMessages
-export class CapabilityError extends Error {
-  constructor(
-    readonly code: BridgeCode,
-    message: string = errorMessages[code],
-  ) {
-    super(message)
-  }
-}
+export { ProjectFileError as CapabilityError, errorMessages } from '../project-file-error'
+export type { BridgeCode }
 export type BridgeResponse<T = unknown> =
   | { ok: true; value: T }
   | { ok: false; code: BridgeCode; message: string }

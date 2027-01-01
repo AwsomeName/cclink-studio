@@ -23,6 +23,9 @@ describe('next prompt boundaries', () => {
     for (const patch of [
       { requestId: 'bad' },
       { runtime: 'codex' },
+      { expectedRuntime: 'opencode' },
+      { modelId: '../invalid' },
+      { modelId: 'a'.repeat(129) },
       { recentTurns: [] },
       { recentTurns: [{ ...turn, role: 'user' }] },
       { recentTurns: [turn, { ...turn, role: 'tool' }] },

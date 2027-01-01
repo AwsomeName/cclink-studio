@@ -40,6 +40,8 @@ const mockState = vi.hoisted(() => ({
     refresh: vi.fn(async () => {}),
     openOperationDialog: vi.fn(),
   },
+  openBindingSettings: vi.fn(),
+  openDiarySync: vi.fn(),
   openSettings: vi.fn(),
   openBrowser: vi.fn(async () => ({})),
   clone: vi.fn(),
@@ -110,6 +112,10 @@ vi.mock('../personal-app/ProjectAppControls', () => ({
   ProjectAppControls: () => <div data-testid="project-app-controls">项目应用占位</div>,
 }))
 
+vi.mock('../company-workspace/CompanyGit', () => ({
+  openBindingSettings: mockState.openBindingSettings,
+}))
+vi.mock('./open-diary-sync', () => ({ openDiarySync: mockState.openDiarySync }))
 vi.mock('../project-sync/ProjectSyncCard', () => ({
   useProjectSyncPath: () =>
     mockState.workspace.activeWorkspaceRef.kind === 'local'
@@ -136,7 +142,9 @@ vi.mock('../techdaily/TechDailySettingsSection', () => ({
 }))
 
 vi.mock('./personal-diary-navigation', () => ({
-  useDiaryNavigation: { getState: () => ({ showHome: mockState.showHome }) },
+  useDiaryNavigation: {
+    getState: () => ({ showHome: mockState.showHome, setPage: mockState.setPage }),
+  },
 }))
 
 describe('WorkspaceSettingsForm', () => {
@@ -182,6 +190,8 @@ describe('WorkspaceSettingsForm', () => {
     saveSettings.mockReset()
     mockState.workspace.generation = 1
     mockState.workspace.committing = false
+    mockState.openBindingSettings.mockReset()
+    mockState.openDiarySync.mockReset()
     mockState.setPage.mockReset()
     mockState.openSettings.mockReset()
     mockState.clone.mockReset()
@@ -232,19 +242,39 @@ describe('WorkspaceSettingsForm', () => {
     expect(mockState.workspace.refreshRemoteStatus).toHaveBeenCalledTimes(1)
   })
 
-  it('shows the GitHub address of the local project and never one from another project', async () => {
-    local()
-    mockState.git.workspacePath = '/demo'
-    mockState.git.snapshot = { availability: 'available', githubRepository: 'org/demo' }
+  const card = (label: string) => node.querySelector(`section[aria-label="${label}"]`)!
+
+  it.each(['general', 'company'] as const)(
+    'keeps GitHub out of basic info and the binding action out of ordinary %s projects',
+    async (type) => {
+      local()
+      mockState.workspace.settingsSnapshot!.settings.type = type
+      mockState.git.workspacePath = '/demo'
+      mockState.git.snapshot = { availability: 'available', githubRepository: 'org/demo' }
+      await render()
+      expect(card('项目基本信息').textContent).not.toContain('GitHub')
+      expect(card('本地目录').textContent).toContain('/demo')
+      expect(button('更改本地目录…')).toBeUndefined()
+      await selectType('diary')
+      expect(card('远程与同步').textContent).toBe('sync:/demo')
+      await click('保存项目设置')
+      await render()
+      expect(button('打开同步页')).toBeDefined()
+      expect(node.querySelector('[data-testid="project-sync-settings"]')).toBeNull()
+    },
+  )
+
+  it('opens the existing company binding dialog only for the current generation', async () => {
+    local('/spaces/company')
+    mockState.workspace.settingsSnapshot!.settings.type = 'company'
     await render()
-    expect(button('https://github.com/org/demo')).toBeTruthy()
-    mockState.git.snapshot = { availability: 'available', githubRepository: null }
-    await render()
-    expect(node.textContent).toContain('未关联 GitHub 仓库')
-    mockState.git.snapshot = { availability: 'available', githubRepository: 'org/other' }
-    mockState.git.workspacePath = '/work/other'
-    await render()
-    expect(node.textContent).not.toContain('org/other')
+    expect(card('本地目录').contains(button('更改本地目录…'))).toBe(true)
+    await click('更改本地目录…')
+    expect(mockState.openBindingSettings).toHaveBeenCalledOnce()
+    mockState.workspace.generation++
+    await click('更改本地目录…')
+    expect(mockState.openBindingSettings).toHaveBeenCalledOnce()
+    expect(saveSettings).not.toHaveBeenCalled()
   })
 
   it('renders read-only project info and capability boundaries for CodexHost remote projects', async () => {
@@ -413,7 +443,11 @@ describe('WorkspaceSettingsForm', () => {
 
     mockState.git.workspacePath = '/work/demo'
     const html = node.innerHTML
-    expect(html.indexOf('项目基本信息')).toBeLessThan(html.indexOf('project-sync-settings'))
+    const cards = [...node.querySelectorAll('.workspace-settings-form > section')].map((el) =>
+      el.getAttribute('aria-label'),
+    )
+    expect(cards.slice(0, 3)).toEqual(['项目基本信息', '本地目录', '远程与同步'])
+    expect(card('远程与同步').querySelector('[data-testid="project-sync-settings"]')).not.toBeNull()
     expect(html.indexOf('project-sync-settings')).toBeLessThan(html.indexOf('project-app-controls'))
     expect(node.textContent).toContain('reminders:/work/demo:true')
 
@@ -450,6 +484,18 @@ describe('WorkspaceSettingsForm', () => {
     await act(async () => root.render(<WorkspaceSettingsForm />))
     expect(node.textContent).not.toContain('同步设置 ›')
     expect(node.textContent).toContain('科技日报')
+    expect(node.textContent?.match(/从历史导入…/g)).toHaveLength(1)
+    expect(card('本地目录').contains(button('从历史导入…'))).toBe(true)
+    expect(card('本地目录').textContent).toContain('/spaces/personal')
+    await click('从历史导入…')
+    expect(mockState.setPage).toHaveBeenCalledExactlyOnceWith('导入历史')
+    expect(mockState.showWorkspaceHome).toHaveBeenCalledWith(mockState.workspace.activeWorkspaceRef)
+    expect(card('远程与同步').contains(button('打开同步页'))).toBe(true)
+    expect(node.querySelector('[data-testid="project-sync-settings"]')).toBeNull()
+    await click('打开同步页')
+    expect(mockState.openDiarySync).toHaveBeenCalledExactlyOnceWith(
+      mockState.workspace.activeWorkspaceRef,
+    )
   })
 
   it.each(['hosts', 'hub', 'settings'])(
@@ -525,6 +571,26 @@ describe('WorkspaceSettingsForm', () => {
     expect(node.textContent).toContain('重新读取')
   })
 
+  it('ignores late Finder failures after a newer reveal or generation', async () => {
+    local()
+    await render()
+    let reject!: (e: Error) => void
+    const pending = () =>
+      new Promise<void>((_, fail) => {
+        reject = fail
+      })
+    revealPath.mockImplementationOnce(pending)
+    await click('在访达中显示')
+    await click('在文件夹中显示')
+    await act(async () => reject(Error('过期反馈')))
+    expect(node.textContent).not.toContain('过期反馈')
+    revealPath.mockImplementationOnce(pending)
+    await click('在文件夹中显示')
+    mockState.workspace.generation++
+    await act(async () => reject(Error('旧项目错误')))
+    expect(node.textContent).not.toContain('旧项目错误')
+  })
+
   it('uses the shared config path at filesystem root and surfaces Finder errors', async () => {
     local('/')
     await render()
@@ -534,9 +600,13 @@ describe('WorkspaceSettingsForm', () => {
       workspacePath: '/',
       targetPath: '/.cclink-studio/workspace-settings.json',
     })
-    expect(node.textContent).toContain('权限不足')
+    expect(card('项目基本信息').textContent).toContain('权限不足')
+    revealPath.mockRejectedValueOnce(Error('目录不可用'))
     await act(async () => button('在访达中显示').click())
     expect(node.textContent).not.toContain('权限不足')
+    expect(card('本地目录').querySelector('[role=alert]')?.textContent).toContain('目录不可用')
+    await click('在文件夹中显示')
+    expect(node.textContent).not.toContain('目录不可用')
     mockState.workspace.settingsSnapshot!.status = 'missing'
     await render()
     expect(button('在文件夹中显示').disabled).toBe(true)

@@ -451,35 +451,31 @@ const searchFor = (value: string) =>
     input.dispatchEvent(new Event('input', { bubbles: true }))
   })
 
-function foldPath() {
-  act(() => {
-    const { setExpanded } = useSessionGroupExpansion.getState()
-    setExpanded('one', false)
-    setExpanded('task', false)
-  })
+const pathState = (workspace: WorkspaceRef, open: boolean) => ({
+  [sessionPinKey(workspace, 'one')]: open,
+  [sessionPinKey(workspace, 'task')]: open,
+})
+
+function foldPath(workspace: WorkspaceRef) {
+  act(() => useSessionGroupExpansion.setState({ expanded: pathState(workspace, false) }))
 }
 
 it.each(['dock', 'right'])(
-  'reveals new and repeated deep selections after clearing %s search',
+  'preserves manual folds after opening new and repeated hits in %s search',
   async (surface) => {
     const store = mountNestedDock()
     if (surface === 'right')
       act(() => root.render(<CodexHostSessionsList workspaceRef={hostWorkspace} />))
+    foldPath(hostWorkspace)
     for (const id of ['deep', 'fourth', 'fourth']) {
-      foldPath()
       if (surface === 'dock') await click('[aria-label="搜索项目会话"]')
       searchFor(id === 'deep' ? '孙任务' : '第四层')
       await click(`[data-conversation-id="${id}"]`)
       expect(store.getState().workspaces[key].selectedSessionId).toBe(id)
       if (surface === 'dock') await click('[aria-label="退出搜索"]')
       else searchFor('')
-      expect(bySelector(`.depth-2 [data-conversation-id="${id}"]`)).toBeTruthy()
-      expect(useSessionGroupExpansion.getState().expanded).toMatchObject({ one: true, task: true })
-      await click('.session-node-branch .session-group-caret')
-      act(() => store.setState({ activities: {} }))
-      expect(bySelector('.depth-2')).toBeNull()
-      await click('.session-group-caret')
       expect(bySelector('.depth-1')).toBeNull()
+      expect(useSessionGroupExpansion.getState().expanded).toEqual(pathState(hostWorkspace, false))
     }
   },
 )
@@ -502,7 +498,7 @@ function mountLocalHarnesses() {
       delegationParentId: 'one',
     })),
   )
-  useSessionGroupExpansion.getState().setExpanded('one', true)
+  useSessionGroupExpansion.getState().setExpanded(sessionPinKey(localWorkspace, 'one'), true)
   act(() =>
     root.render(
       <>
@@ -546,9 +542,7 @@ it.each(['dark', 'light'])(
       }
       act(() => {
         mountNestedDock()
-        const { setExpanded } = useSessionGroupExpansion.getState()
-        setExpanded('one', true)
-        setExpanded('task', true)
+        useSessionGroupExpansion.setState({ expanded: pathState(hostWorkspace, true) })
       })
       act(() =>
         root.render(
@@ -581,7 +575,7 @@ it.each(['dark', 'light'])(
 )
 
 it.each(['dock', 'right'])(
-  'reveals local tab ancestors in the %s only when selection changes',
+  'keeps local ancestors folded in the %s when switching tabs',
   (surface) => {
     seedLocal(
       { id: 'one', runtimeBinding: handoffBinding('codex') },
@@ -591,7 +585,6 @@ it.each(['dock', 'right'])(
     useAgentStore.setState({ activeConversationId: 'one' })
     if (surface === 'dock') mount(localWorkspace)
     else act(() => root.render(<LocalSessionsList workspaceRef={localWorkspace} />))
-    foldPath()
     const tab = {
       id: 'tab',
       type: 'conversation',
@@ -613,14 +606,14 @@ it.each(['dock', 'right'])(
     expect(bySelector('.depth-1')).toBeNull()
     const select = (activeTabId: string | null) => act(() => useTabStore.setState({ activeTabId }))
     select('tab')
-    expect(bySelector('.depth-2 [data-conversation-id="deep"]')).toBeTruthy()
-    expect(useAgentStore.getState().activeConversationId).toBe('one')
-    foldPath()
-    act(() => useAgentStore.setState({ pendingConfirmations: [] }))
     expect(bySelector('.depth-1')).toBeNull()
+    expect(useAgentStore.getState().activeConversationId).toBe('one')
+    expect(useSessionGroupExpansion.getState().expanded).toEqual({})
+    foldPath(localWorkspace)
     select(null)
     select('tab')
-    expect(bySelector('.depth-2 [data-conversation-id="deep"]')).toBeTruthy()
+    expect(bySelector('.depth-1')).toBeNull()
+    expect(useSessionGroupExpansion.getState().expanded).toEqual(pathState(localWorkspace, false))
   },
 )
 
@@ -688,15 +681,24 @@ it('keeps the AI in the footer, the preview for content and the details availabl
 })
 
 it.each(['dock', 'right'])(
-  'reveals external selections and bound workbench tabs in the %s only on a change, without changing side selection',
-  (surface) => {
+  'keeps default and manual folds in the %s across external selection and tab changes',
+  async (surface) => {
     const store = mountNestedDock()
     if (surface === 'right')
       act(() => root.render(<CodexHostSessionsList workspaceRef={hostWorkspace} />))
-    foldPath()
     act(() => store.getState().select(hostWorkspace, 'deep'))
-    expect(bySelector('.depth-2')).toBeTruthy()
-    foldPath()
+    expect(bySelector('.depth-1')).toBeNull()
+    expect(useSessionGroupExpansion.getState().expanded).toEqual({})
+    await click('.session-group-caret')
+    expect(bySelector('.depth-2')).toBeNull()
+    await click('.session-node-branch .session-group-summary')
+    await click('.session-node-branch .session-group-caret')
+    act(() => store.getState().select(hostWorkspace, 'fourth'))
+    expect(bySelector('.depth-1')).toBeTruthy()
+    expect(bySelector('.depth-2')).toBeNull()
+    await click('.session-group-caret')
+    act(() => store.getState().select(hostWorkspace, 'deep'))
+    expect(bySelector('.depth-1')).toBeNull()
     const tab = {
       id: 'tab',
       type: 'remote-conversation' as const,
@@ -713,19 +715,40 @@ it.each(['dock', 'right'])(
     )
     expect(bySelector('.depth-1')).toBeNull()
     act(() => useTabStore.setState({ tabs: [tab] }))
-    expect(bySelector('.depth-2')).toBeTruthy()
-    expect(store.getState().workspaces[key].selectedSessionId).toBe('deep')
-    foldPath()
-    act(() => store.setState({ activities: {} }))
     expect(bySelector('.depth-1')).toBeNull()
+    expect(store.getState().workspaces[key].selectedSessionId).toBe('deep')
     act(() => useTabStore.setState({ activeTabId: null }))
     act(() => useTabStore.setState({ activeTabId: 'tab' }))
-    expect(bySelector('.depth-2')).toBeTruthy()
+    expect(bySelector('.depth-1')).toBeNull()
+    expect(useSessionGroupExpansion.getState().expanded).toEqual(pathState(hostWorkspace, false))
   },
 )
 
+it('isolates matching ids across workspaces and restores both levels on remount', async () => {
+  mountNestedDock()
+  await click('.session-group-summary')
+  await click('.session-node-branch .session-group-summary')
+  expect(bySelector('.depth-2')).toBeTruthy()
+  act(() => root.render(null))
+  seedLocal(
+    { id: 'one', runtimeBinding: handoffBinding('codex') },
+    { id: 'task', delegationParentId: 'one', runtimeBinding: handoffBinding('agy') },
+    { id: 'deep', delegationParentId: 'task', runtimeBinding: handoffBinding('codex') },
+  )
+  mount(localWorkspace)
+  expect(bySelector('.depth-1')).toBeNull()
+  await click('.session-group-caret')
+  expect(bySelector('.depth-2')).toBeNull()
+  await click('.session-group-caret')
+  act(() => root.render(null))
+  mount(hostWorkspace)
+  expect(bySelector('.depth-2 [data-conversation-id="deep"]')).toBeTruthy()
+})
+
 it('shares original handoff keys across both lists while opening the latest segment', async () => {
   const store = mountNestedDock()
+  await click('.session-group-caret')
+  await click('.session-node-branch .session-group-caret')
   const entry = store.getState().workspaces[key]!
   const originals = entry.data!.sessions.filter((row) => ['one', 'task', 'deep'].includes(row.id))
   const continuations = originals.map((item) => ({
@@ -748,10 +771,13 @@ it('shares original handoff keys across both lists while opening the latest segm
     ]
     store.setState({ workspaces: { [key]: { ...entry, data: { ...entry.data!, sessions } } } })
   })
-  foldPath()
+  expect(bySelector('.depth-2 [data-conversation-id="deep-now"]')).toBeTruthy()
+  await click('.session-group-caret')
   act(() => store.getState().select(hostWorkspace, 'deep'))
+  expect(bySelector('.depth-1')).toBeNull()
+  await click('.session-group-summary')
   expect(bySelector('[data-conversation-id="deep-now"]').getAttribute('aria-current')).toBe('true')
-  expect(useSessionGroupExpansion.getState().expanded).toMatchObject({ one: true, task: true })
+  expect(useSessionGroupExpansion.getState().expanded).toEqual(pathState(hostWorkspace, true))
   await click('.session-node-branch .session-group-caret')
   act(() => root.render(<CodexHostSessionsList workspaceRef={hostWorkspace} />))
   expect(bySelector('.depth-2')).toBeNull()
@@ -759,12 +785,33 @@ it('shares original handoff keys across both lists while opening the latest segm
   await click('.session-node-branch .session-group-summary')
   await click('[data-conversation-id="deep-now"]')
   expect(store.getState().workspaces[key].selectedSessionId).toBe('deep-now')
-  expect(useSessionGroupExpansion.getState().expanded['task-now']).toBeUndefined()
+  expect(useSessionGroupExpansion.getState().expanded).toEqual(pathState(hostWorkspace, true))
+})
+
+it('counts each hidden descendant once and keeps the highest priority badge on each level', async () => {
+  const store = mountNestedDock()
+  const running = { state: 'running' as const, turnId: 't', waiting: false, preview: '' }
+  act(() =>
+    store.setState({
+      activities: {
+        task: running,
+        deep: { ...running, state: 'completed' },
+        fourth: { ...running, state: 'waiting-approval', waiting: true },
+        leaf: running,
+      },
+    }),
+  )
+  const summary = () => bySelector('.session-group-summary')
+  expect(summary().textContent).toBe('1 待确认')
+  expect(summary().title).toContain('共 4 个派生子任务 · 1 待确认 · 2 运行中 · 1 未读')
+  await click('.session-group-summary')
+  expect(summary().textContent).toBe('1 待确认')
+  expect(summary().title).toContain('共 2 个派生子任务 · 1 待确认 · 1 未读')
 })
 
 it('forces only matching descendants open and restores the original folds on clearing search', async () => {
   const store = mountNestedDock()
-  foldPath()
+  foldPath(hostWorkspace)
   act(() =>
     store.setState({
       activities: {
@@ -786,12 +833,53 @@ it('forces only matching descendants open and restores the original folds on cle
   searchFor('第四层')
   expect(host.querySelectorAll('.session-group-caret:disabled')).toHaveLength(2)
   expect(bySelector('.depth-2 .session-via-tag').textContent).toBe('↳ L3')
+  await click('.session-node-branch .session-group-caret')
+  expect(useSessionGroupExpansion.getState().expanded).toEqual(pathState(hostWorkspace, false))
   await click('[aria-label="退出搜索"]')
   expect(bySelector('.depth-1')).toBeNull()
-  expect(useSessionGroupExpansion.getState().expanded).toMatchObject({ one: false, task: false })
+  expect(useSessionGroupExpansion.getState().expanded).toEqual(pathState(hostWorkspace, false))
 })
 
-it('keeps auto-opened tasks in place when a run ends or the connection is rechecked', async () => {
+it('keeps newly delegated and pinned tasks folded in both lists until manually expanded', async () => {
+  seedLocal(
+    { id: 'one', runtimeBinding: handoffBinding('codex') },
+    { id: 'task', runtimeBinding: handoffBinding('agy') },
+    { id: 'deep', runtimeBinding: handoffBinding('claude-local'), loading: true },
+  )
+  mount(localWorkspace, <LocalSessionsList workspaceRef={localWorkspace} />)
+  act(() => {
+    const agent = useAgentStore.getState()
+    agent.projectDelegation('task', 'one')
+    agent.projectDelegation('deep', 'task')
+  })
+  const summaries = () =>
+    Array.from(host.querySelectorAll('.session-group-summary'), (button) => button.textContent)
+  expect(summaries()).toEqual(['1 运行中', '1 运行中'])
+  act(() => {
+    useAgentStore.setState((state) => ({
+      conversations: {
+        ...state.conversations,
+        deep: { ...state.conversations.deep, loading: false },
+      },
+    }))
+    useUIStore.getState().setSessionPin(sessionPinKey(localWorkspace, 'deep'), 1)
+  })
+  expect(layout()).toEqual(['置顶1', 'one'])
+  expect(summaries()).toEqual(['2 派生', '2 派生'])
+  expect(useSessionGroupExpansion.getState().expanded).toEqual({})
+  await click('.project-sessions-dock .session-group-summary')
+  expect(summaries()).toEqual(['1 派生', '1 派生'])
+  await click('.session-list-parent .session-group-summary')
+  expect(host.querySelectorAll('.depth-2')).toHaveLength(2)
+  act(() => useUIStore.getState().setSessionPin(sessionPinKey(localWorkspace, 'deep'), null))
+  expect(host.querySelectorAll('.depth-2')).toHaveLength(2)
+  await click('.project-sessions-dock .session-group-caret')
+  expect(host.querySelectorAll('.depth-1')).toHaveLength(0)
+  await click('.session-list-parent .session-group-caret')
+  expect(host.querySelectorAll('.depth-2')).toHaveLength(2)
+})
+
+it('preserves manual expansion through run and connection changes and shows folded badges', async () => {
   const store = mountNestedDock()
   const machine = hostWorkspace.endpointId
   const run = (state: 'running' | 'completed') =>
@@ -806,6 +894,13 @@ it('keeps auto-opened tasks in place when a run ends or the connection is rechec
   const running = () => host.querySelectorAll('.depth-1 .dock-track.running').length
   link('online')
   expect(host.querySelector('.depth-1')).toBeNull()
+  run('running')
+  expect(task()).toBeNull()
+  expect(bySelector('.session-group-summary.running').textContent).toBe('1 运行中')
+  run('completed')
+  expect(bySelector('.session-group-summary.completed').textContent).toBe('1 未读')
+  expect(useSessionGroupExpansion.getState().expanded).toEqual({})
+  await click('.session-group-summary')
   run('running')
   expect(task()).toBeTruthy()
   link('checking')
@@ -1080,6 +1175,13 @@ it('hangs delegated sessions below their parent in the dock and the right-hand l
   // Folded or not, an approval below is never missed.
   const wait = { state: 'waiting-approval' as const, turnId: 't', waiting: true, preview: '' }
   act(() => store.setState({ activities: { deep: wait } }))
+  expect(titles()).toHaveLength(2)
+  expect(bySelector('.session-group-summary.waiting').textContent).toBe('1 待确认')
+  await click('.session-group-summary')
+  expect(bySelector('.session-node-branch .session-group-summary.waiting').textContent).toBe(
+    '1 待确认',
+  )
+  await click('.session-node-branch .session-group-summary')
   expect(titles()).toHaveLength(6)
   const nested = '.depth-1 > .session-node-branch > .depth-2'
   expect(bySelector('.depth-1 > .session-node-leaf .dock-session-title').textContent).toBe(
@@ -1140,6 +1242,9 @@ it('hangs delegated sessions below their parent in the dock and the right-hand l
       row.getAttribute('data-conversation-id'),
     ),
   ).toEqual(['one', 'task', 'fourth'])
+  act(() => useUIStore.getState().setSessionActivityFilter(null))
+  expect(bySelector('.depth-1')).toBeNull()
+  expect(useSessionGroupExpansion.getState().expanded).toEqual(pathState(hostWorkspace, false))
 })
 
 it('shows no activity on an archived session', async () => {
@@ -1697,7 +1802,7 @@ function mountWorktrees(remote: boolean) {
     )
   }
   useWorkspaceStore.getState().commitActiveWorkspace(workspace)
-  useSessionGroupExpansion.setState({ expanded: { one: true, task: true } })
+  useSessionGroupExpansion.setState({ expanded: pathState(workspace, true) })
   act(() =>
     root.render(
       <>
@@ -1890,7 +1995,7 @@ it.each(['thread', 'codexhost-thread'] as const)(
       )
       useAgentStore.setState({ activeConversationId: 'one' })
     }
-    useSessionGroupExpansion.setState({ expanded: { one: true } })
+    useSessionGroupExpansion.setState({ expanded: { [sessionPinKey(workspace, 'one')]: true } })
     const check = (independent: boolean) => {
       expect(bySelector('.dock-heading span').textContent).toBe(independent ? '2' : '1')
       for (const selector of [left, right]) {
@@ -1965,6 +2070,15 @@ it.each(['thread', 'codexhost-thread'] as const)(
       await more()
       await command('restore')
       check(false)
+      await click('.project-sessions-dock .session-group-caret')
+      await click('.session-relation-action')
+      check(true)
+      await more()
+      await command('put-back')
+      expect(bySelector(left)).toBeNull()
+      expect(bySelector(right)).toBeNull()
+      const parent = bySelector('.dock-session-open[data-conversation-id="one"]')
+      await vi.waitFor(() => expect(document.activeElement === parent).toBe(true))
     } finally {
       HTMLElement.prototype.scrollIntoView = previous
     }

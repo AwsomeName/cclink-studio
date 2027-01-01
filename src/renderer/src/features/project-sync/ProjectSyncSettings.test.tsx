@@ -22,25 +22,45 @@ vi.mock('../../stores/workspace-store', () => ({
     target.ref.path === currentPath && target.generation === generation,
   useWorkspaceStore: (select: (s: unknown) => unknown) => select({ generation }),
 }))
-vi.mock('../../stores/git-store', () => ({
-  useGitStore: (select: (s: unknown) => unknown) =>
-    select({
-      workspacePath: '/example',
-      snapshot: { availability: 'available', branch: 'main', changes: [] },
-    }),
+const gitStore = {
+  workspacePath: path,
+  remoteRef: null as unknown,
+  snapshot: {
+    workspacePath: path,
+    availability: 'available',
+    branch: 'main',
+    changes: [],
+    githubRepository: null as string | null | undefined,
+  },
+}
+const { openBrowser, copyDiagnostic, copyText } = vi.hoisted(() => ({
+  openBrowser: vi.fn(async () => ({})),
+  copyDiagnostic: vi.fn(),
+  copyText: vi.fn(),
 }))
+vi.mock('../../stores/git-store', () => ({
+  useGitStore: (select: (s: unknown) => unknown) => select(gitStore),
+}))
+vi.mock('../web-resources/open-default-browser-tab', () => ({ openDefaultBrowserTab: openBrowser }))
+vi.mock('../../components/common/Toast', () => ({
+  useToastStore: { getState: () => ({ show: vi.fn() }) },
+}))
+vi.mock('../../utils/clipboard', () => ({ copyTextToClipboard: copyText }))
 vi.mock('../workspace-open/workspace-home-navigation', () => ({}))
 vi.mock('../workspace-open/open-diary-sync', () => ({}))
-vi.mock('../workspace-open/project-tools', () => ({}))
-vi.mock('../diagnostics/git-sync-diagnostic-report', () => ({}))
+vi.mock('../workspace-open/project-tools', () => ({ currentLocalRoot: () => currentPath }))
+vi.mock('../diagnostics/git-sync-diagnostic-report', () => ({
+  copyGitSyncDiagnostic: copyDiagnostic,
+}))
 vi.mock('../workspace-open/diary-sync-state', () => ({}))
 vi.mock('../../stores/tab-store', () => ({
+  currentTabWorkspace: () => 'target',
   useTabStore: { getState: () => ({ tabs: [], openTab }) },
 }))
 vi.mock('../../stores/fs-store', () => ({}))
 vi.mock('../../stores/app-page-store', () => ({ useAppPageStore: () => 'settings' }))
-vi.mock('./SyncRepository', () => ({
-  CopyRepository: () => <button>复制地址</button>,
+vi.mock('./SyncRepository', async (load) => ({
+  ...(await load<typeof import('./SyncRepository')>()),
   SyncRepositoryReview: () => <div>核对地址</div>,
 }))
 
@@ -52,6 +72,13 @@ beforeEach(() => {
   vi.stubGlobal('React', React)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   events.mockReset()
+  gitStore.workspacePath = path
+  gitStore.remoteRef = null
+  gitStore.snapshot.workspacePath = path
+  gitStore.snapshot.githubRepository = null
+  openBrowser.mockClear()
+  copyText.mockClear()
+  copyDiagnostic.mockClear()
   generation = 5
   currentPath = path
   useProjectSyncFocus.setState({ request: 0 })
@@ -60,6 +87,7 @@ beforeEach(() => {
     workspaceState: { get: async () => ({ sections: {} }) },
     git: {
       listSyncEvents: events,
+      getSnapshot: async () => ({ ...gitStore.snapshot, githubRepository: null }),
       previewProjectSync: async () => ({ workspacePath: path, gitManaged: true }),
       getSyncPrefs: async () => DEFAULT_GIT_SYNC_PREFS,
       setSyncPrefs: save,
@@ -186,8 +214,176 @@ function fixture(project: string) {
       root.render(<ProjectSyncSettings path={project} />)
     })
   }
-  return { render, transfer, setSection, preview, previewProjectSync }
+  return { render, transfer, setSection, preview, previewProjectSync, get }
 }
+
+it('opens only the current local Git repository and distinguishes missing and unreadable addresses', async () => {
+  gitStore.snapshot.githubRepository = 'org/demo'
+  await loadProjectSync(path)
+  const render = () => act(async () => root.render(<ProjectSyncSettings path={path} />))
+  await render()
+  expect(node.textContent).toContain('手动 Git 仓库')
+  await click('https://github.com/org/demo')
+  expect(openBrowser).toHaveBeenCalledWith(
+    'target',
+    expect.objectContaining({ initialUrl: 'https://github.com/org/demo' }),
+  )
+  gitStore.snapshot.githubRepository = null
+  await render()
+  expect(node.textContent).toContain('未关联 GitHub 仓库')
+  gitStore.snapshot.githubRepository = undefined
+  await render()
+  expect(node.textContent).toContain('未读取到 GitHub 地址')
+  gitStore.snapshot.githubRepository = 'org/other'
+  gitStore.workspacePath = '/other'
+  await render()
+  expect(node.textContent).not.toContain('org/other')
+  gitStore.workspacePath = path
+  gitStore.remoteRef = { kind: 'remote' }
+  await render()
+  expect(node.textContent).not.toContain('org/other')
+})
+
+it('ignores mismatched local snapshots and late fallback results after switching to remote', async () => {
+  gitStore.snapshot.workspacePath = '/previous'
+  gitStore.snapshot.githubRepository = 'org/previous'
+  let resolve!: (value: object) => void
+  const fallback = vi.fn().mockImplementation(
+    () =>
+      new Promise((done) => {
+        resolve = done
+      }),
+  )
+  window.cclinkStudio.git.getSnapshot = fallback
+  await loadProjectSync(path)
+  const render = () => act(async () => root.render(<ProjectSyncSettings path={path} />))
+  await render()
+  expect(node.textContent).not.toContain('org/previous')
+  expect(fallback).toHaveBeenCalledWith(path)
+  gitStore.remoteRef = { kind: 'remote' }
+  await render()
+  await act(async () =>
+    resolve({ ...gitStore.snapshot, workspacePath: path, githubRepository: 'org/late' }),
+  )
+  expect(node.textContent).not.toContain('org/late')
+  expect(button('打开 Git 面板').disabled).toBe(true)
+  gitStore.remoteRef = null
+  fallback.mockResolvedValueOnce({ ...gitStore.snapshot, githubRepository: 'org/wrong' })
+  await render()
+  expect(node.textContent).not.toContain('org/wrong')
+  expect(node.textContent).toContain('未能读取当前项目的 Git 状态')
+})
+
+it('refreshes a failed company preview after the first successful retry', async () => {
+  const { render, previewProjectSync, preview, transfer } = fixture('/repair')
+  previewProjectSync.mockResolvedValueOnce({ ...preview, companyIssue: '缺表' })
+  await render()
+  expect(node.textContent).toContain('缺表')
+  previewProjectSync.mockResolvedValue({ ...preview, company: [{ label: '客户与售后', count: 3 }] })
+  transfer.mockResolvedValueOnce({
+    success: true,
+    snapshot: { remoteUrl, checkedAt: new Date().toISOString() },
+  })
+  await click('立即同步')
+  expect(node.textContent).not.toContain('缺表')
+  expect(node.querySelector('.project-sync-company')?.textContent).toContain('客户与售后3')
+})
+
+it('keeps an inaccessible repository distinct from a public one and restores the current pause on a rejected switch', async () => {
+  const { render, transfer } = fixture('/visibility')
+  await render({ remoteUrl, checkedAt: new Date().toISOString() })
+  transfer.mockResolvedValueOnce({
+    success: false,
+    error: { code: 'INVALID_REPOSITORY', message: '无权访问' },
+  })
+  await click('立即同步')
+  expect(node.textContent).not.toContain('Visibility')
+  expect(node.querySelector('.project-sync-kv .workspace-settings-badge')).toBeNull()
+  transfer.mockResolvedValueOnce({
+    success: false,
+    error: { code: 'REPOSITORY_NOT_PRIVATE', message: '公开仓库' },
+  })
+  await click('重试同步')
+  await click('更换私有仓库地址…')
+  await input(node.querySelector<HTMLInputElement>('[aria-label="新的仓库地址"]')!, nextUrl)
+  transfer.mockResolvedValueOnce({
+    success: false,
+    error: { code: 'NETWORK_ERROR', message: '断网' },
+  })
+  await click('更换并同步')
+  expect(node.textContent).toContain('未更换：断网')
+  expect(button('已改回私有，重新检查')).toBeDefined()
+  expect(node.querySelector('.project-sync-kv .workspace-settings-badge')).toBeNull()
+})
+
+it('opens and copies the one configured repository and links to account settings', async () => {
+  const { render } = fixture('/repo')
+  await render({ remoteUrl, repository: 'old' })
+  expect(node.textContent?.split('github.com/example/old')).toHaveLength(2)
+  await click('https://github.com/example/old')
+  expect(openBrowser).toHaveBeenCalledExactlyOnceWith('target', {
+    initialUrl: 'https://github.com/example/old',
+    title: 'example/old · GitHub',
+  })
+  await click('复制地址')
+  expect(copyText).toHaveBeenCalledExactlyOnceWith(remoteUrl)
+  await click('检查账号')
+  expect(openTab).toHaveBeenCalledWith(
+    expect.objectContaining({ settingsSection: 'connections:github' }),
+  )
+})
+
+it('does not copy a cached address when reloading fails or a different generation takes over', async () => {
+  const { render, get, previewProjectSync, preview } = fixture('/copy-review')
+  await render()
+  get.mockRejectedValueOnce(Error('读取失败'))
+  await click('复制地址')
+  expect(copyText).not.toHaveBeenCalled()
+  expect(button('地址已变化，请重新核对')).toBeDefined()
+  previewProjectSync.mockImplementationOnce(async () => {
+    generation++
+    return preview
+  })
+  await click('地址已变化，请重新核对')
+  expect(copyText).not.toHaveBeenCalled()
+})
+
+it('warns about an incomplete first round and offers company diagnostics and retry', async () => {
+  const { render, transfer } = fixture('/company-error')
+  await render()
+  expect(node.textContent).toContain('仓库已保存，尚未完成首次同步')
+  const badge = node.querySelector('.workspace-settings-badge')!
+  expect(badge.classList.contains('ok')).toBe(false)
+  expect(badge.classList.contains('warn')).toBe(true)
+  transfer.mockResolvedValueOnce({
+    success: false,
+    error: { code: 'COMPANY_DATA_ERROR', message: 'no such table: customer_cases' },
+  })
+  await click('立即同步')
+  expect(node.querySelector('h4')!.textContent).toBe('公司数据异常')
+  expect(node.textContent).toContain('不需要更换仓库地址')
+  expect(node.textContent).not.toContain('Git 操作失败')
+  expect(button('重试同步').disabled).toBe(false)
+  await click('复制同步诊断')
+  expect(copyDiagnostic).toHaveBeenCalledExactlyOnceWith('/company-error')
+  transfer.mockResolvedValueOnce({
+    success: true,
+    snapshot: { remoteUrl, checkedAt: new Date().toISOString() },
+  })
+  await click('重试同步')
+  expect(node.querySelector('.workspace-settings-badge')?.textContent).toContain('已同步 ·')
+  expect(node.textContent).not.toContain('尚未完成首次同步')
+})
+
+it('keeps the company scope visible when counts fail', async () => {
+  const { render, preview, previewProjectSync } = fixture('/company-preview')
+  previewProjectSync.mockResolvedValue({ ...preview, companyIssue: '缺表' })
+  await render(null)
+  expect(node.querySelector('.project-sync-company')?.textContent).toContain('公司记录与账目')
+  expect(node.querySelector('.project-sync-company [role=alert]')?.textContent).toContain(
+    '公司数据异常，暂时无法统计：缺表',
+  )
+})
 
 it('keeps the anchor, core and stop prompt visible and preserves disclosure drafts', async () => {
   const { render, transfer, setSection } = fixture('/prompt')
@@ -319,8 +515,10 @@ it.each(['REPOSITORY_NOT_PRIVATE', 'AUTHENTICATION_FAILED', 'ACCOUNT_NOT_CONFIGU
     transfer.mockResolvedValueOnce({ success: false, error: { code, message: '同步出错' } })
     await click('立即同步')
     expect(node.querySelector('[role=alert]')!.closest('details')).toBeNull()
-    if (code === 'REPOSITORY_NOT_PRIVATE') expect(button('已改回私有，重新检查')).toBeDefined()
-    else {
+    if (code === 'REPOSITORY_NOT_PRIVATE') {
+      expect(button('已改回私有，重新检查')).toBeDefined()
+      expect(node.querySelector('.project-sync-kv .workspace-settings-badge')).toBeNull()
+    } else {
       await click('去设置')
       expect(openTab).toHaveBeenCalledWith(
         expect.objectContaining({ settingsSection: 'connections:github' }),

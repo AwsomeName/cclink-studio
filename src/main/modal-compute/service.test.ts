@@ -1,5 +1,7 @@
 import {
   mkdtemp,
+  copyFile,
+  chmod,
   realpath,
   rename,
   readFile,
@@ -331,4 +333,280 @@ it('warns about unverified storage but does not poll for a GPU which was never r
   )
   expect(count('clean')).toBe(0)
   expect(count('status')).toBe(0)
+})
+
+it('aggregates host jobs by verified owner and allows closed-project stop and cleanup only on the host', async () => {
+  const other = join(await realpath(base), 'other')
+  await mkdir(other)
+  await writeFile(join(other, 'hello.py'), 'print(1)')
+  await writeFile(join(other, 'input.txt'), 'test')
+  await service.stop()
+  let opened = true
+  service = new ModalComputeService(
+    join(base, 'state'),
+    () => {},
+    call,
+    () => opened,
+  )
+  await service.start()
+  const first = (await service.request(run, root)).snapshot.jobs[0]
+  const second = (await service.request({ ...run, workspaceId: other })).snapshot.jobs[0]
+  expect(first.workspaceId).toBeUndefined()
+  expect(
+    (await service.request({ action: 'snapshot' }, root)).snapshot.jobs.map((j) => j.id),
+  ).toEqual([first.id])
+  expect((await service.request({ action: 'stop', profile: 'team', id: second.id }, root)).ok).toBe(
+    false,
+  )
+  opened = false
+  const all = (await service.request({ action: 'refresh' })).snapshot
+  expect(all.jobs.map((j) => j.workspaceId)).toEqual([other, root])
+  const denied = await service.request(refresh, root)
+  expect(denied).toMatchObject({ ok: false, snapshot: { jobs: [] } })
+  expect((await service.request({ ...run, workspaceId: root, output: 'different' })).ok).toBe(false)
+  const target = { profile: 'team', id: second.id, accountRevision: all.accountRevision }
+  expect((await service.request({ action: 'stop', ...target })).ok).toBe(true)
+  expect((await service.request({ action: 'clean', ...target })).ok).toBe(true)
+  expect(count('clean')).toBe(1)
+  expect(count('stop')).toBe(1)
+  state.done = true
+  await service.tick()
+  const pending = { profile: 'team', id: first.id }
+  expect(await service.request({ action: 'fetch', ...pending })).toMatchObject({
+    ok: false,
+    error: expect.stringContaining('不会重跑 GPU'),
+  })
+  expect((await service.request({ action: 'clean', ...pending })).ok).toBe(false)
+  expect(count('fetch')).toBe(0)
+  opened = true
+  await rename(root, root + '-old')
+  await mkdir(root)
+  await writeFile(join(root, 'hello.py'), 'print(1)')
+  await writeFile(join(root, 'input.txt'), 'test')
+  expect((await service.request({ action: 'fetch', ...pending })).ok).toBe(false)
+  expect((await service.request({ ...run, workspaceId: root, sourceId: first.id })).ok).toBe(false)
+  expect(count('fetch')).toBe(0)
+  expect(count('run')).toBe(2)
+  state.owner = 'new'
+  expect((await service.request(refresh)).snapshot.jobs).toEqual([])
+})
+
+it('persists verified defaults and guardrails atomically, rechecks stale quotes and never follows a viewed profile', async () => {
+  const before = (await service.request({ action: 'refresh' })).snapshot
+  expect(before.profile).toBe('team')
+  const guardrail = { maxMinutes: 4, defaultBudgetUsd: 0.05, spendLimitConfirmed: true }
+  const [a, b] = await Promise.all([
+    service.request({ action: 'setDefault', profile: 'other' }),
+    service.request({
+      action: 'setGuardrail',
+      profile: 'team',
+      accountRevision: before.accountRevision,
+      guardrail,
+    }),
+  ])
+  expect(a.ok && b.ok).toBe(true)
+  const config = { defaultProfile: 'other', guardrail }
+  expect(JSON.parse(await readFile(join(base, 'state/config.json'), 'utf8'))).toMatchObject(config)
+  expect((await service.request(refresh)).snapshot.profile).toBe('team')
+  expect(await service.resolveProfile()).toBe('other')
+  await service.stop()
+  await create()
+  expect((await service.request({ action: 'refresh' }, root)).snapshot).toMatchObject({
+    config: { ...config, guardrail: { ...guardrail, spendLimitConfirmed: false } },
+    profile: 'other',
+  })
+  for (const input of [
+    run,
+    { ...run, expectedGuardrail: before.config.guardrail },
+    { ...run, gpu: 'A100-80GB' as const, minutes: 4 },
+    { ...run, minutes: 4, budgetUsd: 1 },
+  ])
+    expect((await service.request(input, root)).ok).toBe(false)
+  expect(count('run')).toBe(0)
+  expect((await service.request({ ...run, minutes: 4 }, root)).ok).toBe(true)
+  state.fail = 'probe'
+  expect((await service.request({ action: 'setDefault', profile: 'team' })).ok).toBe(false)
+  expect(await service.resolveProfile()).toBe('other')
+  expect(
+    modalRequest.safeParse({
+      action: 'setGuardrail',
+      profile: 'team',
+      guardrail: { ...guardrail, maxMinutes: 61 },
+    }).success,
+  ).toBe(false)
+})
+
+it('validates the CLI path before saving and passes the selected entry to every bridge operation', async () => {
+  const path = join(root, 'modal')
+  const interpreter = join(root, 'python')
+  for (const cliPath of ['modal', '/bin/sh', root, path, root + '/../project/modal', path + '\n']) {
+    expect((await service.request({ action: 'setCli', cliPath })).ok).toBe(false)
+  }
+  await writeFile(path, '#!/bin/sh\nexit 0', { mode: 0o755 })
+  expect((await service.request({ action: 'setCli', cliPath: path })).ok).toBe(false)
+  expect(count('profiles')).toBe(0)
+  await writeFile(path, '#!' + interpreter + '\nfrom modal.__main__ import main\n')
+  await symlink('/bin/sh', interpreter)
+  expect((await service.request({ action: 'setCli', cliPath: path })).ok).toBe(false)
+  await rm(interpreter)
+  await writeFile(interpreter, '#!/bin/sh\nexit 0', { mode: 0o755 })
+  expect((await service.request({ action: 'setCli', cliPath: path })).ok).toBe(false)
+  await rm(interpreter)
+  await copyFile('/bin/sh', interpreter)
+  expect((await service.request({ action: 'setCli', cliPath: path })).ok).toBe(false)
+  await rm(interpreter)
+  await symlink('/usr/bin/python3', interpreter)
+  await chmod(path, 0o777)
+  expect((await service.request({ action: 'setCli', cliPath: path })).ok).toBe(false)
+  await chmod(path, 0o755)
+  const bin = join(root, 'bin')
+  await mkdir(bin)
+  const link = join(bin, 'modal')
+  await symlink(path, link)
+  const selected = await service.request({ action: 'setCli', cliPath: link })
+  expect(selected.snapshot.config.cliPath).toBe(path)
+  await rm(link)
+  await symlink('/bin/sh', link)
+  expect((await service.request({ action: 'setCli', cliPath: link })).ok).toBe(false)
+  expect((await service.request(refresh)).snapshot.config.cliPath).toBe(path)
+  expect((await service.request({ action: 'setCli', cliPath: path })).ok).toBe(true)
+  const submitted = await service.request(run, root)
+  expect(submitted.snapshot.config.cliPath).toBeUndefined()
+  expect(submitted.ok).toBe(true)
+  expect(call.mock.calls.every((args) => args[2] === path)).toBe(true)
+  expect(
+    (await service.request({ action: 'setCli', cliPath: '/bin/sh' })).snapshot.config.cliPath,
+  ).toBe(path)
+  expect((await service.request({ action: 'setCli' })).snapshot.config.cliPath).toBeUndefined()
+})
+
+it('checks the original workspace origin on host fetch and rerun but not on a remote stop', async () => {
+  await service.stop()
+  let replaced = false
+  service = new ModalComputeService(
+    join(base, 'state'),
+    () => {},
+    call,
+    () => true,
+    undefined,
+    async () => {
+      if (replaced) throw Error('原项目来源已变化')
+    },
+  )
+  await service.start()
+  const a = (await service.request({ ...run, workspaceId: root })).snapshot.jobs[0]
+  const b = (await service.request({ ...run, workspaceId: root, output: 'next' })).snapshot.jobs[0]
+  replaced = true
+  expect((await service.request({ action: 'stop', profile: 'team', id: a.id })).ok).toBe(true)
+  state.done = true
+  await service.request(refresh)
+  expect(await service.request({ action: 'fetch', profile: 'team', id: b.id })).toMatchObject({
+    ok: false,
+    error: '原项目来源已变化',
+  })
+  expect(
+    await service.request({ ...run, workspaceId: root, sourceId: a.id, output: 'third' }),
+  ).toMatchObject({ ok: false, error: '原项目来源已变化' })
+  expect(count('run')).toBe(2)
+  expect(count('fetch')).toBe(0)
+})
+
+it('keeps recovery and stop available after malformed configuration without silently charging with fallback limits', async () => {
+  const { id } = (await service.request(run, root)).snapshot.jobs[0]
+  await service.stop()
+  await writeFile(join(base, 'state/config.json'), '{ "cliPath":"as-private"')
+  await create()
+  const { snapshot } = await service.request(refresh)
+  expect(snapshot.configWarning).toContain('护栏')
+  expect(JSON.stringify(snapshot)).not.toContain('as-private')
+  expect((await service.request({ action: 'stop', profile: 'team', id })).ok).toBe(true)
+  expect((await service.request(run, root)).ok).toBe(false)
+  expect(count('run')).toBe(1)
+  const updated = await service.request({
+    action: 'setGuardrail',
+    profile: 'team',
+    guardrail: snapshot.config.guardrail,
+    accountRevision: snapshot.accountRevision,
+  })
+  expect(updated.ok).toBe(true)
+  expect(updated.snapshot.configWarning).toBeUndefined()
+  expect((await service.request(run, root)).ok).toBe(true)
+})
+
+it('reserves the same physical destination across nested projects and accepts distinct paths', async () => {
+  await service.stop()
+  service = new ModalComputeService(join(base, 'state'), () => {}, call)
+  await service.start()
+  const child = join(root, 'child')
+  await mkdir(child)
+  await writeFile(join(child, 'hello.py'), 'print(1)')
+  await writeFile(join(child, 'input.txt'), 'test')
+  expect((await service.request({ ...run, output: 'child/output/result' }, root)).ok).toBe(true)
+  expect((await service.request({ ...run, output: 'output/result/nested' }, child)).ok).toBe(false)
+  expect((await service.request({ ...run, output: 'output/result2' }, child)).ok).toBe(true)
+})
+
+it('refuses to publish a staged download if the project closes in the last file guard', async () => {
+  await service.stop()
+  service = new ModalComputeService(
+    join(base, 'state'),
+    () => {},
+    call,
+    () => state.opened,
+    async (path) => {
+      if (count('fetch') > 0) state.opened = false
+      return path
+    },
+  )
+  await service.start()
+  const { id } = (await service.request(run, root)).snapshot.jobs[0]
+  state.done = true
+  await service.request(refresh)
+  expect((await service.request({ action: 'fetch', profile: 'team', id })).ok).toBe(false)
+  expect(await readdir(join(root, 'output'))).toEqual([])
+  expect(count('clean')).toBe(0)
+})
+
+it('does not treat a different account as having checked the platform limit', async () => {
+  const original = (await service.request(refresh)).snapshot
+  const guardrail = { ...original.config.guardrail, spendLimitConfirmed: true }
+  await service.request({
+    action: 'setGuardrail',
+    profile: 'team',
+    guardrail,
+    accountRevision: original.accountRevision,
+  })
+  expect((await service.request(refresh)).snapshot.config.guardrail.spendLimitConfirmed).toBe(true)
+  state.owner = 'different'
+  expect((await service.request(refresh)).snapshot.config.guardrail.spendLimitConfirmed).toBe(false)
+})
+
+it('checks the approval directory and implicit profile again inside the execution queue', async () => {
+  const { snapshot, directory } = await service.prepareMutation('team', root)
+  const input = { ...run, accountRevision: snapshot.accountRevision }
+  const binding = { directory, implicit: true }
+  call.mockResolvedValueOnce({ profiles: ['team', 'other'], profile: 'other' })
+  expect(await service.request(input, root, undefined, binding)).toMatchObject({
+    ok: false,
+    error: expect.stringContaining('默认计费工作区'),
+  })
+  await rename(root, root + '-old')
+  await mkdir(root)
+  await writeFile(join(root, 'hello.py'), 'print(1)')
+  await writeFile(join(root, 'input.txt'), 'test')
+  expect(await service.request(input, root, undefined, binding)).toMatchObject({
+    ok: false,
+    error: expect.stringContaining('原项目目录已变化'),
+  })
+  expect(count('run')).toBe(0)
+})
+
+it('does not report secrets from CLI diagnostics or silently choose a profile', async () => {
+  call.mockRejectedValueOnce(
+    Error('Authorization: example-secret\nCookie: private-value\nhttps://alice:example@host'),
+  )
+  await expect(service.resolveProfile()).rejects.not.toThrow(/example-secret|private-value|alice/)
+  call.mockResolvedValueOnce({ profiles: ['a', 'b'] })
+  await expect(service.resolveProfile()).rejects.toThrow('指定默认计费工作区')
+  expect(count('probe')).toBe(0)
 })

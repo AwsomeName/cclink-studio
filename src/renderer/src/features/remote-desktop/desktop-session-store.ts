@@ -32,6 +32,7 @@ export interface DesktopSessionController {
   setView(view: 'fit' | 'original'): void
   setFullscreen(fullscreen: boolean): void
   currentSourceId?(): string | undefined
+  currentSessionId?(): string | undefined
   focusSource?(): void
   openPicker?(): void
   startCapture?(source: CaptureSource): void

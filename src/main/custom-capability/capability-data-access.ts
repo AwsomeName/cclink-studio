@@ -1,6 +1,6 @@
 import { isMarkdownDocumentPath } from '../../shared/markdown-document'
 import { lstatSync, watch, type FSWatcher } from 'node:fs'
-import { lstat, opendir } from 'node:fs/promises'
+import { LocalProjectFiles } from '../fs/local-project-files'
 import { dirname, join, posix } from 'node:path'
 import {
   CAPABILITY_LIMITS as limits,
@@ -10,7 +10,7 @@ import {
 import { CapabilityError } from '../../shared/custom-capability/capability-bridge'
 import { findSensitiveFiles } from '../git-backup/git-backup-validation'
 import type { FileService } from '../fs/file-service'
-import { fence, missing, readRegular, sha256, utf8 } from './capability-definition'
+import { fence, missing, sha256, utf8 } from './capability-definition'
 import type { ProjectRef } from './capability-local-store'
 
 export function changedPaths(before: Map<string, string>, after: Map<string, string>) {
@@ -44,6 +44,8 @@ export class CapabilityDataAccess extends DataScope {
     rules: DataRule[],
     private files: FileService,
     private current = project.assertCurrent,
+    private source = new LocalProjectFiles(project, files),
+    private signal = new AbortController().signal,
   ) {
     super(rules)
   }
@@ -58,9 +60,9 @@ export class CapabilityDataAccess extends DataScope {
   }
 
   async read(path: string) {
-    const full = await this.target(path)
+    await this.target(path)
     try {
-      const bytes = await readRegular(full, limits.dataFileBytes)
+      const bytes = await this.source.readBytes(path, limits.dataFileBytes, this.signal)
       this.current()
       this.project.assertCurrent()
       if (bytes.includes(0)) throw new CapabilityError('invalid')
@@ -115,10 +117,11 @@ export class CapabilityDataAccess extends DataScope {
     const add = async (path: string) => {
       if (seen.has(path) || !this.allows(path)) return
       try {
-        const stat = await lstat(await this.target(path))
-        if (!stat.isFile() || stat.nlink !== 1 || stat.size > limits.dataFileBytes) return
+        await this.target(path)
+        const stat = await this.source.stat(path, this.signal)
+        if (!stat || stat.size > limits.dataFileBytes) return
         seen.add(path)
-        files.push({ path, size: stat.size, modifiedAt: stat.mtime.toISOString() })
+        files.push({ path, size: stat.size, modifiedAt: new Date(stat.lastModified).toISOString() })
       } catch (e) {
         if (!missing(e) && !(e instanceof CapabilityError && e.code === 'denied')) throw e
       }
@@ -126,12 +129,11 @@ export class CapabilityDataAccess extends DataScope {
     for (const rule of rules) {
       if (rule.path.includes('*')) {
         const dir = posix.dirname(rule.path)
-        const full = join(this.project.root, dir)
         try {
-          await fence(full)
-          for await (const entry of await opendir(full)) {
+          for (const entry of await this.source.list(dir, this.signal)) {
             const path = dir + '/' + entry.name
-            if (entry.isFile() && matchesDataRule(rule.path, path)) await add(path)
+            if (entry.type === 'file' && !entry.linked && matchesDataRule(rule.path, path))
+              await add(path)
             if (files.length > limits.dataListEntries) break
           }
         } catch (e) {

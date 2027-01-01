@@ -4,6 +4,19 @@ import type { MarkdownTableTarget } from '../markdown/markdown-table-ops'
 export type ContextTarget =
   | { kind: 'voice-bar' }
   | {
+      kind: 'desktop-entry'
+      workspaceKey: string | null
+      tabScope?: string
+      hostKey?: string
+      tabId?: string
+      deviceId?: string
+      connectionId?: string
+      heading: string
+      primary: string
+      disconnect?: string
+      elsewhere: boolean
+    }
+  | {
       kind: 'app-development'
       workspaceKey: string | null
       nodeKey: string
@@ -246,6 +259,7 @@ export const CONTEXT_TARGET_KINDS = [
   'activity',
   'sidebar',
   'voice-bar',
+  'desktop-entry',
   'status-item',
   'layout',
   'thread',

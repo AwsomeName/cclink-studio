@@ -11,6 +11,9 @@ export type LoginTraceOptions = {
 }
 
 const LIMIT = 48
+/** 落盘仍保留 48 条；报告只列近 2 小时，且本次与此前运行各有上限。 */
+const REPORT_RECENT_MS = 2 * 3600000
+const REPORT_LIMIT = 15
 const count = z.number().int().nonnegative()
 const timestamp = count.max(8640000000000000)
 const origin = z
@@ -271,16 +274,20 @@ export class BrowserLoginTrace {
         .map(({ wc, binding }) => this.sample(wc, binding, '导出时').catch(() => null)),
     )
     const previous = await this.previous
+    const since = Date.now() - REPORT_RECENT_MS
+    const recent = (samples: Sample[]) => samples.filter((s) => s.at >= since).slice(-REPORT_LIMIT)
+    const current = recent(this.samples)
+    const earlier = recent(previous)
     return [
       '- 仅统计账号页。匹配表示网页环境与保存的账号一致。Cookie 数量按持久/会话排列，疑似登录按名称推测。存储为条目数，未知不代表为空。HTTP 状态不能单独证明登录失效。',
       ...(this.skipped ? [`- 采样繁忙，跳过 ${this.skipped} 个事件`] : []),
       ...(this.error ? ['- 部分记录采集或读写失败'] : []),
       `- 当前原生网页 ${views.length} 个（最多采样 32 个），含后台页`,
       ...live.flatMap((s) => (s ? [line(s)] : [])),
-      `- 本次运行最近 ${this.samples.length} 条`,
-      ...this.samples.map(line),
-      `- 此前运行最近 ${previous.length} 条`,
-      ...previous.map(line),
+      `- 本次运行最近 ${current.length} 条（近 2 小时，共留存 ${this.samples.length} 条）`,
+      ...current.map(line),
+      `- 此前运行最近 ${earlier.length} 条（近 2 小时，共留存 ${previous.length} 条）`,
+      ...earlier.map(line),
     ]
   }
 }

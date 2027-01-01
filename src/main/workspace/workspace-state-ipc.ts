@@ -9,6 +9,7 @@ import {
 } from '../../shared/personal-diary-source'
 import { workspaceStateIpcContracts } from '../../shared/ipc/workbench-contract'
 import { ConversationChunks } from './conversation-chunks'
+import { ConversationLimitError } from './conversation-json-file'
 import { MissingConversationBaseError, WorkspaceStateService } from './workspace-state-service'
 import type { DiaryChangeTracker } from './diary-change-tracker'
 import {
@@ -91,13 +92,21 @@ export function registerWorkspaceStateIpc(
     const { ref, generation } = workspaceStateService.getActivation()
     return { ref, generation, workspacePath: ref.kind === 'local' ? ref.path : null }
   }
+  const drafts = new Map<number, { id: string; controller: AbortController }>()
+  // All drafts belong to the current activation. Renderer cancellation can
+  // arrive after a remote turn has already started, or never arrive at all.
+  const cancelDrafts = () => {
+    for (const { controller } of drafts.values()) controller.abort()
+  }
   const memory = new WorkspaceMemory()
   const unsubscribe = workspaceStateService.onActiveWorkspaceChanged?.(() => {
+    cancelDrafts()
     fileService?.invalidateFilePickerGrants()
     memory.dispose()
   })
   trustedRendererGuard.ipcRegistrations?.onDispose(() => {
     unsubscribe?.()
+    cancelDrafts()
     memory.dispose()
   })
   registerTrustedIpcContract(
@@ -149,7 +158,6 @@ export function registerWorkspaceStateIpc(
       throw new Error('工作空间状态只能访问当前项目或主进程已授权的项目')
     }
   }
-  const drafts = new Map<number, { id: string; controller: AbortController }>()
   async function runDraft<T>(
     sender: WebContents,
     id: string,
@@ -170,10 +178,12 @@ export function registerWorkspaceStateIpc(
     })
 
     try {
-      return await Promise.race([
+      const result = await Promise.race([
         collect(signal, (prompt) => requestBriefText!(prompt, signal)),
         cancelled,
       ])
+      signal.throwIfAborted()
+      return result
     } finally {
       clearTimeout(timeout)
       drafts.delete(senderId)
@@ -743,13 +753,14 @@ export function registerWorkspaceStateIpc(
   registerTrustedIpcContract(
     workspaceStateIpcContracts.get,
     trustedRendererGuard,
-    async (event, workspaceKey, ownerKey, known) => {
+    async (event, workspaceKey, ownerKey, known, liveIds) => {
       assertWorkspaceAccess(event.sender.id, workspaceKey)
       const snapshot = await workspaceStateService.getSnapshot(
         workspaceKey,
         ownerKey,
         known ?? [],
         true,
+        liveIds,
       )
       return chunks.project(
         { sender: event.sender, workspace: workspaceKey ?? null, owner: ownerKey ?? null },
@@ -768,6 +779,7 @@ export function registerWorkspaceStateIpc(
     workspaceStateIpcContracts.saveConversationChunk,
     trustedRendererGuard,
     async ({ sender }, workspace, owner, chunk, options) => {
+      let committing = false
       try {
         assertWorkspaceAccess(sender.id, workspace)
         if (options && chunk.offset + chunk.data.byteLength !== chunk.totalBytes)
@@ -775,6 +787,7 @@ export function registerWorkspaceStateIpc(
         let saved: WorkspaceStateSnapshot | undefined
         const reply = await chunks.receive({ sender, workspace, owner }, chunk, async (value) => {
           assertWorkspaceAccess(sender.id, workspace)
+          committing = true
           saved = await workspaceStateService.setSection(
             workspace,
             'agentConversations',
@@ -785,12 +798,22 @@ export function registerWorkspaceStateIpc(
         })
         return saved ? { ...reply, ...savedVersions(saved) } : reply
       } catch (error) {
+        if (error instanceof ConversationLimitError) {
+          return {
+            success: false,
+            errorCode: 'agent_conversations_too_large' as const,
+            rejectionReason: error.reason,
+            rejectedFrameIndex: error.frameIndex,
+            error: error.message,
+          }
+        }
         return {
           success: false,
           ...(error instanceof MissingConversationBaseError
             ? { retryFullConversationSnapshot: true }
             : {}),
           errorCode: 'workspace_flush_failed' as const,
+          rejectionReason: committing ? ('storage' as const) : ('transfer' as const),
           error: error instanceof Error ? error.message : '保存会话分块失败',
         }
       }

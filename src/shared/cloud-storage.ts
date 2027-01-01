@@ -194,7 +194,7 @@ export type CommandInput = z.infer<typeof commandInput>
 export const queryInput = z.discriminatedUnion('action', [
   statusInput,
   transfersInput,
-  listInput,
+  listInput.extend({ surface: z.enum(['upload', 'settings']).optional() }),
   searchInput,
   colabInput,
 ])
@@ -232,6 +232,7 @@ export type CloudStatus = {
   alias: string
   rootName: string
   configured: boolean
+  hasToken?: boolean
   authorized: boolean
   connected: boolean
   authorizing: boolean
@@ -245,6 +246,8 @@ export type CloudStatus = {
   activeCount?: number
   uploaded24h?: string
   quotaPaused?: boolean
+  contentRevision?: number
+  pausedCount?: number
   reason?: string
 }
 export type DiskSpace = { required: string; available?: string; shortfall?: string }

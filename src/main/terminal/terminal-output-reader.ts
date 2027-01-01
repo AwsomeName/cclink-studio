@@ -68,24 +68,8 @@ function render(chunks: TerminalChunk[], lost: boolean) {
     .replace(/[\x00-\x07\x0b\x0c\x0e-\x1f\x7f]/g, '')
     .replace(/\r\n/g, '\n')
   // Mask before interpreting overwrites so a truncated secret cannot reappear.
-  let masked = 0
-  const mask = () => {
-    masked++
-    return '[已隐藏]'
-  }
-  text = text
-    .replace(
-      /-----BEGIN [^\n-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^\n-]*PRIVATE KEY-----|$)/gi,
-      mask,
-    )
-    .replace(
-      /(?:authorization|cookie|password|passwd|api[_-]?key|secret|token|credential)["']?\s*[:=]\s*[^\n]*/gi,
-      mask,
-    )
-    .replace(/(?:bearer\s+|(?:sk-|gh[pousr]_|github_pat_|npm_|xox[baprs]-))[\w./+=-]+/gi, mask)
-    .replace(/:\/\/[^\s/@]+:[^\s/@]+@/g, mask)
-    .replace(/^[A-Za-z0-9+/]{48,}={0,2}$/gm, mask)
-  const lines = text.split('\n').map((line) => {
+  const { text: safe, masked } = maskTerminalSecrets(text)
+  const lines = safe.split('\n').map((line) => {
     line = line.slice(line.lastIndexOf('\r') + 1)
     if (!line.includes('\b')) return line
     const cells: string[] = []
@@ -97,6 +81,27 @@ function render(chunks: TerminalChunk[], lost: boolean) {
   })
   if (!lines[lines.length - 1]) lines.pop()
   return { lines, masked, truncated: truncated || chunks.some((c) => c.truncated) }
+}
+
+export function maskTerminalSecrets(text: string) {
+  let masked = 0
+  const mask = () => {
+    masked++
+    return '[已隐藏]'
+  }
+  text = text
+    .replace(
+      /-----BEGIN [^\n-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^\n-]*PRIVATE KEY-----|$)/gi,
+      mask,
+    )
+    .replace(
+      /(?:authorization|cookie|password|passwd|api[ _-]?key|secret|token|credential)["']?(?:\s*[:=]\s*|[ \t]+)[^\n]*/gi,
+      mask,
+    )
+    .replace(/(?:bearer\s+|(?:sk-|gh[pousr]_|github_pat_|npm_|xox[baprs]-))[\w./+=-]+/gi, mask)
+    .replace(/:\/\/[^\s/@]+:[^\s/@]+@/g, mask)
+    .replace(/^[A-Za-z0-9+/]{48,}={0,2}$/gm, mask)
+  return { text, masked }
 }
 
 export class TerminalOutputReader {

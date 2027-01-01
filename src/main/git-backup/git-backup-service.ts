@@ -442,7 +442,7 @@ export class GitBackupService {
     auth?.assertCurrent()
     if (!visibility)
       throw new GitBackupError(
-        'REPOSITORY_NOT_PRIVATE',
+        'INVALID_REPOSITORY',
         `无法确认 ${parsed.owner}/${parsed.name} 是私有仓库：仓库不存在，或已保存的 GitHub 账号无权访问。`,
       )
     if (!visibility.private)

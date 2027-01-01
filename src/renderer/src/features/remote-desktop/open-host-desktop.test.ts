@@ -253,3 +253,16 @@ it('prefers a live session elsewhere over reconnecting an ended Tab here', async
   expect(tabs().activeTabId).toBe(other.id)
   expect(session().connectRequests).toEqual({})
 })
+
+it('never adopts an independent VNC form even if it connects to the bound device', async () => {
+  const standalone = { ...manual, desktopMode: 'vnc' as const }
+  useTabStore.setState({ tabs: [standalone], activeTabId: standalone.id })
+  session().publish(standalone.id, { phase: 'connected' } as DesktopSessionView)
+  hostTarget.mockResolvedValue({ ...empty, device })
+  await openHostDesktop(target, focus, device.id)
+  expect(tabs().tabs).toHaveLength(2)
+  expect(tabs().getActiveTab()?.desktopTarget).toEqual({ hostKey, deviceId: device.id })
+  expect(tabs().tabs.find((tab) => tab.id === standalone.id)?.desktopTarget).toEqual({
+    deviceId: device.id,
+  })
+})

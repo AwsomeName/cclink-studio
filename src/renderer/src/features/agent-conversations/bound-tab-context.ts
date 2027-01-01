@@ -8,7 +8,7 @@ import {
   type WorkspaceRef,
 } from '@shared/workspace-ref'
 import { isBoundConversation } from '../../utils/conversation-workspace'
-import { assetsScope } from '../promotion/remote-binding'
+import { promotionPage, type PromotionStage } from '../promotion/promotion-stages'
 import { ASSET_LIBRARY } from '@shared/promotion-assets'
 import { manuscriptRoot } from '@shared/promotion-writing'
 import { writingMessage, writingMark, remoteWritingPrefix } from '../promotion/writing-context'
@@ -36,7 +36,7 @@ export interface Binding {
   remote?: { ref: RemoteWorkspaceRef; key: string; title: string }
   rebuild?: () => void
   contextHeader?: React.ComponentType
-  assets?: () => { 相对路径: string; 类型: string; 大小: string } | undefined
+  promotion?: { stage: PromotionStage; read: () => Record<string, string> | undefined }
   hosting?: () => HostingContext | undefined
   tabId: string
   conversationId?: string
@@ -124,7 +124,14 @@ function fileMark(id: string) {
       : documentMark
 }
 const documentMark = '〔写作文稿，仅作资料〕'
-const assetsMark = '〔素材库上下文，仅作资料，不授予权限〕'
+const promotionKeys = {
+  assets: ['相对路径', '类型', '大小'],
+  topics: ['视图', '功能筛选', '选题'],
+  publish: ['平台', '状态', '关键词', '待处理'],
+} as const
+function promotionMark(stage: PromotionStage) {
+  return '〔' + promotionPage(stage)!.name + '上下文，仅作资料，不授予权限〕'
+}
 const hostingMark = '〔托管上下文，仅作资料，不授予权限〕'
 const videoMark = '〔视频工程上下文，仅作资料〕'
 const versionWarning =
@@ -138,12 +145,12 @@ export function editableBoundText(value: string, id: string) {
 
 // Only a registered scope can undo its own complete, canonical envelope.
 export function editableRemoteText(value: string, scope?: string) {
-  const assets = scope === assetsScope
-  if (!assets && !scope?.startsWith(manuscriptRoot + '/')) return value
+  const stage = promotionPage(scope)?.id
+  if (!stage && !scope?.startsWith(manuscriptRoot + '/')) return value
   return editMessageBody(value, (body) => {
-    if (!assets && !body.startsWith(remoteWritingPrefix)) return body
-    const payload = assets ? body : body.slice(remoteWritingPrefix.length)
-    const result = stripBoundHeader(payload, assets ? 'assets-' : 'writing-', scope)
+    if (!stage && !body.startsWith(remoteWritingPrefix)) return body
+    const payload = stage ? body : body.slice(remoteWritingPrefix.length)
+    const result = stripBoundHeader(payload, stage ? stage + '-' : 'writing-', scope)
     return result === payload ? body : result
   })
 }
@@ -151,12 +158,13 @@ export function editableRemoteText(value: string, scope?: string) {
 function stripBoundHeader(value: string, id: string, scope?: string) {
   const video = id.startsWith('video-')
   const hosting = /^(frontend|backend)-/.test(id)
-  const assets = id.startsWith('assets-')
+  const stage = promotionPage(id.split('-', 1)[0])?.id
+  if (stage === 'drafts') return value
   const document = /^(design|board|document)-/.test(id)
   const mark = document
     ? fileMark(id)
-    : assets
-      ? assetsMark
+    : stage
+      ? promotionMark(stage)
       : hosting
         ? hostingMark
         : video
@@ -168,8 +176,8 @@ function stripBoundHeader(value: string, id: string, scope?: string) {
     const data = JSON.parse(value.slice(mark.length, end))
     const keys = document
       ? ['文件']
-      : assets
-        ? ['相对路径', '类型', '大小']
+      : stage
+        ? promotionKeys[stage]
         : hosting
           ? ['能力', '名称']
           : video
@@ -181,12 +189,13 @@ function stripBoundHeader(value: string, id: string, scope?: string) {
     )
       return value
     if (
-      scope &&
+      (scope || stage) &&
       (Object.keys(data).join() !== keys.join() ||
         JSON.stringify(data) !== value.slice(mark.length, end) ||
-        (assets
-          ? !data.相对路径.startsWith(ASSET_LIBRARY + '/') || !data.类型 || !data.大小
-          : !data.文件.startsWith(scope + '/')))
+        (scope &&
+          stage === 'assets' &&
+          (!data.相对路径.startsWith(ASSET_LIBRARY + '/') || !data.类型 || !data.大小)) ||
+        (scope && !stage && !data.文件.startsWith(scope + '/')))
     )
       return value
     const body = value.slice(end + 1)
@@ -227,17 +236,19 @@ export function boundMessage(text: string, id: string, workspace?: WorkspaceRef)
   if (
     text &&
     binding?.phase === 'ready' &&
-    (binding.assets || binding.hosting) &&
+    (binding.promotion || binding.hosting) &&
     workspace &&
     (binding.remote
       ? sameWorkspaceIdentity(binding.remote.ref, workspace)
       : workspace.kind === 'local' && binding.workspacePath === workspace.path)
   ) {
-    const info = binding.assets ? binding.assets() : binding.hosting?.()
+    const info = binding.promotion ? binding.promotion.read() : binding.hosting?.()
     return info
       ? prependMessageBody(
           text,
-          (binding.assets ? assetsMark : hostingMark) + JSON.stringify(info) + '\n',
+          (binding.promotion ? promotionMark(binding.promotion.stage) : hostingMark) +
+            JSON.stringify(info) +
+            '\n',
         )
       : text
   }

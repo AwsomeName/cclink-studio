@@ -1,4 +1,5 @@
 import { MODAL_HOST } from '../../shared/modal-compute'
+import { KAGGLE_HOST } from '../../shared/kaggle-compute'
 import { COLAB_HOST } from '../../shared/colab-compute'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -111,6 +112,7 @@ export interface HostServiceOptions {
   codexHostMachines?: () => Array<{ id: string; name: string; originKind?: string }>
   onAccessChanged?: (machineId: string, conversationId?: string) => void
   modal?: () => boolean
+  kaggle?: () => boolean
   colab?: () => boolean
   /** Read-only lookup of the currently active Android serial for focus context hints. */
   activeAndroidSerial?: () => string | null
@@ -468,6 +470,7 @@ export class HostService implements HostAgentExposure {
     ])
     return {
       ...(this.options.modal?.() ? { modal: true } : {}),
+      ...(this.options.kaggle?.() ? { kaggle: true } : {}),
       ...(this.options.colab?.() ? { colab: true } : {}),
       hosts: this.hosts.map((host) => this.project(host)),
       sshpass: { available: this.find('sshpass') !== null },
@@ -935,6 +938,8 @@ export class HostService implements HostAgentExposure {
   private focusLine(hostId: string): string {
     if (hostId === MODAL_HOST && this.options.modal?.())
       return '用户正在查看 Modal GPU。请在目标项目对话中先用 modal_status 核对工作区。仅询价用 modal_estimate。'
+    if (hostId === KAGGLE_HOST && this.options.kaggle?.())
+      return '用户正在查看 Kaggle GPU。用 kaggle_status 核对账号和配额，在本地项目中提交离线任务。取消请到 Kaggle 任务页操作。'
     if (hostId === COLAB_HOST && this.options.colab?.())
       return '用户正在主机页查看 Google Colab GPU，可按本轮授权使用 colab_* 工具。'
     if (hostId === LOCAL_HOST_ID) return '用户当前在「主机」页查看的是本机。'

@@ -1,27 +1,13 @@
 import { randomUUID } from 'node:crypto'
-import { realpathSync } from 'node:fs'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
 import { CapabilityError, selectionSchema } from '../../shared/custom-capability/capability-bridge'
 import { capabilityId } from '../../shared/custom-capability/capability-schema'
-import { workspaceDirectoryIdentity } from '../workspace/workspace-output'
-import { missing, sha256 } from './capability-definition'
+import { missing } from './capability-definition'
 
-export function projectKey(root: string) {
-  const identity = workspaceDirectoryIdentity(root, { allowAlias: true })
-  if (!identity) throw new CapabilityError('unavailable', '项目目录不可用')
-  return sha256(identity)
-}
-export function projectRef(path: string) {
-  const key = projectKey(path)
-  const root = realpathSync.native(path)
-  const assertCurrent = () => {
-    if (projectKey(root) !== key || projectKey(path) !== key) throw new CapabilityError('stale')
-  }
-  assertCurrent()
-  return { ref: { kind: 'local' as const, path }, root, key, assertCurrent }
-}
+import { projectRef } from '../fs/local-project-files'
+export { projectRef, projectKey } from '../fs/local-project-files'
 export type ProjectRef = ReturnType<typeof projectRef>
 export const hashSchema = z.string().regex(/^[0-9a-f]{64}$/)
 export const healthSchema = z.enum(['unknown', 'ready', 'error'])

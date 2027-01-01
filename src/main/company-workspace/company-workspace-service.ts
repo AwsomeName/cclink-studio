@@ -7,8 +7,8 @@ import {
 import { DASHBOARD_DDL, readDashboard, probeLocalDashboard } from './company-dashboards'
 import { companyLinkedWorkspaceSchema } from '../../shared/company-workspace/company-workspace-schema'
 import { randomUUID } from 'node:crypto'
-import { existsSync } from 'node:fs'
-import { lstat, mkdir, realpath, rename, rm, stat } from 'node:fs/promises'
+import { existsSync, lstatSync, renameSync } from 'node:fs'
+import { link, lstat, mkdir, realpath, rm, stat } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { CompanyAccountsSnapshot } from '../../shared/company-accounts/company-accounts-types'
@@ -56,7 +56,7 @@ interface Sources {
 }
 type Row = Record<string, unknown>
 const SCHEMA_VERSION = 4
-const SUPPORTED_VERSIONS = new Set([1, 2, 3, SCHEMA_VERSION])
+export const SUPPORTED_VERSIONS: ReadonlySet<number> = new Set([1, 2, 3, SCHEMA_VERSION])
 const MAX_CASES = 5000
 /** v2 adds locally recorded customer inquiries and after-sales cases. */
 const CUSTOMER_CASES_DDL =
@@ -542,14 +542,16 @@ export class CompanyWorkspaceService {
     let folder = root
     for (const segment of ['.cclink-studio', 'company-workspace']) {
       folder = join(folder, segment)
+      if (initialize && !existsSync(folder))
+        await mkdir(folder, { mode: 0o700 }).catch((e: NodeJS.ErrnoException) => {
+          if (e.code !== 'EEXIST') throw e
+        })
       if (existsSync(folder)) {
         if ((await lstat(folder)).isSymbolicLink() || (await realpath(folder)) !== folder)
           throw new CompanyWorkspaceError('WORKSPACE_DENIED', '公司数据目录不能是符号链接')
-      } else if (initialize) await mkdir(folder, { mode: 0o700 })
+      }
     }
     const path = join(folder, 'company.sqlite')
-    if (existsSync(path) && (await lstat(path)).isSymbolicLink())
-      throw new CompanyWorkspaceError('WORKSPACE_DENIED', '公司数据库不能是符号链接')
     if (initialize && !existsSync(path)) {
       const temporary = join(folder, 'initialize-' + randomUUID() + '.sqlite')
       let db: DatabaseSync | null = null
@@ -569,12 +571,22 @@ export class CompanyWorkspaceService {
         db.exec('COMMIT')
         db.close()
         db = null
-        await rename(temporary, path)
+        // A first sync and enabling the company view can initialize concurrently.
+        // Publish exclusively so the second initializer never replaces the live database.
+        await link(temporary, path).catch((e: NodeJS.ErrnoException) => {
+          if (e.code === 'EEXIST') return
+          if (e.code !== 'ENOTSUP' && e.code !== 'EPERM' && e.code !== 'ENOSYS') throw e
+          // Volumes without hard links still support the original same-directory rename.
+          // Keep the check and publication in one turn of the main process.
+          if (!lstatSync(path, { throwIfNoEntry: false })) renameSync(temporary, path)
+        })
       } finally {
         db?.close()
         await rm(temporary, { force: true })
       }
     }
+    if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink())
+      throw new CompanyWorkspaceError('WORKSPACE_DENIED', '公司数据库不能是符号链接')
     return path
   }
   private open(path: string, workspaceId: string, readOnly = false): DatabaseSync {
@@ -587,7 +599,13 @@ export class CompanyWorkspaceService {
       const settings = db.prepare('SELECT * FROM settings WHERE id=1').get() as Row | undefined
       if (!settings || settings.workspace_id !== workspaceId)
         throw new CompanyWorkspaceError('IO_ERROR', '公司数据与工作空间身份不一致，原数据已保留')
-      if (version < SCHEMA_VERSION && !readOnly)
+      if (version < SCHEMA_VERSION && !readOnly) {
+        // An absent table that this version already owned is corruption. Recreating it
+        // empty would export the missing records as intentional deletions.
+        db.prepare('SELECT 1 FROM business_projects LIMIT 0')
+        db.prepare('SELECT 1 FROM resource_links LIMIT 0')
+        if (version >= 2) db.prepare('SELECT 1 FROM customer_cases LIMIT 0')
+        if (version >= 3) db.prepare('SELECT 1 FROM decisions LIMIT 0')
         db.exec(
           'BEGIN IMMEDIATE; ' +
             CUSTOMER_CASES_DDL +
@@ -595,6 +613,7 @@ export class CompanyWorkspaceService {
             DASHBOARD_DDL +
             ` PRAGMA user_version=${SCHEMA_VERSION}; COMMIT;`,
         )
+      }
       return db
     } catch (error) {
       db.close()

@@ -1,18 +1,7 @@
-import { createHash, randomUUID } from 'node:crypto'
-import { constants, type BigIntStats } from 'node:fs'
-import {
-  lstat,
-  mkdir,
-  open,
-  readdir,
-  readFile,
-  realpath,
-  rename,
-  rm,
-  writeFile,
-} from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { z } from 'zod'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, posix } from 'node:path'
 import {
   CAPABILITY_LIMITS as limits,
   capabilityId,
@@ -22,18 +11,20 @@ import {
   isCapabilityDataPath,
 } from '../../shared/custom-capability/capability-schema'
 import { CapabilityError } from '../../shared/custom-capability/capability-bridge'
-import { resolveProjectedSymlinkTarget } from '../fs/projected-realpath'
-
-export const sha256 = (data: string | Buffer) => createHash('sha256').update(data).digest('hex')
+import {
+  fileHash as sha256,
+  type ProjectFileSource,
+  type GroupFile,
+} from '../fs/project-file-source'
+import { fence, privateDirectoryFiles } from '../fs/local-project-files'
+import { check } from '../../shared/project-remote-read'
+export { fence, readRegular } from '../fs/local-project-files'
+export { sha256 }
 export const missing = (e: unknown) => (e as NodeJS.ErrnoException)?.code === 'ENOENT'
 export const definitionParent = (root: string) => join(root, '.cclink-studio', 'capabilities')
 export const definitionPath = (root: string, id: string) =>
   join(definitionParent(root), capabilityId.parse(id))
 
-export async function fence(target: string) {
-  if ((await resolveProjectedSymlinkTarget(target)) !== resolve(target))
-    throw new CapabilityError('denied')
-}
 export function utf8(bytes: Buffer) {
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
@@ -41,45 +32,6 @@ export function utf8(bytes: Buffer) {
     throw new CapabilityError('invalid', '文件需要使用 UTF-8')
   }
 }
-function same(a: BigIntStats, b: BigIntStats) {
-  return (
-    a.dev === b.dev &&
-    a.ino === b.ino &&
-    a.mtimeNs === b.mtimeNs &&
-    a.ctimeNs === b.ctimeNs &&
-    a.size === b.size &&
-    a.nlink === b.nlink
-  )
-}
-function checkFile(stat: BigIntStats, max: number) {
-  if (!stat.isFile() || stat.nlink !== 1n)
-    throw new CapabilityError('denied', '只允许无链接的普通文件')
-  if (stat.size > max) throw new CapabilityError('too-large')
-}
-class Changing extends Error {}
-// Pin the opened inode, bound the read even for a growing file, then check the name again.
-export async function readRegular(path: string, max: number, before?: BigIntStats) {
-  const stat = before ?? (await lstat(path, { bigint: true }))
-  checkFile(stat, max)
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
-  try {
-    if (!same(stat, await file.stat({ bigint: true })) || (await realpath(path)) !== path)
-      throw new Changing()
-    const bytes = Buffer.alloc(Number(stat.size))
-    let offset = 0
-    while (offset < bytes.length) {
-      const { bytesRead } = await file.read(bytes, offset, bytes.length - offset, offset)
-      if (!bytesRead) throw new Changing()
-      offset += bytesRead
-    }
-    if (!same(stat, await lstat(path, { bigint: true })) || (await realpath(path)) !== path)
-      throw new Changing()
-    return bytes
-  } finally {
-    await file.close()
-  }
-}
-
 export type DefinitionFiles = ReadonlyMap<string, Buffer>
 export function fingerprint(files: DefinitionFiles) {
   const entries = [...files.keys()].sort().map((path) => {
@@ -93,51 +45,88 @@ export function fingerprint(files: DefinitionFiles) {
 }
 export type DefinitionBytes = ReturnType<typeof fingerprint> & { files: DefinitionFiles }
 
-async function scan(dir: string): Promise<DefinitionBytes> {
-  await fence(dir)
-  const files = new Map<string, Buffer>()
-  const checked = new Map<string, BigIntStats>()
-  let total = 0
-  async function walk(relative: string) {
-    const folder = join(dir, relative)
-    const stats = await lstat(folder, { bigint: true })
-    if (!stats.isDirectory() || (await realpath(folder)) !== folder)
-      throw new CapabilityError('denied')
-    checked.set(folder, stats)
-    for (const name of await readdir(folder)) {
-      const path = relative ? relative + '/' + name : name
-      const full = join(dir, path)
-      const stat = await lstat(full, { bigint: true })
-      if (name === '.DS_Store' && stat.isFile() && stat.nlink === 1n) continue
-      if (!isCapabilityDataPath(path)) throw new CapabilityError('invalid', '定义含隐藏或非法路径')
-      if (stat.isDirectory()) {
-        if (checked.size > limits.files * 2) throw new CapabilityError('too-large')
-        await walk(path)
-        continue
-      }
-      if (!capabilityMime(path)) throw new CapabilityError('invalid', '不支持的定义文件类型')
-      const max = definitionFileLimit(path)
-      total += Number(stat.size)
-      if (files.size >= limits.files || total > limits.totalBytes)
-        throw new CapabilityError('too-large')
-      files.set(path, await readRegular(full, max, stat))
-      checked.set(full, stat)
-    }
+export async function readCapabilityGroup(
+  source: ProjectFileSource,
+  base: string,
+  signal: AbortSignal,
+  canReadBinary: boolean,
+) {
+  const guard = () => {
+    check(signal)
+    source.project.assertCurrent()
   }
-  await walk('')
-  for (const [path, before] of checked)
-    if (!same(before, await lstat(path, { bigint: true }))) throw new Changing()
-  await fence(dir)
+  const result = await source.readGroup(
+    async (batch) => {
+      const summary: unknown[] = []
+      const files: GroupFile[] = []
+      const binary: string[] = []
+      let total = 0
+      const walk = async (dir: string) => {
+        const entries = await source.list(dir ? posix.join(base, dir) : base, batch)
+        guard()
+        for (const n of entries) {
+          if (n.linked) throw new CapabilityError('denied')
+          const path = posix.join(dir, n.name)
+          const full = posix.join(base, path)
+          if (n.name === '.DS_Store' && n.type === 'file') {
+            // Preserve the local hard-link check even for ignored metadata.
+            if (n.directoryVersion !== undefined) await source.stat(full, batch)
+            guard()
+            continue
+          }
+          if (!isCapabilityDataPath(path))
+            throw new CapabilityError('invalid', '定义含隐藏或非法路径')
+          summary.push([path, n.type, n.size, n.lastModified, n.directoryVersion])
+          if (summary.length > limits.files * 2) throw new CapabilityError('too-large')
+          if (n.type === 'directory') {
+            await walk(path)
+            guard()
+            continue
+          }
+          const mime = capabilityMime(path)
+          if (!mime) throw new CapabilityError('invalid', '不支持的定义文件类型：' + path)
+          if (!canReadBinary && /^(image\/(?!svg)|font\/)/.test(mime)) binary.push(path)
+          total += n.size ?? 0
+          const maxBytes = definitionFileLimit(path)
+          if ((n.size ?? 0) > maxBytes || files.length >= limits.files || total > limits.totalBytes)
+            throw new CapabilityError('too-large')
+          files.push({ path: full, maxBytes, size: n.size })
+        }
+      }
+      await walk('')
+      guard()
+      if (binary.length)
+        throw new CapabilityError('invalid', '当前连接不支持读取二进制资源：' + binary.join('、'))
+      return { files, revision: JSON.stringify(summary) }
+    },
+    limits.totalBytes,
+    signal,
+  )
+  guard()
+  const files = new Map<string, Buffer>()
+  for (const [path, bytes] of result) files.set(base ? path.slice(base.length + 1) : path, bytes)
   return { files, ...fingerprint(files) }
 }
-export async function readDefinitionBytes(dir: string) {
+
+export async function readDefinitionBytes(
+  dir: string,
+  source?: ProjectFileSource,
+  base = '',
+  signal = new AbortController().signal,
+) {
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      return await scan(dir)
+      return await readCapabilityGroup(
+        source ?? (await privateDirectoryFiles(dir)),
+        base,
+        signal,
+        true,
+      )
     } catch (e) {
+      check(signal)
       if (missing(e) && (e as NodeJS.ErrnoException).path === dir)
         throw new CapabilityError('not-found')
-      if (!(e instanceof Changing) && !missing(e)) throw e
+      if (!(e instanceof CapabilityError && e.code === 'conflict') && !missing(e)) throw e
     }
   }
   throw new CapabilityError('conflict', 'changing')

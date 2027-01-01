@@ -20,6 +20,17 @@ import { ProjectSessionsDock } from '../../features/agent-conversations/project-
 import { localWorkspaceRef, remoteWorkspaceRef } from '@shared/workspace-ref'
 
 const promotionNames = ['素材库', '选题排期', '多平台写稿', '投稿管理']
+const localProjectEntries = {
+  'app-development': 'App 开发',
+  'frontend-hosting': '前端',
+  'backend-hosting': '后端',
+  'cloud-storage': '云盘',
+  writing: '写作',
+  'video-creation': '视频创作',
+  'product-shape': '结构设计',
+  production: '硬件生产',
+  'scheduled-tasks': '定时任务',
+}
 const workspace = localWorkspaceRef('/project')
 const container = document.createElement('div')
 let scheduledCount: number
@@ -31,6 +42,10 @@ const popupButton = (name: string) =>
 const pin = (name: string) =>
   document.querySelector<HTMLButtonElement>(`.activity-popup .cap-pin[aria-label$="：${name}"]`)!
 const click = (el: HTMLElement) => act(() => el.click())
+const rightClick = (el: HTMLElement) =>
+  act(() => {
+    el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+  })
 const home = () => container.querySelector<HTMLButtonElement>('.activity-nav .activity-home')!
 const selector = () => container.querySelector<HTMLButtonElement>('.cap-select-btn')!
 const openList = () => {
@@ -130,10 +145,12 @@ describe('ActivityBar', () => {
     const optional = ['App 开发', '进度', '视频创作']
     expect(labels()).toEqual(defaults)
     click(button('全部'))
-    for (const name of optional) {
+    for (const [id, name] of Object.entries(localProjectEntries)) {
+      expect(popupButton(name).dataset.capability).toBe(id)
       expect(popupButton(name).disabled).toBe(false)
-      click(pin(name))
+      expect(pin(name).disabled).toBe(false)
     }
+    for (const name of optional) click(pin(name))
     click(button('全部'))
     expect(labels()).toEqual([...defaults, ...optional])
     click(button('全部'))
@@ -386,41 +403,24 @@ describe('ActivityBar', () => {
     }
   })
 
-  it('keeps a temporary capability under a terminal until home clears the origin', async () => {
+  it('opens the terminal list once without creating a session or retaining a temporary selection', async () => {
     useUIStore.setState({
       capabilities: { legacy: false, visible: [], order: [], hidden: ['backend-hosting'] },
     })
-    const previous = useTabStore.getState()
-    const command = vi
-      .spyOn(useCommandStore.getState(), 'executeCommand')
-      .mockImplementation(async () => {
-        useTabStore.getState().openTab({ type: 'terminal', title: '终端', icon: '' })
-        return { ok: true }
-      })
-    try {
-      await act(async () => root.render(<ActivityBar />))
-      click(button('全部'))
-      click(popupButton('后端'))
-      expect(selector().textContent).toBe('后端')
-      expect(openList().textContent).toContain('当前临时打开')
-      click(popupButton('终端'))
-      expect(command).toHaveBeenCalledWith('terminal.newTab', { source: 'toolbar' })
-      const terminal = useTabStore.getState().getActiveTab()!
-      expect(terminal.type).toBe('terminal')
-      expect(selector().textContent).toBe('后端')
-      expect(document.querySelector('.activity-popup')).toBeNull()
-      click(home())
-      expect(useTabStore.getState().getActiveTab()?.type).toBe('workspace-home')
-      act(() => useTabStore.getState().activateTab(terminal.id))
-      expect(useTabStore.getState().getActiveTab()?.type).toBe('terminal')
-      expect(selector().textContent).toBe('默认能力')
-      expect(home().getAttribute('aria-pressed')).toBe('true')
-      click(home())
-      expect(useTabStore.getState().getActiveTab()?.type).toBe('workspace-home')
-      expect(useUIStore.getState().capabilities.visible).toEqual([])
-    } finally {
-      act(() => useTabStore.setState(previous))
-    }
+    await act(async () => root.render(<ActivityBar />))
+    click(button('全部'))
+    click(popupButton('后端'))
+    expect(selector().textContent).toBe('后端')
+    const tabs = useTabStore.getState().tabs
+    const list = openList()
+    expect(list.querySelectorAll('[aria-label="终端"]')).toHaveLength(1)
+    click(popupButton('终端'))
+    expect(useUIStore.getState().activePanel).toBe('terminal')
+    expect(useTabStore.getState().tabs).toEqual(tabs)
+    expect(selector().textContent).toBe('终端')
+    expect(document.querySelector('.activity-popup')).toBeNull()
+    click(home())
+    expect(selector().textContent).toBe('默认能力')
   })
 
   it('requests direct frontend navigation from the capability directory', async () => {
@@ -671,7 +671,7 @@ describe('ActivityBar', () => {
     )
     expect(popupButton('网页事务')).toBeNull()
     expect(popupButton('浏览器')).toBeTruthy()
-    for (const label of ['终端记录', '数据源', '网站与账号']) expect(button(label)).toBeTruthy()
+    for (const label of ['终端', '数据源', '网站与账号']) expect(button(label)).toBeTruthy()
   })
   it('hides entries without changing the selected work and lets hidden modes open temporarily', async () => {
     await act(async () => root.render(<ActivityBar />))
@@ -695,7 +695,7 @@ describe('ActivityBar', () => {
       'default',
       'files',
       'handoffs',
-      'new-terminal',
+      'terminal',
       'browser',
       'frontend-hosting',
       'backend-hosting',
@@ -976,16 +976,72 @@ describe('ActivityBar', () => {
     expect(heading().getAttribute('aria-expanded')).toBe('false')
   })
 
-  it('aligns disabled state and directory hints for remote workspaces', async () => {
-    const remote = remoteWorkspaceRef(
-      {
-        endpointId: 'host-1',
-        workspaceId: 'ws-1',
-        path: '/srv/project',
-        label: '远程项目',
-      },
-      'codexhost',
+  const remoteProject = (transport: 'codexhost' | 'cclink') =>
+    remoteWorkspaceRef(
+      { endpointId: 'host-1', workspaceId: 'ws-1', path: '/srv/project', label: '远程项目' },
+      transport,
     )
+
+  it.each(['codexhost', 'cclink'] as const)(
+    'keeps local-only entries disabled in fresh and previously pinned %s layouts',
+    async (transport) => {
+      const previousWorkspace = useWorkspaceStore.getState()
+      const previousUI = useUIStore.getState()
+      useWorkspaceStore.setState({
+        activeWorkspaceRef: remoteProject(transport),
+        settingsSnapshot: null,
+      })
+      useContextMenuStore.getState().hide('outside')
+      try {
+        await act(async () => root.render(<ActivityBar />))
+        const ids = Object.keys(localProjectEntries).filter(
+          (id) => id !== 'app-development' && id !== 'product-shape',
+        )
+        for (const capabilities of [
+          defaultCapabilities(),
+          { ...defaultCapabilities(), legacy: true, visible: ids, order: ids },
+        ]) {
+          act(() => useUIStore.setState({ capabilities }))
+          const list = openList()
+          for (const id of ids) expect(list.querySelector(`[data-capability="${id}"]`)).toBeNull()
+          click(button('全部'))
+          const popupIds = Array.from(
+            document.querySelectorAll<HTMLElement>('.activity-popup [data-capability]'),
+            (el) => el.dataset.capability,
+          )
+          expect(new Set(popupIds).size).toBe(popupIds.length)
+          for (const [id, name] of Object.entries(localProjectEntries)) {
+            if (id === 'app-development' || id === 'product-shape') {
+              expect(popupButton(name).disabled).toBe(false)
+              continue
+            }
+            const item = popupButton(name)
+            expect(item.dataset.capability).toBe(id)
+            expect(item.dataset.pinned).toBe('false')
+            expect(item.disabled).toBe(true)
+            expect(item.title).toBe('需要本地项目')
+            expect(pin(name).disabled).toBe(true)
+            click(item)
+            click(pin(name))
+            rightClick(item)
+            press(item, 'ContextMenu')
+            expect(useContextMenuStore.getState().open).toBe(false)
+          }
+          expect(useUIStore.getState().activePanel).toBe('workspace-home')
+          expect(useUIStore.getState().capabilities).toBe(capabilities)
+          click(button('全部'))
+        }
+      } finally {
+        act(() => root.unmount())
+        useUIStore.setState(previousUI)
+        useWorkspaceStore.setState(previousWorkspace)
+        useContextMenuStore.getState().hide('outside')
+      }
+    },
+  )
+
+  it('aligns disabled state and directory hints for remote workspaces', async () => {
+    const remote = remoteProject('codexhost')
     const previousWorkspace = useWorkspaceStore.getState()
     const previousCapabilities = useCapabilities.getState()
     useCapabilities.setState({
@@ -1031,38 +1087,48 @@ describe('ActivityBar', () => {
       expect(handoffs.title).toBe('远程项目暂不支持运行本地交办')
       expect(handoffs.querySelector('.activity-handoff-dot')).toBeNull()
       for (const removed of ['刷新', '同步', 'Bot', '会话']) expect(button(removed)).toBeNull()
-      expect(terminal.disabled).toBe(true)
-      expect(terminal.title).toBe('CodexHost 暂不提供远程终端')
+      expect(terminal.disabled).toBe(false)
 
       click(handoffs)
       expect(useUIStore.getState().activePanel).toBe('workspace-home')
 
       // Disabled locked tiles do not open a context menu that could bypass disabled state.
       useContextMenuStore.getState().hide('outside')
-      const rightClick = (el: HTMLElement) =>
-        act(() => {
-          el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
-        })
       rightClick(handoffs)
       expect(useContextMenuStore.getState().open).toBe(false)
 
-      // Disabled pinned non-locked tile (e.g. terminal without PTY) still allows unpinning, not opening a panel.
+      // The list remains available without a PTY.
       rightClick(terminal)
       expect(useContextMenuStore.getState()).toMatchObject({
         open: true,
         target: {
           kind: 'activity',
-          activityId: 'new-terminal',
-          capability: { pinned: true, panel: false },
+          activityId: 'terminal',
+          capability: { pinned: true, panel: true },
         },
       })
       useContextMenuStore.getState().hide('outside')
 
+      click(terminal)
+      expect(useUIStore.getState().activePanel).toBe('terminal')
       click(button('全部'))
-      for (const name of promotionNames) expect(popupButton(name).disabled).toBe(false)
+      expect(document.querySelectorAll('.cap-directory [data-capability="terminal"]')).toHaveLength(
+        1,
+      )
+      for (const name of [
+        '文件',
+        '进度',
+        '浏览器',
+        ...promotionNames,
+        '终端',
+        '网站与账号',
+        '数据源',
+        '远程清单',
+      ])
+        expect(popupButton(name).disabled).toBe(false)
       const note = document.querySelector('.activity-popup .remote-tools-note')?.textContent
       expect(note).toContain('能力页面只读')
-      expect(popupButton('远程清单').disabled).toBe(false)
+      expect(note).toContain('标注「需要本地项目」的能力仅在本地项目可用')
       const createBtn = document.querySelector<HTMLButtonElement>('.activity-popup .cap-new')!
       expect(createBtn.disabled).toBe(true)
       expect(createBtn.title).toBe('当前连接没有可用的远端 Agent，无法新建能力')
@@ -1074,20 +1140,6 @@ describe('ActivityBar', () => {
       expect(popupHandoffs.disabled).toBe(true)
       expect(popupHandoffs.textContent).toContain('远程项目暂不支持运行本地交办')
       expect(lockedButtons.some((el) => el.textContent?.includes('项目 Bot'))).toBe(false)
-
-      for (const name of ['App 开发', '前端', '结构设计', '后端', '定时任务']) {
-        const item = popupButton(name)
-        expect(item.disabled).toBe(true)
-        expect(item.title).toBe('需要本地项目')
-        expect(pin(name).disabled).toBe(true)
-        rightClick(item)
-        expect(useContextMenuStore.getState().open).toBe(false)
-      }
-
-      const popupIds = Array.from(
-        document.querySelectorAll<HTMLElement>('.activity-popup [data-capability]'),
-      ).map((el) => el.dataset.capability)
-      expect(new Set(popupIds).size).toBe(popupIds.length)
 
       // Even if a stale local diary/company settingsSnapshot lingers in store, remote never leaks local space UI.
       act(() => {
@@ -1103,7 +1155,7 @@ describe('ActivityBar', () => {
       })
       expect(container.querySelector('.activity-calendar')).toBeNull()
       expect(popupButton('默认能力')).not.toBeNull()
-      expect(button('今天')).toBeNull()
+      expect(document.querySelector('[data-capability^="diary:"]')).toBeNull()
 
       act(() => {
         useWorkspaceStore.setState({
@@ -1116,10 +1168,11 @@ describe('ActivityBar', () => {
           },
         })
       })
-      expect(button('项目')).toBeNull()
+      expect(document.querySelector('[data-capability^="company:"]')).toBeNull()
+      expect(popupButton('看板')).toBeNull()
       expect(popupButton('默认能力')).not.toBeNull()
 
-      // When remote PTY is available (e.g. CCLink online with shell.pty), terminal becomes enabled.
+      // The same entry remains available when PTY comes online.
       act(() => {
         useWorkspaceStore.setState({
           remoteStatus: {

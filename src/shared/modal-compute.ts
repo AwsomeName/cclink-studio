@@ -21,10 +21,34 @@ export const modalPath = z
     '请选择项目内相对路径，不能含隐藏文件或上级目录',
   )
 export const modalId = z.string().regex(/^studio-[0-9a-f]{24}$/)
+export const modalGuardrail = z.strictObject({
+  maxMinutes: z.number().int().min(1).max(60),
+  defaultBudgetUsd: z.number().min(0.05).max(100),
+  spendLimitConfirmed: z.boolean(),
+})
+export type ModalGuardrail = z.infer<typeof modalGuardrail>
+export const defaultModalGuardrail: ModalGuardrail = {
+  maxMinutes: 15,
+  defaultBudgetUsd: 1,
+  spendLimitConfirmed: false,
+}
+export function exceedsModalGuardrail(minutes: number, budgetUsd: number, guard: ModalGuardrail) {
+  return minutes > guard.maxMinutes || budgetUsd > guard.defaultBudgetUsd
+}
+const revision = z
+  .string()
+  .regex(/^[0-9a-f]{24}$/)
+  .optional()
 const target = {
   profile: z.string().min(1).max(128),
   workspaceId: z.string().min(1).max(512).optional(),
 }
+export const modalConfig = z.strictObject({
+  defaultProfile: target.profile.optional(),
+  cliPath: z.string().min(1).max(4096).optional(),
+  guardrail: modalGuardrail,
+})
+export type ModalConfig = z.infer<typeof modalConfig>
 export const modalRun = z.strictObject({
   action: z.literal('run'),
   ...target,
@@ -48,14 +72,30 @@ export const modalRequest = z.discriminatedUnion('action', [
     workspaceId: target.workspaceId,
     profile: target.profile.optional(),
   }),
+  z.strictObject({
+    action: z.literal('setDefault'),
+    profile: target.profile,
+    accountRevision: revision,
+  }),
+  z.strictObject({ action: z.literal('setCli'), cliPath: modalConfig.shape.cliPath }),
+  z.strictObject({
+    action: z.literal('setGuardrail'),
+    profile: target.profile,
+    guardrail: modalGuardrail,
+    accountRevision: revision,
+  }),
   modalRun.extend({
-    accountRevision: z
-      .string()
-      .regex(/^[0-9a-f]{24}$/)
-      .optional(),
+    accountRevision: revision,
+    sourceId: modalId.optional(),
+    expectedGuardrail: modalGuardrail.optional(),
   }),
   ...(['stop', 'fetch', 'clean'] as const).map((action) =>
-    z.strictObject({ action: z.literal(action), ...target, id: modalId }),
+    z.strictObject({
+      action: z.literal(action),
+      ...target,
+      id: modalId,
+      accountRevision: revision,
+    }),
   ),
 ])
 export type ModalRequest = z.infer<typeof modalRequest>
@@ -76,6 +116,13 @@ export interface ModalJob extends ModalRun {
   cleaned?: boolean
 }
 export interface ModalSnapshot {
+  sequence?: number
+  configWarning?: string
+  config: ModalConfig
+  cliInstalled?: boolean
+  cliVersion?: string
+  cliDefault?: string
+  shared?: boolean
   profiles: string[]
   profile?: string
   account?: string

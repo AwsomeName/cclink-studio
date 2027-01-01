@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { RemoteDesktopDevice } from '@shared/ipc/remote-desktop'
+import type { DesktopHostTarget } from '@shared/ipc/remote-desktop'
 import { DesktopLaunchButton } from './DesktopLaunchButton'
 import { useTabStore } from '../../stores/tab-store'
-import {
-  desktopStatusLabel,
-  isDesktopSessionLive,
-  useDesktopSessionStore,
-} from './desktop-session-store'
-import { findHostDesktopTab, openHostDesktop, type DesktopLaunchTarget } from './open-host-desktop'
+import { isDesktopSessionLive, useDesktopSessionStore } from './desktop-session-store'
+import { findHostDesktopTab, findOtherSession, type DesktopLaunchTarget } from './open-host-desktop'
+
+import { useDesktopKeepAliveStore } from './desktop-keep-alive'
+import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
 
 export function RemoteDesktopLaunchButton({
   target,
@@ -19,20 +18,36 @@ export function RemoteDesktopLaunchButton({
   onFocusGroup?: () => void
 }): React.ReactElement {
   const key = target.hostKey
-  const [device, setDevice] = useState<RemoteDesktopDevice | null>(null)
+  const [binding, setBinding] = useState<DesktopHostTarget | null>(null)
+  const device = binding?.device
+  const parked = useDesktopKeepAliveStore((s) => s.parked)
+  const hostsPath = useFixedSpacesStore((s) => s.spaces?.hosts?.workspacePath)
   const tabs = useTabStore((s) => s.tabs)
   const active = useTabStore((s) => s.activeTabId)
   const sessions = useDesktopSessionStore((s) => s.sessions)
-  const tab = findHostDesktopTab(target, tabs, active, sessions, device?.id)
+  const here = findHostDesktopTab(target, tabs, active, sessions, device?.id)
+  const other =
+    here && isDesktopSessionLive(sessions[here.id])
+      ? undefined
+      : findOtherSession(
+          target,
+          binding?.hostKeys ?? [key],
+          device?.id,
+          tabs,
+          parked,
+          sessions,
+          hostsPath,
+        )
+  const tab = other ?? here
   const view = tab && sessions[tab.id]
   const revision = useRef(0)
   const refresh = useCallback(async () => {
     const request = ++revision.current
     try {
       const result = await window.cclinkStudio.remoteDesktop.hostTarget(key)
-      if (request === revision.current) setDevice(result.device)
+      if (request === revision.current) setBinding(result)
     } catch {
-      if (request === revision.current) setDevice(null)
+      if (request === revision.current) setBinding(null)
     }
   }, [key])
   const connected = view?.phase === 'connected'
@@ -42,24 +57,16 @@ export function RemoteDesktopLaunchButton({
       revision.current++
     }
   }, [refresh, connected])
-  const name = '「' + target.hostName + '」远程桌面'
-  const hint =
-    view && isDesktopSessionLive(view)
-      ? '切回' + name + ' · ' + view.endpoint + ' · ' + desktopStatusLabel(view)
-      : view?.interrupted
-        ? '重新连接' + name + ' · ' + view.endpoint
-        : device
-          ? '打开' + name + ' · ' + device.host + ':' + device.port
-          : '连接' + name + ' · 首次需确认地址'
   return (
     <DesktopLaunchButton
+      entry={{ kind: 'host', target }}
+      tab={tab}
       view={view}
-      label="远程桌面"
-      hint={hint}
+      elsewhere={!!other}
       compact={compact}
-      scoped={!!target.tabScope}
+      device={device}
       refresh={refresh}
-      onClick={() => void openHostDesktop(target, onFocusGroup, device?.id)}
+      onFocusGroup={onFocusGroup}
     />
   )
 }

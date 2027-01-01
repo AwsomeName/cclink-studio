@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef } from 'react'
 import { create } from 'zustand'
+import { localModelRuntimeKeySchema } from '@shared/agent-model'
 import type { AgentPromptSuggestion } from '@shared/agent-protocol'
 import {
   savedPromptSuggestion,
@@ -16,6 +17,7 @@ export type SuggestionTurn = Pick<
 }
 export type SuggestionSource = SuggestionTurn & {
   completed: boolean
+  modelId?: string | null
   manualTurns?: () => PromptSuggestionRequest['recentTurns'] | undefined
 }
 
@@ -77,7 +79,8 @@ function replace(key: string, slot?: Slot) {
   useSlots.setState(slots, true)
 }
 
-let lastSavedJson: string | null = null
+// The first change may clear a restored preview before this process has written anything.
+let lastSavedJson: string | null | undefined
 useSlots.subscribe((slots) => {
   const saved = [...slots.values()]
     .filter((slot) => typeof slot.suggestion === 'string' && slot.suggestion.length > 0)
@@ -154,6 +157,7 @@ export function syncPromptSuggestionRuntime(
   replace(key, {
     ...slot,
     runtime,
+    suggestion: slot.suggestion === null ? null : undefined,
     loadingRequestId: undefined,
     manualOwner: undefined,
     manualNotice: undefined,
@@ -273,7 +277,7 @@ export function failManualPromptSuggestion(
     reason === 'empty' || reason === 'filtered'
       ? '暂无合适建议'
       : reason === 'unavailable' || reason === 'timeout'
-        ? '建议生成失败，按 Enter 重试'
+        ? '建议生成失败，按 Tab 或 Enter 重试'
         : undefined
   replace(keyOf(turn), {
     ...slot,
@@ -299,7 +303,7 @@ export function startManualPromptSuggestion(
   source: SuggestionSource,
   owner: symbol,
   mounts: readonly string[],
-) {
+): boolean {
   const { workspaceKey, conversationId, runId, runtime } = source
   const turn = { workspaceKey, conversationId, runId, runtime }
   const key = keyOf(turn)
@@ -311,9 +315,11 @@ export function startManualPromptSuggestion(
     slot?.loadingRequestId ||
     (slot?.runId === runId && slot.runtime === runtime && slot.suggestion)
   )
-    return
+    return false
+  const expectedRuntime = localModelRuntimeKeySchema.safeParse(runtime)
+  if (!expectedRuntime.success) return false
   const recentTurns = source.manualTurns()
-  if (!recentTurns?.length) return
+  if (!recentTurns?.length) return false
   const requestId = crypto.randomUUID()
   // A manual request permanently closes the automatic delivery window for this turn.
   replace(key, {
@@ -324,12 +330,21 @@ export function startManualPromptSuggestion(
     baselineMountIds: new Set(mounts),
   })
   void window.cclinkStudio.agent
-    .requestPromptSuggestion({ workspaceKey, conversationId, runId, requestId, recentTurns })
+    .requestPromptSuggestion({
+      workspaceKey,
+      conversationId,
+      runId,
+      requestId,
+      recentTurns,
+      expectedRuntime: expectedRuntime.data,
+      ...(source.modelId !== undefined ? { modelId: source.modelId } : {}),
+    })
     .then((result) => {
       if (result.status === 'ok') deliverManualPromptSuggestion(turn, requestId, result.suggestion)
       else failManualPromptSuggestion(turn, requestId, result.status)
     })
     .catch(() => failManualPromptSuggestion(turn, requestId, 'unavailable'))
+  return true
 }
 
 export function usePromptSuggestion(
@@ -352,7 +367,7 @@ export function usePromptSuggestion(
     },
     [workspaceKey, conversationId, runId, runtime],
   )
-  useLayoutEffect(() => () => cancel(true), [cancel])
+  useLayoutEffect(() => () => cancel(true), [cancel, source?.modelId])
   const noticeId = slot?.manualNotice?.id
   useLayoutEffect(() => {
     if (!noticeId || !key || slot?.manualOwner !== owner.current) return
@@ -437,12 +452,12 @@ export function usePromptSuggestion(
   const eligible = !hidden && slot && slot.runId === runId && slot.runtime === runtime
   const visible = completed && eligible
   const requestManualSuggestion = useCallback(() => {
-    if (source && !hidden)
-      startManualPromptSuggestion(
-        source,
-        owner.current,
-        persistentMountSig ? persistentMountSig.split('\0') : [],
-      )
+    if (!source || hidden) return false
+    return startManualPromptSuggestion(
+      source,
+      owner.current,
+      persistentMountSig ? persistentMountSig.split('\0') : [],
+    )
   }, [source, hidden, persistentMountSig])
   return {
     text: visible ? (slot?.suggestion ?? undefined) : undefined,

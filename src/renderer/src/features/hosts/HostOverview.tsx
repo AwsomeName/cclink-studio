@@ -13,6 +13,8 @@ import { copyTextToClipboard } from '../../utils/clipboard'
 import { useWorkspaceOpenStore } from '../workspace-open/workspace-open-store'
 import { openWorkspaceRef } from '../workspace-open/workspace-open-controller'
 import { visitConversation } from '../agent-conversations/visit-conversation'
+import { KAGGLE_HOST } from '@shared/kaggle-compute'
+import { KaggleHostOverview } from './KaggleHostOverview'
 import { MODAL_HOST } from '@shared/modal-compute'
 import { COLAB_HOST } from '@shared/colab-compute'
 import { ModalHostOverview } from './ModalHostOverview'
@@ -71,6 +73,7 @@ function Overview({ entry }: { entry: HostEntry }): React.ReactElement {
   const ref = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const target = hostDesktopTarget(entry.id, ref)
   const [busy, run] = useAction()
+  if (entry.id === KAGGLE_HOST) return <KaggleHostOverview busy={busy} run={run} />
   if (entry.id === MODAL_HOST) return <ModalHostOverview busy={busy} run={run} />
   if (entry.id === COLAB_HOST) return <ColabHostOverview busy={busy} run={run} />
   if (entry.android) {

@@ -1,3 +1,8 @@
+import { projectView } from '@shared/project-view'
+import { workspaceRefLabel, type ProjectRef } from '@shared/workspace-ref'
+import { projectCurrent } from '../remote-session/project-session-port'
+import { useCclinkStore } from '../../stores/cclink-store'
+import { openRemoteFile } from '../cclink-remote/remote-file-navigation'
 import { selectProjectConversation } from '../agent-conversations/project-conversations'
 import { useLayoutEffect } from 'react'
 import { productObjectKey, productNodeRound } from '@shared/app-development'
@@ -37,7 +42,12 @@ import {
 } from './AppDevelopmentViews'
 import { setProductLocator } from './product-locate'
 import { observeProduct } from './product-observer'
-import { recallProduct, rememberProduct, rememberProductView } from './product-snapshot-cache'
+import {
+  productCacheKey,
+  recallProduct,
+  rememberProduct,
+  rememberProductView,
+} from './product-snapshot-cache'
 
 function showProductPanel() {
   const ui = useUIStore.getState()
@@ -52,10 +62,15 @@ function objectKey(snapshot: ProductSnapshot, node: ProductNode) {
   return productObjectKey(snapshot.productId, node)
 }
 
-function startSession(root: string, tabId: string, generation: number) {
+function startSession(ref: ProjectRef, tabId: string, generation: number, cacheKey: string) {
+  const root = ref.path
+  const { readOnly } = projectView(ref, 'app-development')
+  const active = projectCurrent(ref)
+  let disposed = false
   const current = () =>
-    useWorkspaceStore.getState().generation === generation &&
-    currentLocalRoot() === root &&
+    !disposed &&
+    active() &&
+    (ref.kind === 'remote' || currentLocalRoot() === root) &&
     useTabStore.getState().activeTabId === tabId
   const tab = () => useTabStore.getState().tabs.find((t) => t.id === tabId)
   let wanted = tab()?.productSelection
@@ -125,11 +140,17 @@ function startSession(root: string, tabId: string, generation: number) {
       revealVersion: s.revealVersion + 1,
       overviewVersion: overview ? s.revealVersion + 1 : s.overviewVersion,
       conversationId: s.process?.discussion ?? useAgentStore.getState().activeConversationId,
-      notice: node.bindable ? '' : '仅供查看，当前对象未绑定会话',
+      notice:
+        snapshot.status === 'error'
+          ? snapshot.issues.join('；')
+          : node.bindable
+            ? ''
+            : '仅供查看，当前对象未绑定会话',
     }))
     showProductPanel()
   }
   const onSelectState = (node: ProductNode, stateName: string, via?: ProductNode) => {
+    if (!current()) return
     const currentSelected = useProduct.getState().selected
     if (currentSelected === node && (via ?? null) === useProduct.getState().via) {
       useProduct.setState({ selectedState: stateName })
@@ -137,27 +158,32 @@ function startSession(root: string, tabId: string, generation: number) {
     }
     onSelect(node, via, stateName)
   }
+  const currentScan = () => {
+    const scan = useProduct.getState().snapshot as ProductScan | null
+    return current() && scan?.activationGeneration === generation ? scan : null
+  }
   let focusAfterWrite: string | undefined
   const observer = observeProduct(
     window.cclinkStudio.fs,
-    root,
+    ref,
+    generation,
     (snapshot, notice) => {
       if (!current()) return
       const { selected: prior, snapshot: previous } = useProduct.getState()
-      if ((!snapshot || snapshot.status === 'error') && previous?.nodes.length) {
+      if (!snapshot && previous) {
         const nodes = previous.nodes.map((node) => ({ ...node, bindable: false }))
-        notice = '读取失败，以下为上次结果，已过期。请重新扫描。'
-        snapshot = {
+        notice = '上次结果已过期。' + notice
+        const stale: ProductSnapshot = {
           ...previous,
           nodes,
           complete: false,
           status: 'error',
-          issues: snapshot?.issues ?? [notice],
+          issues: [notice],
         }
         const selected = nodes.find((n) => n.key === prior?.key) ?? null
         deferred = undefined
         confirming = false
-        useProduct.setState({ snapshot, notice, selected, via: null, checking: false })
+        useProduct.setState({ snapshot: stale, notice, selected, via: null, checking: false })
         return
       }
       if (focusAfterWrite && snapshot?.complete) {
@@ -216,11 +242,8 @@ function startSession(root: string, tabId: string, generation: number) {
       const via = snapshot && findVia(snapshot, selected)
       if (selected && !via) wantedVia = undefined
       remember(selected)
-      const mockupOrigin =
-        snapshot && 'mockupOrigin' in snapshot
-          ? (snapshot as ProductScan).mockupOrigin
-          : useProduct.getState().mockupOrigin
-      const prevState = useProduct.getState().selectedState
+      const mockupOrigin = snapshot?.mockupOrigin
+      const { selectedState: prevState, mockupOrigin: priorOrigin } = useProduct.getState()
       const nextStates = [
         ...(selected?.screenSpec?.states.map((s) => s.name) ?? []),
         ...(selected?.alternativeSpec?.states.map((s) => s.name) ?? []),
@@ -228,7 +251,12 @@ function startSession(root: string, tabId: string, generation: number) {
       const selectedState =
         selected?.key === prior?.key &&
         prevState &&
-        (nextStates.length === 0 || nextStates.includes(prevState))
+        ((mockupOrigin &&
+          mockupOrigin === priorOrigin &&
+          selected?.mockupPath === prior?.mockupPath &&
+          selected?.alternativeMockupPath === prior?.alternativeMockupPath) ||
+          nextStates.length === 0 ||
+          nextStates.includes(prevState))
           ? prevState
           : (nextStates[0] ?? null)
       useProduct.setState((s) => ({
@@ -241,8 +269,17 @@ function startSession(root: string, tabId: string, generation: number) {
         checking: false,
         casesReloadToken: (s.casesReloadToken ?? 0) + 1,
       }))
-      if (snapshot && snapshot.status !== 'error')
-        rememberProduct(root, { snapshot, mockupOrigin, generation })
+      // A dirty scan or a pending removal confirmation never gets here.
+      if (snapshot && current()) {
+        const failed = () => {
+          if (current() && useProduct.getState().snapshot === snapshot)
+            useProduct.setState({ notice: '资料确认失败，请刷新后重试' })
+        }
+        void window.cclinkStudio.fs.acceptProductScan(snapshot.scanSequence).then((ok) => {
+          if (!ok) failed()
+        }, failed)
+      }
+      if (snapshot?.complete) rememberProduct(cacheKey, { snapshot, mockupOrigin, generation })
       if (target) {
         const owner = request?.via
           ? snapshot?.nodes.find((n) => objectKey(snapshot, n) === request.via)
@@ -254,6 +291,7 @@ function startSession(root: string, tabId: string, generation: number) {
     () => {
       if (current()) useProduct.setState({ checking: true, notice: '正在核对产品目录…' })
     },
+    () => currentScan()?.scanSequence,
   )
   const onDefineAction = async (
     payload: ProductDefineActionInput,
@@ -326,13 +364,14 @@ function startSession(root: string, tabId: string, generation: number) {
     }
   }
   const onReadCases = async (featurePath: string): Promise<ProductCasesSnapshot | null> => {
-    if (!current()) return null
+    const scan = currentScan()
+    if (!scan) return null
     const result = await window.cclinkStudio.fs.readProductCases({
-      workspacePath: root,
+      workspaceRef: ref,
+      scanSequence: scan.scanSequence,
       featurePath,
     })
-    if (!current()) return null
-    return result
+    return currentScan() === scan ? result : null
   }
   const onCasesAction = async (
     payload: ProductCasesActionInput,
@@ -348,16 +387,13 @@ function startSession(root: string, tabId: string, generation: number) {
       } as ProductCasesAction)
       if (!current()) return null
       const stillSameNode = useProduct.getState().selected?.key === startedKey
-      useProduct.setState((s) => ({
+      useProduct.setState({
         actionBusy: false,
-        casesReloadToken: (s.casesReloadToken ?? 0) + 1,
         ...(stillSameNode
           ? { actionFeedback: { tone: 'ok', text: result.message, action: result.action } }
           : {}),
-      }))
-      if (result.action !== 'toggleSeen') {
-        observer.refresh()
-      }
+      })
+      observer.refresh()
       return result
     } catch (error) {
       if (!current()) return null
@@ -371,13 +407,14 @@ function startSession(root: string, tabId: string, generation: number) {
     }
   }
   const onReadIterate = async (featurePath: string): Promise<ProductIterateSnapshot | null> => {
-    if (!current()) return null
+    const scan = currentScan()
+    if (!scan) return null
     const result = await window.cclinkStudio.fs.readProductIterate({
-      workspacePath: root,
+      workspaceRef: ref,
+      scanSequence: scan.scanSequence,
       featurePath,
     })
-    if (!current()) return null
-    return result
+    return currentScan() === scan ? result : null
   }
   const onIterateAction = async (
     payload: ProductIterateActionInput,
@@ -394,13 +431,12 @@ function startSession(root: string, tabId: string, generation: number) {
       if (!current()) return null
       const stillSameNode = useProduct.getState().selected?.key === startedKey
       const feedbackText = result.message
-      useProduct.setState((s) => ({
+      useProduct.setState({
         actionBusy: false,
-        casesReloadToken: (s.casesReloadToken ?? 0) + 1,
         ...(stillSameNode
           ? { actionFeedback: { tone: 'ok', text: feedbackText, action: result.action } }
           : {}),
-      }))
+      })
       observer.refresh()
       return result
     } catch (error) {
@@ -416,7 +452,7 @@ function startSession(root: string, tabId: string, generation: number) {
   }
   // Show the last good result at once. It stays in the checking state, so edits
   // and sending wait for the scan that the observer has just started.
-  const cached = recallProduct(root, generation)
+  const cached = recallProduct(cacheKey, generation)
   const restored =
     cached?.snapshot.nodes.find((n) => n.bindable && objectKey(cached.snapshot, n) === wanted) ??
     null
@@ -436,58 +472,65 @@ function startSession(root: string, tabId: string, generation: number) {
       notice: '先显示上次内容，正在核对最新资料…',
     }),
     conversationId: useAgentStore.getState().activeConversationId,
-    onViewRun: (id) => {
-      if (!current()) return
-      const prior = useProduct.getState().process
-      const active = useAgentStore.getState().activeConversationId
-      const discussion = prior?.id === active ? prior.discussion : active
-      if (!selectProjectConversation({ kind: 'local', path: root }, undefined, id)) {
-        useProduct.setState({ notice: '该后台会话已关闭或不在当前项目，请在会话列表中核对。' })
-        return
-      }
-      useProduct.setState({ process: id === discussion ? undefined : { id, discussion } })
-      showProductPanel()
-    },
+    readOnly,
+    onViewRun: readOnly
+      ? undefined
+      : (id) => {
+          if (!current()) return
+          const prior = useProduct.getState().process
+          const active = useAgentStore.getState().activeConversationId
+          const discussion = prior?.id === active ? prior.discussion : active
+          if (!selectProjectConversation({ kind: 'local', path: root }, undefined, id)) {
+            useProduct.setState({ notice: '该后台会话已关闭或不在当前项目，请在会话列表中核对。' })
+            return
+          }
+          useProduct.setState({ process: id === discussion ? undefined : { id, discussion } })
+          showProductPanel()
+        },
     onSelect,
     onSelectState,
-    onTreeAction: async (input, preserveSelection) => {
-      const state = useProduct.getState()
-      if (!current() || state.actionBusy || state.checking) throw Error('请等待目录核对完成')
-      useProduct.setState({ actionBusy: true, actionFeedback: null })
-      const write = input.action !== 'previewSource' && input.action !== 'previewCopy'
-      try {
-        const result = await window.cclinkStudio.fs.productTreeAction({
-          ...input,
-          workspacePath: root,
-        })
-        if (!current()) throw Error('工作空间已切换')
-        if (write && !preserveSelection) {
-          if (input.action === 'delete') state.onOverview()
-          else focusAfterWrite = result.path
-        }
-        return result
-      } finally {
-        if (current()) {
-          useProduct.setState({ actionBusy: false })
-          if (write) observer.refresh()
-        }
-      }
-    },
-    onDefineAction,
-    onDevelopAction,
+    onTreeAction: readOnly
+      ? undefined
+      : async (input, preserveSelection) => {
+          const state = useProduct.getState()
+          if (!current() || state.actionBusy || state.checking) throw Error('请等待目录核对完成')
+          useProduct.setState({ actionBusy: true, actionFeedback: null })
+          const write = input.action !== 'previewSource' && input.action !== 'previewCopy'
+          try {
+            const result = await window.cclinkStudio.fs.productTreeAction({
+              ...input,
+              workspacePath: root,
+            })
+            if (!current()) throw Error('工作空间已切换')
+            if (write && !preserveSelection) {
+              if (input.action === 'delete') state.onOverview()
+              else focusAfterWrite = result.path
+            }
+            return result
+          } finally {
+            if (current()) {
+              useProduct.setState({ actionBusy: false })
+              if (write) observer.refresh()
+            }
+          }
+        },
+    onDefineAction: readOnly ? undefined : onDefineAction,
+    onDevelopAction: readOnly ? undefined : onDevelopAction,
     onReadCases,
-    onCasesAction,
-    onPreviewRound: async (input) => {
-      if (!current()) throw Error('工作空间已切换')
-      const result = await window.cclinkStudio.fs.previewProductRound({
-        ...input,
-        workspacePath: root,
-      })
-      if (!current()) throw Error('工作空间已切换')
-      return result
-    },
+    onCasesAction: readOnly ? undefined : onCasesAction,
+    onPreviewRound: readOnly
+      ? undefined
+      : async (input) => {
+          if (!current()) throw Error('工作空间已切换')
+          const result = await window.cclinkStudio.fs.previewProductRound({
+            ...input,
+            workspacePath: root,
+          })
+          if (!current()) throw Error('工作空间已切换')
+          return result
+        },
     onReadIterate,
-    onIterateAction,
+    onIterateAction: readOnly ? undefined : onIterateAction,
     onClearFeedback: () => {
       if (current()) useProduct.setState({ actionFeedback: null })
     },
@@ -504,7 +547,7 @@ function startSession(root: string, tabId: string, generation: number) {
         selected: null,
         selectedState: null,
         via: null,
-        notice: s.checking ? s.notice : '',
+        notice: s.checking || s.snapshot?.status === 'error' ? s.notice : '',
       }))
     },
     onReveal: async (node) => {
@@ -528,6 +571,14 @@ function startSession(root: string, tabId: string, generation: number) {
         useProduct.setState({ notice: '上次结果已过期，请重新扫描后再定位' })
         return
       }
+      if (ref.kind === 'remote') {
+        openRemoteFile(
+          ref,
+          node.kind === 'feature' || node.kind === 'group' ? node.path + '/node.yaml' : node.path,
+          { viewOnly: true },
+        )
+        return
+      }
       useUIStore.getState().showPanel('files')
       let path = root
       for (const part of node.path.split('/')) {
@@ -537,50 +588,54 @@ function startSession(root: string, tabId: string, generation: number) {
       if (relevant()) await revealInFileTree(path, relevant)
     },
   })
-  setProductLocator((place) => {
-    const { snapshot } = useProduct.getState()
-    const node = snapshot?.nodes.find((n) =>
-      'path' in place
-        ? place.path === root + '/' + n.path
-        : n.bindable && objectKey(snapshot, n) === place.target,
-    )
-    if (!current() || !node) return false
-    onSelect(node)
-    return true
-  })
-  // A run may end without a receipt (and hence without a filesystem notification).
-  const unsubscribe = useAgentStore.subscribe((next, previous) => {
-    if (!current()) return
-    const { process, snapshot } = useProduct.getState()
-    if (process && next.activeConversationId !== process.id)
-      useProduct.setState({ process: undefined })
-    if (next.conversations === previous.conversations) return
-    const ended = (job?: { conversationId?: string; runId?: string }) =>
-      !!job?.conversationId &&
-      !!job.runId &&
-      previous.conversations[job.conversationId]?.activeRunId === job.runId &&
-      next.conversations[job.conversationId]?.activeRunId !== job.runId
-    if (
-      snapshot?.nodes.some(
-        (n) =>
-          ended(n.screenWorkflow?.lastRedraw) ||
-          ended(n.featureWorkflow?.caseRun) ||
-          n.featureWorkflow?.iterateJobs?.some(ended) ||
-          n.featureWorkflow?.devJobs?.some(ended),
+  if (!readOnly)
+    setProductLocator((place) => {
+      const { snapshot } = useProduct.getState()
+      const node = snapshot?.nodes.find((n) =>
+        'path' in place
+          ? place.path === root + '/' + n.path
+          : n.bindable && objectKey(snapshot, n) === place.target,
       )
-    )
-      observer.refresh()
-  })
+      if (!current() || !node) return false
+      onSelect(node)
+      return true
+    })
+  // A run may end without a receipt (and hence without a filesystem notification).
+  const unsubscribe = readOnly
+    ? undefined
+    : useAgentStore.subscribe((next, previous) => {
+        if (!current()) return
+        const { process, snapshot } = useProduct.getState()
+        if (process && next.activeConversationId !== process.id)
+          useProduct.setState({ process: undefined })
+        if (next.conversations === previous.conversations) return
+        const ended = (job?: { conversationId?: string; runId?: string }) =>
+          !!job?.conversationId &&
+          !!job.runId &&
+          previous.conversations[job.conversationId]?.activeRunId === job.runId &&
+          next.conversations[job.conversationId]?.activeRunId !== job.runId
+        if (
+          snapshot?.nodes.some(
+            (n) =>
+              ended(n.screenWorkflow?.lastRedraw) ||
+              ended(n.featureWorkflow?.caseRun) ||
+              n.featureWorkflow?.iterateJobs?.some(ended) ||
+              n.featureWorkflow?.devJobs?.some(ended),
+          )
+        )
+          observer.refresh()
+      })
   window.addEventListener('focus', observer.refresh)
   showProductPanel()
   return () => {
-    setProductLocator()
+    disposed = true
+    if (!readOnly) setProductLocator()
     window.removeEventListener('focus', observer.refresh)
-    unsubscribe()
+    unsubscribe?.()
     observer.stop()
     const { selected, selectedState } = useProduct.getState()
     rememberProductView(
-      root,
+      cacheKey,
       selected ? { selectedKey: selected.key, selectedState: selectedState ?? null } : undefined,
     )
     useProduct.setState(empty)
@@ -589,10 +644,22 @@ function startSession(root: string, tabId: string, generation: number) {
 
 export function useProductSession(tabId: string | null) {
   const root = useActiveLocalRoot()
+  const ref = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const generation = useWorkspaceStore((s) => s.generation)
+  const committing = useWorkspaceStore((s) => s.committing)
+  const cacheKey = useCclinkStore((s) =>
+    ref.kind === 'global' ? null : productCacheKey(ref, s.session.user?.id),
+  )
   useLayoutEffect(() => {
-    if (tabId && root) return startSession(root, tabId, generation)
-  }, [tabId, root, generation])
+    if (
+      !committing &&
+      tabId &&
+      cacheKey &&
+      ref.kind !== 'global' &&
+      (ref.kind === 'remote' || root)
+    )
+      return startSession(ref, tabId, generation, cacheKey)
+  }, [tabId, ref, root, generation, cacheKey, committing])
   const { selected, snapshot, conversationId, checking } = useProduct()
   const chatId = useAgentStore((s) => s.activeConversationId)
   const eligible = useAgentStore((s) => {
@@ -643,7 +710,7 @@ export function useProductSession(tabId: string | null) {
 }
 
 export function ProductSidebar() {
-  const projectName = useActiveLocalRoot()?.split('/').filter(Boolean).at(-1)
+  const projectName = useWorkspaceStore((s) => workspaceRefLabel(s.activeWorkspaceRef))
   const layout = useTabStore((s) => s.tabs.find((t) => t.id === s.activeTabId)?.productTree)
   const view = useProduct()
   const { treeEdit, snapshot, onTreeAction } = view
@@ -678,7 +745,13 @@ function saveTreeLayout(productTree: ProductTreeLayout) {
   }))
 }
 export function ProductDetail() {
-  return <AppDevelopmentDetail key={useWorkspaceStore((s) => s.generation)} {...useProduct()} />
+  const view = useProduct()
+  const generation = useWorkspaceStore((s) => s.generation)
+  const ref = useWorkspaceStore((s) => s.activeWorkspaceRef)
+  const scope = useCclinkStore((s) =>
+    ref.kind === 'remote' ? productCacheKey(ref, s.session.user?.id) : '',
+  )
+  return <AppDevelopmentDetail key={generation + scope} {...view} />
 }
 function targetName({ selected, via, snapshot }: ProductView): string {
   if (!selected) return ''
@@ -692,7 +765,7 @@ export function useProductComposerHints(conversationId: string) {
   const view = useProduct()
   const bound = useAgentStore((s) => !!s.conversations[conversationId]?.productContext)
   const { selected, via, snapshot } = view
-  if (!bound || !selected || !snapshot) return undefined
+  if (view.readOnly || !bound || !selected || !snapshot) return undefined
   const sibling = snapshot.nodes.find(
     (n) => n.kind === 'screen' && n !== selected && n.parentKey === selected.parentKey,
   )

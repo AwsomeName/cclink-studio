@@ -1,4 +1,4 @@
-import { GitBackupError } from '../git-backup/git-backup-error'
+import { transferErrorCode } from './sync-transfer-error'
 import type { GitTransferResult } from '../../shared/git'
 import type { FileService } from '../fs/file-service'
 import { gitIpcContracts } from '../../shared/git'
@@ -77,7 +77,7 @@ export function registerGitIpc(
         return {
           success: false,
           error: {
-            code: error instanceof GitBackupError ? error.code : 'GIT_TRANSFER_FAILED',
+            code: transferErrorCode(error),
             message: error instanceof Error ? error.message : 'Git 操作失败',
             operation: input.action,
           },

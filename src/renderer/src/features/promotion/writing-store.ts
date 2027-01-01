@@ -1,6 +1,7 @@
+import { openPromotionPage, revealPromotionChat } from './promotion-navigation'
 import { panelForStage } from './promotion-stages'
+import type { DisplayDraft } from './remote-data'
 import { remoteWriting } from './remote-commands'
-import { revealTabFromConversation } from '../../utils/activate-or-focus-tab'
 import { useEffect } from 'react'
 import { createStore, useStore } from 'zustand'
 import { sameWorkspaceIdentity, type ProjectRef } from '@shared/workspace-ref'
@@ -29,13 +30,20 @@ import { createPromotionProjection, watchPromotionFiles } from './promotion-stor
 import type { Tab } from '../../types'
 
 export const statusFilters = ['全部', '待写稿', '写作中', '已定稿'] as const
-export function topicProgress(drafts: Manuscript[], planned: string[] = []) {
+export function isVerifiedFinal(draft: DisplayDraft) {
+  return !!draft.final && !draft.finalPending
+}
+export function draftStatus(draft: DisplayDraft) {
+  return draft.finalPending ? '待核对' : draft.final ? '已定稿' : '写作中'
+}
+export function topicProgress(drafts: DisplayDraft[], planned: string[] = []) {
   const targets = new Set(planned)
   const relevant = targets.size
     ? drafts.filter((d) => targets.has(platforms[d.platformId].name))
     : drafts
   const total = targets.size || relevant.length
-  const done = relevant.filter((d) => d.final).length
+  const done = relevant.filter(isVerifiedFinal).length
+  if (relevant.some((d) => d.finalPending)) return { total, done, status: '待核对' }
   return { total, done, status: !relevant.length ? '待写稿' : done === total ? '已定稿' : '写作中' }
 }
 export function writingTarget({ platformId, folder }: WritingTarget) {
@@ -54,17 +62,9 @@ export function editWriting(
   }))
 }
 export function writingOverview(ref: ProjectRef) {
-  revealTabFromConversation()
-  useTabStore.getState().openTab({
-    type: 'promotion',
-    promotionStage: 'drafts',
-    title: '全部主题',
-    icon: '◫',
-    workspaceRef: ref,
-  })
+  openPromotionPage(ref, 'drafts')
 }
 export function openManuscript(ref: ProjectRef, draft: Manuscript, title: string) {
-  revealTabFromConversation()
   const ui = useUIStore.getState()
   ui.showPanel(panelForStage('drafts'))
   useTabStore.getState().openTab({
@@ -75,6 +75,7 @@ export function openManuscript(ref: ProjectRef, draft: Manuscript, title: string
     workspaceRef: ref,
     writing: { ...writingTarget(draft), topicId: draft.topicId, mode: 'outline' },
   })
+  revealPromotionChat(useTabStore.getState().activeTabId)
 }
 export interface Handoff {
   workspacePath: string
@@ -163,12 +164,18 @@ function createWriting(ref: ProjectRef, generation: number, ownerRevision: numbe
           )
           if (ticket !== sequence) return
           const selected = index.topics.find((t) => t.id === get().topicId)?.id ?? topicId
+          const previous = get().path
+          const invalidated =
+            !writing &&
+            previous &&
+            index.drafts.some((d: DisplayDraft) => d.finalPending && manuscriptPath(d) === previous)
+          const unavailable = writing && !packet
           set({
             index,
-            warning,
+            warning: unavailable ? undefined : warning,
             topicId: selected,
-            error: undefined,
-            ...(packet ? { packet, path } : {}),
+            error: unavailable ? warning : undefined,
+            ...(writing || invalidated ? { packet, path } : {}),
           })
         } catch (error) {
           if (ticket === sequence && current())

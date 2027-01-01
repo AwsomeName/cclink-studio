@@ -135,7 +135,7 @@ const types = {
   cad: (f: CloudFile) => /\.(step|stp|stl|iges|igs|dxf|dwg|fcstd|3mf)$/i.test(f.name),
 }
 export type Scan = {
-  queue: { parent: string; token?: string }[]
+  queue: { parent: string; token?: string; name?: string }[]
   seen: Set<string>
   tokens: Set<string>
   partial: boolean
@@ -167,9 +167,17 @@ export async function browse(
       if (state.seen.has(file.id)) continue
       state.seen.add(file.id)
       if (input.action === 'search') {
-        if (file.mimeType === driveFolder) state.queue.push({ parent: file.id })
-        if (input.name && !file.name.toLowerCase().includes(input.name.toLowerCase())) continue
-        if (input.type && !types[input.type](file)) continue
+        const directory = file.mimeType === driveFolder
+        if (directory) state.queue.push({ parent: file.id, name: file.name })
+        const term = input.name?.toLowerCase()
+        if (
+          term &&
+          !file.name.toLowerCase().includes(term) &&
+          !current.name?.toLowerCase().includes(term)
+        )
+          continue
+        if (input.type && ((directory && input.type !== 'folder') || !types[input.type](file)))
+          continue
       }
       files.push(file)
     }

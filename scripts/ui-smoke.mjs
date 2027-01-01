@@ -343,7 +343,7 @@ async function ensureActivityPanel(page, panelId, title) {
   })
   if (state.activePanel !== panelId || !state.sidebarVisible) {
     await showProjectNavigation(page)
-    const button = await sidebarEntry(page, title === 'Terminal' ? '终端记录' : title)
+    const button = await sidebarEntry(page, title === 'Terminal' ? '终端' : title)
     await button.click()
   }
 }
@@ -629,7 +629,7 @@ async function main() {
       '结构设计',
       '硬件生产',
       '新建能力',
-      '终端记录',
+      '终端',
       '网站与账号',
       '定时任务',
       '数据源',
@@ -2090,7 +2090,7 @@ async function main() {
     await clickByTitle(page, 'Terminal')
     await page.waitForTimeout(200)
     assert(
-      (await page.locator('.sidebar-header-title').innerText()) === '终端记录',
+      (await page.locator('.sidebar-header-title').innerText()) === '终端',
       'terminal panel missing',
     )
     await clickByTitle(page, '文件')
@@ -3935,7 +3935,7 @@ async function main() {
         window.cclinkStudio.terminal.writePty({ terminalSessionId: sessionId, data: 'exit\r' }),
       initialTerminal.sessionId,
     )
-    const restartButton = page.locator('button[title="重新启动终端"]')
+    const restartButton = page.locator('button[title="继续"]')
     await restartButton.waitFor({ state: 'visible', timeout: 10_000 })
     await restartButton.click()
     await waitForAsyncFunction(

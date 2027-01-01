@@ -37,10 +37,13 @@ afterEach(() => {
 
 describe('Studio 设置位置', () => {
   it('routes both cloud connection labels to Drive without falling back to model keys', () => {
-    for (const query of ['Google Drive', '其他服务连接', '素材与云服务'])
-      expect(searchSettings(query)).toContainEqual(
-        expect.objectContaining({ service: 'google-drive' }),
+    for (const query of ['Google Drive', '其他服务连接', '素材与云服务', '云盘']) {
+      const hit = searchSettings(query)[0]
+      expect(hit).toMatchObject({ sectionId: 'connections', service: 'google-drive' })
+      expect(renderToStaticMarkup(<SettingsPage initialSection={settingRoute(hit)} />)).toContain(
+        '连接 Google Drive',
       )
+    }
     expect(
       renderToStaticMarkup(<SettingsPage initialSection="connections:google-drive" />),
     ).toContain('连接 Google Drive')

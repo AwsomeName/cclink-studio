@@ -190,3 +190,43 @@ it('leaves the form usable when lookup fails', async () => {
   expect(host.textContent).toContain('未能读取主机信息')
   expect(input().disabled).toBe(false)
 })
+
+it.each(['unchanged', 'host', 'port'])(
+  'keeps the selected identity among duplicate endpoints unless edited (%s)',
+  async (change) => {
+    const second = { ...device, id: 'second', name: 'Second' }
+    api.listDevices.mockResolvedValue([device, second])
+    api.saveDevice.mockResolvedValue(second)
+    await act(async () =>
+      root.render(
+        <RemoteDesktopTab tab={{ ...tab, desktopMode: 'vnc', desktopTarget: undefined }} active />,
+      ),
+    )
+    const select = host.querySelector('select')!
+    await act(async () => {
+      select.value = second.id
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(input().value).toBe(device.host)
+    if (change !== 'unchanged') {
+      const field =
+        change === 'host' ? input() : host.querySelector<HTMLInputElement>('input[type=number]')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+          field,
+          change === 'host' ? 'other.local' : '5902',
+        )
+        field.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+    }
+    await act(async () => {
+      host
+        .querySelector('form')!
+        .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    expect(api.saveDevice).toHaveBeenCalledWith(
+      expect.objectContaining({ id: change === 'unchanged' ? second.id : null, name: second.name }),
+    )
+    if (change === 'unchanged') expect(api.open.mock.calls[0][0].deviceId).toBe(second.id)
+  },
+)

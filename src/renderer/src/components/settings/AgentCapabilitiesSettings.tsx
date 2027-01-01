@@ -341,8 +341,8 @@ export function AgentCapabilitiesSettings({
             <div>
               <h3 data-setting-key="promptSuggestions">下一句建议</h3>
               <p id="prompt-suggestions-description">
-                本地和远程项目可在回复后给出下一句建议。本地项目有历史回复时，在空输入框按 Enter
-                可主动生成。按 Tab 或 Enter 采纳，再按 Enter
+                本地和远程项目可在回复后给出下一句建议。本地项目有历史回复时，在空输入框按 Tab 或
+                Enter 可主动生成。按 Tab 或 Enter 采纳，再按 Enter
                 发送。建议可能消耗模型额度，远端原始记录可能包含提示指令和建议。
               </p>
             </div>

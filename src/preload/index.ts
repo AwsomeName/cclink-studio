@@ -1,3 +1,4 @@
+import { projectChangeIpc } from '../shared/ipc/project-change'
 import { botSupervisorApi } from './bot-supervisor-api'
 import './native-edit'
 import {
@@ -13,6 +14,7 @@ import {
 } from '../shared/ipc/cloud-services'
 import { contextBridge, ipcRenderer } from 'electron'
 import { modalApi } from './modal-api'
+import { kaggleApi } from './kaggle-api'
 import { cloudStorageApi } from './cloud-storage-api'
 import { colabApi } from './colab-api'
 import { hostsApi } from './hosts-api'
@@ -518,6 +520,9 @@ const terminalApi: TerminalApiContract = {
     invokeIpcContract(terminalIpc.terminatePty, terminalSessionId),
   inspectActivity: (terminalSessionId) =>
     invokeIpcContract(terminalIpc.inspectActivity, terminalSessionId),
+  listSessionSummaries: () => invokeIpcContract(terminalIpc.listSessionSummaries),
+  readSession: (input) => invokeIpcContract(terminalIpc.readSession, input),
+  readHistory: (input) => invokeIpcContract(terminalIpc.readHistory, input),
   listSessions: () => invokeIpcContract(terminalIpc.listSessions),
   listAuditEvents: (filter) => invokeIpcContract(terminalIpc.listAuditEvents, filter),
   clearAuditSession: (terminalSessionId) =>
@@ -583,7 +588,9 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
   gitBackup: gitBackupApi,
   localCapture: localCaptureApi,
   remoteDesktop: desktopApi,
-  ...(process.platform === 'darwin' ? { colab: colabApi, modalCompute: modalApi } : {}),
+  ...(process.platform === 'darwin'
+    ? { colab: colabApi, modalCompute: modalApi, kaggleCompute: kaggleApi }
+    : {}),
   hosts: hostsApi,
   voiceBar: voiceBarHostApi,
   localTts: localTtsApi,
@@ -662,6 +669,8 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
   botSupervisor: botSupervisorApi,
   projectAffair: projectAffairApi,
   historyFiles: historyFilesApi,
+  projectChange: (input: import('../shared/ipc/project-change').ChangeInput) =>
+    invokeIpcContract(projectChangeIpc.apply, input),
   customCapability: customCapabilityApi,
   companyWorkspace: companyWorkspaceApi,
 

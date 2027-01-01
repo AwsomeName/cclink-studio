@@ -1,4 +1,5 @@
-import { existsSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
+import { isAbsolute } from 'node:path'
 import type { IPty, IPtyForkOptions } from 'node-pty'
 import * as pty from 'node-pty'
 import type {
@@ -15,10 +16,14 @@ import type {
   TerminalWriteInput,
 } from './terminal-execution-adapter'
 import { withTerminalGitDefaults } from './terminal-git-environment'
+import { prepareShellIntegration } from './terminal-shell-integration'
+import { ShellIntegrationParser } from './terminal-shell-integration-parser'
 
 interface PtySession {
+  finishOutput?: () => void
   process: PtyProcess
   runtimeCwd?: string
+  cwdMissing?: boolean
   exited: boolean
   exitPromise: Promise<void>
   resolveExit: () => void
@@ -43,6 +48,7 @@ export interface PtySpawnInput {
 }
 
 export interface PtyExecutionAdapterOptions {
+  userData?: string
   now?: () => number
   spawnPty?: (input: PtySpawnInput) => PtyProcess
   wait?: (ms: number) => Promise<void>
@@ -73,7 +79,7 @@ export class PtyExecutionAdapter implements TerminalExecutionAdapter {
   private readonly terminateForceGraceMs: number
   private readonly browserEnvironment: NodeJS.ProcessEnv
 
-  constructor(options: PtyExecutionAdapterOptions = {}) {
+  constructor(private readonly options: PtyExecutionAdapterOptions = {}) {
     this.now = options.now ?? Date.now
     this.spawnPty = options.spawnPty ?? defaultSpawnPty
     this.wait = options.wait ?? delay
@@ -97,10 +103,12 @@ export class PtyExecutionAdapter implements TerminalExecutionAdapter {
         sessionId: input.sessionId,
         status: 'running',
         processId: existing.process.pid,
+        ...(input.shellIntegration ? { launchCwd: existing.runtimeCwd } : {}),
+        ...(existing.cwdMissing ? { cwdMissing: true } : {}),
       }
     }
 
-    const cwd = input.requireCwd ? input.runtime.cwd : normalizeCwd(input.runtime.cwd)
+    let cwd = input.requireCwd ? input.runtime.cwd : normalizeCwd(input.runtime.cwd)
     if (input.requireCwd && !cwd) throw new Error('消息命令缺少工作空间目录')
     const size = normalizeTerminalSize(input.size)
     const env: NodeJS.ProcessEnv = {
@@ -113,12 +121,44 @@ export class PtyExecutionAdapter implements TerminalExecutionAdapter {
       CCLINK_STUDIO_TERMINAL_PARENT_PID: String(process.pid),
       CCLINK_STUDIO_TERMINAL_RUNTIME: input.runtime.location,
     }
+    const integration =
+      input.shellIntegration && !input.launch && this.options.userData
+        ? prepareShellIntegration(this.options.userData, input.runtime, env)
+        : undefined
+    if (integration && input.startCwd && isAbsolute(input.startCwd)) {
+      try {
+        if (statSync(input.startCwd).isDirectory()) cwd = input.startCwd
+      } catch {
+        // The source directory may disappear after the IPC check.
+      }
+    }
+    // The login wrapper reads .profile before executing the target shell. Keep the
+    // nonce out of argv and install ZDOTDIR only after that initialization.
+    let setup = ''
+    if (integration) {
+      env.CCLINK_STUDIO_PTY_NONCE = integration.nonce
+      delete env.CCLINK_STUDIO_SHELL_NONCE
+      setup =
+        'export CCLINK_STUDIO_SHELL_NONCE="$CCLINK_STUDIO_PTY_NONCE"; unset CCLINK_STUDIO_PTY_NONCE; '
+      if (!integration.bashRc) {
+        const dir = env.ZDOTDIR!
+        if (env.CCLINK_STUDIO_ORIG_ZDOTDIR === undefined) delete env.ZDOTDIR
+        else env.ZDOTDIR = env.CCLINK_STUDIO_ORIG_ZDOTDIR
+        delete env.CCLINK_STUDIO_ORIG_ZDOTDIR
+        setup +=
+          'if [ "${ZDOTDIR+x}" ]; then export CCLINK_STUDIO_ORIG_ZDOTDIR="$ZDOTDIR"; else unset CCLINK_STUDIO_ORIG_ZDOTDIR; fi; export ZDOTDIR=' +
+          shellQuote(dir) +
+          '; '
+      }
+    }
     if (cwd) env.CCLINK_STUDIO_TERMINAL_CWD = cwd
     const launch = createPtyLaunch(
       input.runtime.shell || getDefaultShell(),
       input.sessionId,
       this.browserEnvironment,
       input.launch,
+      integration?.bashRc,
+      setup,
     )
     const child = this.spawnPty({
       shell: launch.shell,
@@ -136,12 +176,13 @@ export class PtyExecutionAdapter implements TerminalExecutionAdapter {
     const session: PtySession = {
       process: child,
       runtimeCwd: cwd,
+      cwdMissing: !!integration && !!input.startCwd && input.startCwd !== cwd,
       exited: false,
       exitPromise,
       resolveExit,
     }
     this.sessions.set(input.sessionId, session)
-    this.bindPtyProcess(input.sessionId, session)
+    this.bindPtyProcess(input.sessionId, session, integration?.nonce)
     this.emit({
       kind: 'started',
       sessionId: input.sessionId,
@@ -153,6 +194,8 @@ export class PtyExecutionAdapter implements TerminalExecutionAdapter {
       sessionId: input.sessionId,
       status: 'running',
       processId: child.pid,
+      ...(input.shellIntegration ? { launchCwd: cwd } : {}),
+      ...(session.cwdMissing ? { cwdMissing: true } : {}),
     }
   }
 
@@ -185,7 +228,10 @@ export class PtyExecutionAdapter implements TerminalExecutionAdapter {
 
     session.process.kill(getForceSignal())
     await this.waitForExit(session, this.terminateForceGraceMs)
-    if (!session.exited) this.sessions.delete(sessionId)
+    if (!session.exited) {
+      session.finishOutput?.()
+      this.sessions.delete(sessionId)
+    }
   }
 
   onEvent(listener: TerminalExecutionEventListener): () => void {
@@ -195,16 +241,24 @@ export class PtyExecutionAdapter implements TerminalExecutionAdapter {
     }
   }
 
+  dispose(): void {
+    this.destroy()
+  }
+
   destroy(): void {
-    for (const sessionId of this.sessions.keys()) {
+    for (const [sessionId, session] of this.sessions) {
+      session.finishOutput?.()
       void this.terminate(sessionId)
     }
     this.sessions.clear()
     this.listeners.clear()
   }
 
-  private bindPtyProcess(sessionId: string, session: PtySession): void {
-    session.process.onData((data) => {
+  private bindPtyProcess(sessionId: string, session: PtySession, nonce?: string): void {
+    const parser = nonce ? new ShellIntegrationParser(nonce) : undefined
+    let timer: NodeJS.Timeout | undefined
+    const output = (data: string) => {
+      if (!data) return
       this.emit({
         kind: 'output',
         sessionId,
@@ -212,8 +266,27 @@ export class PtyExecutionAdapter implements TerminalExecutionAdapter {
         stream: 'stdout',
         timestamp: this.now(),
       })
+    }
+    const flush = () => {
+      clearTimeout(timer)
+      if (parser) output(parser.flush())
+    }
+    const subscription = session.process.onData((data) => {
+      if (!parser) return output(data)
+      clearTimeout(timer)
+      const result = parser.push(data)
+      if (parser.needsTimeout) timer = setTimeout(flush, 20)
+      output(result.output)
+      for (const event of result.events)
+        this.emit({ kind: 'shell', sessionId, timestamp: this.now(), ...event })
     })
+    session.finishOutput = () => {
+      subscription.dispose()
+      flush()
+      session.finishOutput = undefined
+    }
     session.process.onExit((event) => {
+      session.finishOutput?.()
       session.exited = true
       session.resolveExit()
       this.sessions.delete(sessionId)
@@ -297,10 +370,14 @@ function createPtyLaunch(
   sessionId: string,
   browserEnvironment: NodeJS.ProcessEnv,
   program?: TerminalStartInput['launch'],
+  bashRc?: string,
+  setup = '',
 ): { shell: string; args?: string[] } {
   if (process.platform === 'win32')
     return program ? { shell: program.command, args: program.args } : { shell }
-  const interactiveShellArguments = getInteractiveShellArguments(shell)
+  const interactiveShellArguments = bashRc
+    ? `--rcfile ${shellQuote(bashRc)} -i`
+    : getInteractiveShellArguments(shell)
   const browserAssignments = ['PATH', 'BROWSER', 'npm_config_browser'].flatMap((key) => {
     const value = browserEnvironment[key]
     return typeof value === 'string' ? [`${key}=${shellQuote(value)}`] : []
@@ -321,7 +398,7 @@ function createPtyLaunch(
     shell: '/bin/sh',
     args: [
       '-lc',
-      `${browserAssignments.join(' ')} CCLINK_STUDIO_TERMINAL_SESSION_ID=${shellQuote(sessionId)} ${shellQuote(shell)} ${interactiveShellArguments}`,
+      `${setup}${browserAssignments.join(' ')} CCLINK_STUDIO_TERMINAL_SESSION_ID=${shellQuote(sessionId)} ${shellQuote(shell)} ${interactiveShellArguments}`,
     ],
   }
 }

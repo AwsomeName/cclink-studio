@@ -1,6 +1,6 @@
 import { app } from 'electron'
-import { dirname, join } from 'node:path'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { TerminalStoreFile } from './terminal-store-file'
 import type { TerminalAuditEvent } from '../../shared/terminal'
 
 export interface TerminalAuditStoreState {
@@ -48,17 +48,18 @@ function byTimestampAsc(a: TerminalAuditEvent, b: TerminalAuditEvent): number {
 }
 
 export class TerminalAuditStore {
-  private readonly filePath: string
+  private readonly file: TerminalStoreFile
   private state: TerminalAuditStoreState = { ...EMPTY_STATE, events: [] }
   private loaded = false
 
   constructor(filename = 'terminal-audit-log.json') {
-    this.filePath = join(app.getPath('userData'), filename)
+    this.file = new TerminalStoreFile(join(app.getPath('userData'), filename), () => this.state)
   }
 
   async load(): Promise<void> {
+    await this.flush()
     try {
-      const raw = await readFile(this.filePath, 'utf-8')
+      const raw = await this.file.read()
       const parsed = JSON.parse(raw) as Partial<TerminalAuditStoreState>
       this.state = {
         version: 1,
@@ -78,11 +79,14 @@ export class TerminalAuditStore {
     if (!this.loaded) await this.load()
   }
 
+  flush(): Promise<void> {
+    return this.file.flush()
+  }
+
   private async save(): Promise<void> {
     this.state.updatedAt = Date.now()
     try {
-      await mkdir(dirname(this.filePath), { recursive: true })
-      await writeFile(this.filePath, JSON.stringify(this.state, null, 2), 'utf-8')
+      await this.file.save()
     } catch (error) {
       console.warn('[TerminalAuditStore] 保存失败:', (error as Error).message)
     }

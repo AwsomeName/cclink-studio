@@ -1,3 +1,4 @@
+import { usePromotionAgent } from './use-promotion-agent'
 import { promotionKey } from './promotion-store'
 import { useState } from 'react'
 import type { ProjectRef } from '@shared/workspace-ref'
@@ -8,6 +9,7 @@ import {
   STATUS_LABELS,
   usePublishingSnapshot,
   isTerminal,
+  needsAttention,
   recordStatuses,
   type PublishingRow,
 } from '../article-publishing/publishing-history'
@@ -104,20 +106,40 @@ async function copyLink(url: string) {
   }
 }
 
-export function SubmissionRecords() {
+export function SubmissionRecords({ tabId }: { tabId: string }) {
   const { projectRef } = useProjectNavigationScope()
   return projectRef ? (
-    <Records key={promotionKey(projectRef)} projectRef={projectRef} />
+    <Records tabId={tabId} key={promotionKey(projectRef)} projectRef={projectRef} />
   ) : (
     <p>请先打开项目。</p>
   )
 }
 
-function Records({ projectRef }: { projectRef: ProjectRef }) {
+function Records({ projectRef, tabId }: { projectRef: ProjectRef; tabId: string }) {
   const [id, select] = useState<string>()
   const { platform, status, keyword, change } = useRecordFilters(projectRef)
   const { tasks, selected, error, retry } = usePublishingSnapshot(projectRef, id)
   const { resources, error: accountError } = usePublishingResources(projectRef)
+  usePromotionAgent(projectRef, tabId, 'publish', () => {
+    const pending = tasks?.filter(
+      (task) => needsAttention(task) && (!platform || task.adapterId === platform),
+    )
+    return {
+      平台: platform || '全部',
+      状态: status || '全部',
+      关键词: keyword.slice(0, 200),
+      待处理: pending
+        ? [
+            pending.length + ' 项',
+            ...pending
+              .slice(0, 5)
+              .map((task) =>
+                [task.adapterId, STATUS_LABELS[task.status], task.title.slice(0, 120)].join(' · '),
+              ),
+          ].join('，')
+        : '尚未读取',
+    }
+  })
   const accounts = new Map(resources?.accounts.map((a) => [a.id, a.label]))
   const rows = filterRecords(tasks ?? [], platform, status, keyword, accounts)
   const current = rows.find((row) => row.id === id)

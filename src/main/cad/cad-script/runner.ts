@@ -175,7 +175,10 @@ export async function runCadScript(
     let placedHash: string | undefined
     if (job.design) {
       if (!base) throw Error('缺少 STEP')
-      const placement = job.design.kind === 'baseline' ? job.design.placement : undefined
+      const placement =
+        job.design.kind === 'baseline' || job.design.kind === 'measure'
+          ? job.design.placement
+          : undefined
       if (job.design.kind === 'inspectAssembly' || placement) {
         const solids: Replicad[] = []
         const explorer = new oc.TopExp_Explorer(
@@ -227,11 +230,14 @@ export async function runCadScript(
               )
           }
           if (placement.offset.some(Boolean)) target = target.translate(placement.offset)
-          const bytes = await target.blobSTEP()
-          const step = Buffer.from(await bytes.arrayBuffer())
-          placedHash = createHash('sha256').update(step).digest('hex')
-          await writeFile(join(job.jobDir, 'model.step'), step)
-          base = (await r.importSTEP(bytes)) as Replicad
+          if (job.design.kind === 'measure') base = target
+          else {
+            const bytes = await target.blobSTEP()
+            const step = Buffer.from(await bytes.arrayBuffer())
+            placedHash = createHash('sha256').update(step).digest('hex')
+            await writeFile(join(job.jobDir, 'model.step'), step)
+            base = (await r.importSTEP(bytes)) as Replicad
+          }
         }
       }
       const bounds =

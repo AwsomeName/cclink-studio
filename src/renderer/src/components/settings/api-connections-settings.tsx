@@ -1,4 +1,8 @@
 import { revealSettingsItem } from './settings-navigation'
+import {
+  driveConnectionLabel,
+  useDriveStatus,
+} from '../../features/cloud-storage/cloud-storage-store'
 import { GoogleDriveSettings } from './GoogleDriveSettings'
 import { CloudflareSettings } from './CloudflareSettings'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
@@ -193,6 +197,7 @@ interface Props {
 
 export function ApiConnectionsSettings(props: Props): React.ReactElement {
   const { busy } = props
+  const drive = useDriveStatus('account')
   const activeService: MediaCloudServiceId = isMediaCloudService(props.service)
     ? props.service
     : 'meshy'
@@ -211,7 +216,7 @@ export function ApiConnectionsSettings(props: Props): React.ReactElement {
       <header className="mc-row mc-header">
         <div>
           <h1>素材与云服务</h1>
-          <small>配置图像、3D、素材检索及云服务密钥，与 Agent 大模型密钥相互独立。</small>
+          <small>配置图像、3D、素材检索及云服务连接，与 Agent 大模型密钥相互独立。</small>
         </div>
         <span className="connections-scope-badge">本机全局</span>
       </header>
@@ -226,17 +231,19 @@ export function ApiConnectionsSettings(props: Props): React.ReactElement {
                     (record) => record.id === item.credential && record.configured,
                   )
             const statusText =
-              item.id === 'cloudflare'
-                ? configured
-                  ? '已保存'
-                  : '未配置'
-                : props.storageStatus === null
-                  ? '正在读取…'
-                  : props.storageStatus.status !== 'ready'
-                    ? '凭证不可用'
-                    : configured
-                      ? '已保存'
-                      : '未配置'
+              item.id === 'google-drive' && drive
+                ? driveConnectionLabel(drive)
+                : item.id === 'cloudflare'
+                  ? configured
+                    ? '已保存'
+                    : '未配置'
+                  : props.storageStatus === null
+                    ? '正在读取…'
+                    : props.storageStatus.status !== 'ready'
+                      ? '凭证不可用'
+                      : configured
+                        ? '已保存'
+                        : '未配置'
             return (
               <div key={item.id}>
                 {(index === 0 || visibleServices[index - 1].group !== item.group) && (
@@ -252,7 +259,9 @@ export function ApiConnectionsSettings(props: Props): React.ReactElement {
                 >
                   <b>{item.name}</b>
                   <small className="mc-nav-sub">
-                    {configured && <span className="mc-dot-ok" aria-hidden="true" />}
+                    {(item.id === 'google-drive'
+                      ? drive?.connected && !drive.reason
+                      : configured) && <span className="mc-dot-ok" aria-hidden="true" />}
                     {statusText}
                   </small>
                 </button>

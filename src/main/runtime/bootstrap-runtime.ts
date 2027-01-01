@@ -2,6 +2,7 @@ import { createLocalBackendsRuntime } from '../local-backends/local-backends-run
 import { createVoiceBarRuntime } from '../voice-bar/voice-bar-runtime'
 import { createCompanyWorkspaceRuntime } from '../company-workspace/company-workspace-runtime'
 import { createModalRuntime } from '../modal-compute/runtime'
+import { createKaggleRuntime } from '../kaggle-compute/runtime'
 import { createCloudStorageRuntime } from '../cloud-storage/runtime'
 import { createColabRuntime } from '../colab-compute/runtime'
 import { createHostsRuntime } from '../hosts/hosts-runtime'
@@ -138,6 +139,7 @@ export function createRuntimeServiceRegistry(
     stop: () => destroyWindowRuntime(runtime),
   })
   registry.register(createModalRuntime(runtime))
+  registry.register(createKaggleRuntime(runtime))
   registry.register(createColabRuntime(runtime))
   registry.register(createHostsRuntime(runtime))
   registry.register({

@@ -14,6 +14,9 @@ export interface TerminalSize {
 export interface TerminalStartInput {
   sessionId: string
   runtime: TerminalRuntimeRef
+  /** Main-only options for an ordinary interactive local shell. */
+  shellIntegration?: boolean
+  startCwd?: string
   size?: TerminalSize
   env?: Record<string, string>
   /** Main-issued program that replaces the login shell, for example ssh to a saved host. */
@@ -30,6 +33,8 @@ export interface TerminalWriteInput {
 }
 
 export interface TerminalStartResult {
+  launchCwd?: string
+  cwdMissing?: boolean
   sessionId: string
   status: Extract<TerminalStatus, 'running' | 'blocked'>
   processId?: string | number

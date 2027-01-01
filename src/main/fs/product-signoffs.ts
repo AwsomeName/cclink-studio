@@ -1,4 +1,4 @@
-import { readdir } from 'node:fs/promises'
+import type { EvidenceReader } from './product-iterate-service'
 import { basename } from 'node:path'
 import { productSignoffSchema, type ProductSignoff } from '../../shared/app-development'
 import { fingerprint } from './product-digest'
@@ -6,7 +6,6 @@ import {
   isRecord,
   readJsonFileStrict,
   readRegularTextStrict,
-  resolveSafeSubdir,
   parseStrictYamlRecord,
   type JsonRecord,
 } from './product-fs-guard'
@@ -51,7 +50,7 @@ export function signoffEvidence(page: JsonRecord) {
 }
 
 // 5A 只在活跃指针里保存完整单页证据。只读时直接投影，第一次写回时在同一日志中补归档。
-function legacySignoffs(state: JsonRecord, featureId: string) {
+function legacySignoffs(state: JsonRecord, featureId: string, strict = false) {
   const pages = Object.values(isRecord(state.screenSignoffs) ? state.screenSignoffs : {}).filter(
     isRecord,
   )
@@ -83,6 +82,7 @@ function legacySignoffs(state: JsonRecord, featureId: string) {
       appVersion: testedBuild === state.testedBuild ? state.appVersion : undefined,
     })
     if (record.success) records.push(record.data)
+    else if (strict) throw Error('runs/4-iterate/screens.json 旧版签收记录无法核验')
   }
   for (const page of pages) add(page, page)
   if (state.final && isRecord(state.finalMeta)) add(state.finalMeta)
@@ -116,27 +116,52 @@ export async function preserveLegacySignoffs(
 }
 
 export async function readSignoffs(
-  feature: string,
+  reader: EvidenceReader,
   featureId: string,
   state: JsonRecord,
   issues: string[],
 ) {
-  const history = new Map(legacySignoffs(state, featureId).map((r) => [r.signoffId, r]))
-  const dir = await resolveSafeSubdir(feature, directory, false)
-  if (dir)
-    for (const file of await readdir(dir)) {
-      if (!file.endsWith('.json') || file.startsWith('.')) continue
-      try {
-        const record = productSignoffSchema.parse(
-          await readJsonFileStrict(feature, directory, file),
-        )
-        const id = file.slice(0, -5)
-        if (record.featureId !== featureId || (record.signoffId && record.signoffId !== id))
-          throw Error()
-        history.set(id, record)
-      } catch {
-        issues.push('签收归档无法核验：' + file)
-      }
+  const strict = reader.requireValidRecords
+  const history = new Map(legacySignoffs(state, featureId, strict).map((r) => [r.signoffId, r]))
+  for (const file of await reader.list(directory, 'file')) {
+    if (!file.endsWith('.json') || file.startsWith('.')) continue
+    const text = await reader.read(directory, file)
+    try {
+      const record = productSignoffSchema.parse(JSON.parse(text ?? ''))
+      const id = file.slice(0, -5)
+      if (record.featureId !== featureId || (record.signoffId && record.signoffId !== id))
+        throw Error()
+      if (
+        strict &&
+        record.scope.kind === 'screen' &&
+        (record.screens.length !== 1 || record.screens[0].screenId !== record.scope.screenId)
+      )
+        throw Error()
+      history.set(id, record)
+    } catch {
+      if (strict) throw Error('签收归档无法核验：' + file)
+      issues.push('签收归档无法核验：' + file)
     }
+  }
+  if (strict) {
+    const check = (mark: unknown, screen?: string) => {
+      if (!isRecord(mark)) throw Error('runs/4-iterate/screens.json 签收记录格式无效')
+      if (mark.signoffId === undefined) return
+      const archive = typeof mark.signoffId === 'string' && history.get(mark.signoffId)
+      if (
+        !archive ||
+        (screen === undefined
+          ? archive.scope.kind !== 'feature'
+          : archive.scope.kind !== 'screen' || archive.scope.screenId !== screen)
+      )
+        throw Error('runs/4-iterate/screens.json 签收记录与归档不一致')
+    }
+    if (state.screenSignoffs !== undefined) {
+      if (!isRecord(state.screenSignoffs))
+        throw Error('runs/4-iterate/screens.json 画面签收记录格式无效')
+      for (const [id, mark] of Object.entries(state.screenSignoffs)) check(mark, id)
+    }
+    if (state.final && state.finalMeta !== undefined) check(state.finalMeta)
+  }
   return [...history.values()].sort((a, b) => b.signedAt.localeCompare(a.signedAt))
 }
