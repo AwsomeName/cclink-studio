@@ -112,14 +112,17 @@ globalThis.startSmokeHost = (runtime, register) => {
     if (action.startsWith('scenario:') && scenario) return scenario(action.slice(9), tabId)
     if (action === 'focusMain' || action === 'focusAuxiliary') {
       const win = action === 'focusMain' ? runtime.mainWindow : auxiliaries()[0]
-      if (action === 'focusMain' && tabId === 'recording' && !win.isFocused()) {
+      const shortcut = action === 'focusMain' && tabId === 'browser-shortcut'
+      if (action === 'focusMain' && (tabId === 'recording' || shortcut) && !win.isFocused()) {
         // Match recording-smoke.mjs. Only the focused, visible main window can start.
         if (win.isMinimized()) win.restore()
         win.show()
         app.focus({ steal: true })
       }
       win.focus()
-      for (let i = 0; !win.isFocused() && i < 50; i++)
+      // The native shortcut needs the key window, even when the renderer already has DOM focus.
+      const attempts = shortcut ? 625 : 50
+      for (let i = 0; !win.isFocused() && i < attempts; i++)
         await new Promise((resolve) => setTimeout(resolve, 40))
       assert(win.isFocused(), 'Fixture window did not gain keyboard focus')
       return

@@ -1411,8 +1411,12 @@ async function main() {
       { timeout: 15_000 },
     )
     await active.dispose()
+    // After the restart, activating a view alone does not make its window the macOS key window.
+    console.log('Checking native focus for browser shortcut')
+    await browser.fixture('focusMain', 'browser-shortcut')
     await browserPage.bringToFront()
     await browserPage.locator('body').click()
+    await browserPage.waitForFunction(() => document.hasFocus(), null, { timeout: 5_000 })
     await page.evaluate(
       async (tabId) => window.cclinkStudio.browser.dispatchFindShortcutForSmoke(tabId),
       browserTabId,
