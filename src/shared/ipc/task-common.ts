@@ -10,7 +10,3 @@ export function parseTaskChangedEvent(value: unknown): string | null {
     ? value
     : null
 }
-
-export type WorkTaskGitResult =
-  | { state: 'committed'; commit: string }
-  | { state: 'not-repository' | 'unverified' | 'failed'; message: string }

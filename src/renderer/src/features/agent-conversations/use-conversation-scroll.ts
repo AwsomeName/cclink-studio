@@ -248,6 +248,7 @@ export function useConversationScroll(
       if (restoringRef.current || restoredKeyRef.current !== conversationKey) return
       const intended = userScrollIntentRef.current
       const viewport = viewportRef.current
+      const previousTop = lastScrollTopRef.current ?? element.scrollTop
       // Keyboard scrolling, or a scrollbar held still for a while, has no recent
       // gesture. While reading, still move the anchor so that a later resize does
       // not jump back. Skip scrolls caused by restoring or by shrinking content.
@@ -255,6 +256,7 @@ export function useConversationScroll(
         (!intended && followsLatestRef.current) ||
         (viewport &&
           element.scrollHeight < viewport.scrollHeight &&
+          element.scrollTop <= previousTop &&
           isConversationNearBottom(element))
       )
         return
@@ -273,7 +275,6 @@ export function useConversationScroll(
         return
       activation.current = null
       const atBottom = isConversationNearBottom(element)
-      const previousTop = lastScrollTopRef.current ?? element.scrollTop
       lastScrollTopRef.current = element.scrollTop
       settledTopRef.current = element.scrollTop
       pendingRestoreTopRef.current = null
@@ -332,24 +333,32 @@ export function useConversationScroll(
 
   // Rows were added above. Everything measured against the old offsets moves along,
   // including input in progress.
-  const shiftPosition = useCallback((element: HTMLDivElement, shift: number) => {
-    if (!shift) return
-    element.scrollTop += shift
-    if (viewportRef.current) viewportRef.current.scrollHeight += shift
-    if (settledTopRef.current !== null) settledTopRef.current += shift
-    if (lastScrollTopRef.current !== null) lastScrollTopRef.current += shift
-    const wheel = pendingWheelFallbackRef.current
-    if (wheel) {
-      wheel.startScrollTop += shift
-      wheel.bottom += shift
-      wheel.target += shift
-    }
-    const write = fallbackWrite.current
-    if (write) {
-      write.top += shift
-      if (write.nativeTarget !== undefined) write.nativeTarget += shift
-    }
-  }, [])
+  const shiftPosition = useCallback(
+    (element: HTMLDivElement, shift: number) => {
+      if (!shift) return
+      const before = element.scrollTop
+      element.scrollTop = before + shift
+      const applied = element.scrollTop - before
+      if (viewportRef.current) viewportRef.current.scrollHeight += shift
+      if (!applied) return
+      if (settledTopRef.current !== null) settledTopRef.current += applied
+      if (lastScrollTopRef.current !== null) lastScrollTopRef.current += applied
+      const saved = scrollPositions.get(conversationKey)
+      if (saved) saved.scrollTop += applied
+      const wheel = pendingWheelFallbackRef.current
+      if (wheel) {
+        wheel.startScrollTop += applied
+        wheel.bottom += shift
+        wheel.target += applied
+      }
+      const write = fallbackWrite.current
+      if (write) {
+        write.top += applied
+        if (write.nativeTarget !== undefined) write.nativeTarget += applied
+      }
+    },
+    [conversationKey],
+  )
 
   // Waiting for ResizeObserver leaves a gap in which a wheel or scroll event sees the old
   // offset over older rows, and remembers those as the reading position.
@@ -505,13 +514,13 @@ export function useConversationScroll(
   // The single response to any viewport or content size change.
   const syncLayout = useCallback(
     (element: HTMLDivElement) => {
+      const previous = viewportRef.current
       viewportRef.current = {
         width: element.clientWidth,
         height: element.clientHeight,
         scrollHeight: element.scrollHeight,
       }
       if (pendingWheelFallbackRef.current) return
-      settledTopRef.current = element.scrollTop
       if (
         restoredKeyRef.current !== conversationKey ||
         restoringRef.current ||
@@ -521,11 +530,27 @@ export function useConversationScroll(
       )
         return
       // Only a reader already following the latest message should move with it.
-      if (!followsLatestRef.current) return restoreReading(element)
+      if (!followsLatestRef.current) {
+        // ResizeObserver can run before the scroll event for a user scroll.
+        // Do not snap back to a stale anchor when the scroll was not a clamp.
+        if (
+          previous &&
+          previous.width === element.clientWidth &&
+          previous.height === element.clientHeight &&
+          element.scrollHeight >= previous.scrollHeight &&
+          settledTopRef.current !== null &&
+          element.scrollTop !== settledTopRef.current
+        ) {
+          rememberPosition(element)
+          return
+        }
+        settledTopRef.current = element.scrollTop
+        return restoreReading(element)
+      }
       moveTo(element, element.scrollHeight)
       scrollPositions.set(conversationKey, { scrollTop: element.scrollTop, atBottom: true })
     },
-    [conversationKey, moveTo, restoreReading],
+    [conversationKey, moveTo, rememberPosition, restoreReading],
   )
 
   useLayoutEffect(() => {
@@ -558,6 +583,9 @@ export function useConversationScroll(
       saved && !saved.atBottom && !saved.anchor ? saved.scrollTop : null
     moveTo(element, readingTop(element, saved))
     followsLatestRef.current = saved?.atBottom ?? true
+    if (previous && !saved) {
+      scrollPositions.set(conversationKey, { scrollTop: element.scrollTop, atBottom: true })
+    }
     restoredKeyRef.current = conversationKey
 
     // Two frames cover deferred workspace hydration without treating our own scroll as user intent.

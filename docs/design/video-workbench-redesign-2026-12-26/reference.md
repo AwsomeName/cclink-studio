@@ -1,3 +1,5 @@
+> 已退役 · 本稿中的旧任务流程仅作历史参考，现行文件能力见 ADR 0110。
+
 # Studio 视频工作台重设计 · 真实界面参考与 7 态交互清单（reference.md）
 
 > 旧版对照，轻量起步页已撤回。当前实现与验收范围见[视频工作台规格](../../features/promotional-video-workbench.md)。

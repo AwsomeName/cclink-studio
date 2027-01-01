@@ -171,6 +171,76 @@ describe('SettingsWorkspaceSyncService Phase 2 Domain Declarative Configs & Secr
     return svc
   }
 
+  it('canonicalizes conflicting DeepSeek flags to disabled and cannot enable keyless via file replay', async () => {
+    webSearchService.useConnection(() => 'fixture')
+    await writeFile(
+      join(paths.userData, 'web-search', 'state.json'),
+      JSON.stringify({
+        version: 1,
+        settings: {
+          enabled: true,
+          keySource: 'agent',
+          monthlyLimit: 80,
+          resultCount: 10,
+          backends: { codex: true, owner: true, claudeCode: false },
+        },
+        usage: [],
+      }),
+    )
+    await webSearchService.load()
+    mountFullPhase2Sync()
+    const path = join(await workspaceStateService.resolveFixedSpace('settings'), 'web-search.json')
+    const read = async () => JSON.parse(await readFile(path, 'utf8'))
+    const current = await read()
+    expect(current.deepseekEnabled).toBe(true)
+    const conflicting = { ...current, deepseekEnabled: false }
+    await writeFile(path, JSON.stringify(conflicting))
+    await vi.waitFor(async () => expect((await read()).providers.deepseek.enabled).toBe(false))
+    await webSearchService.applyDeclarativeSettings(conflicting)
+    expect(webSearchService.toDeclarativeSettings().deepseekEnabled).toBe(false)
+    const forged = await read()
+    forged.providers.you = { enabled: true, keyless: true, credentialId: null }
+    await expect(webSearchService.applyDeclarativeSettings(forged)).rejects.toThrow('You.com')
+    expect(webSearchService.toDeclarativeSettings().providers.you.enabled).toBe(false)
+    await webSearchService.applyDeclarativeSettings(current)
+    expect(webSearchService.toDeclarativeSettings().deepseekEnabled).toBe(true)
+  })
+
+  it('round trips explicit legacy order, preserves it on partial file updates, and syncs a UI reorder', async () => {
+    const svc = mountFullPhase2Sync()
+    const path = join(await workspaceStateService.resolveFixedSpace('settings'), 'web-search.json')
+    const read = async () => JSON.parse(await readFile(path, 'utf8'))
+    const config = await read()
+    expect(config.policy).toMatchObject({
+      single: 'you',
+      order: ['you', 'exa', 'tavily', 'doubao', 'deepseek'],
+    })
+    const original = {
+      ...config.policy,
+      single: 'deepseek',
+      order: ['deepseek', 'you', 'tavily', 'exa', 'doubao'],
+    }
+    await writeFile(path, JSON.stringify({ ...config, policy: original }))
+    await vi.waitFor(() => expect(webSearchService.getStatus().policy).toEqual(original))
+    await writeFile(path, JSON.stringify({ ...config, policy: undefined, monthlyLimit: 123 }))
+    await vi.waitFor(async () => expect((await read()).policy).toEqual(original))
+    expect(webSearchService.getStatus().monthlyLimit).toBe(123)
+    await webSearchService.load()
+    expect(webSearchService.getStatus().policy).toEqual(original)
+    await webSearchService.saveSettings({
+      enabled: false,
+      keySource: config.keySource,
+      monthlyLimit: 123,
+      resultCount: 10,
+      backends: config.backends,
+      policy: config.policy,
+    })
+    await svc.syncDomainFromMemory('web-search.json')
+    expect((await read()).policy).toEqual(config.policy)
+    expect((await read()).providers.you.enabled).toBe(false)
+    expect((await read()).usage).toBeUndefined()
+  })
+
   it('materializes all 7 declarative files & AGENTS.md with zero plaintext secrets or usage ledgers on disk', async () => {
     // Seed domain data WITH real secrets and usage ledgers in userData
     const connId = `agent:connection:${randomUUID()}`

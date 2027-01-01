@@ -225,7 +225,7 @@ function normalizeActivityPanel(panel: unknown): ActivityPanel {
   // 左侧“通讯录 / 会话”已取消（ADR 0042）：旧入口不再恢复，Bot 使用独立的项目面板。
   if (panel === 'bots') return 'project-bot'
   if (panel === 'owner' || panel === 'sessions') return UI_DEFAULTS.activePanel
-  // 「短工作」入口已按做法拆进工作模式；旧快照落到「写作」。
+  // 「历史工作」入口已按做法拆进工作模式；旧快照落到「写作」。
   if (panel === 'short-work') return 'writing'
   if (typeof panel === 'string') panel = migratePanelId(panel)
   return typeof panel === 'string' && VISIBLE_ACTIVITY_PANELS.has(panel as ActivityPanel)

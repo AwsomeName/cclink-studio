@@ -36,7 +36,9 @@ export const techDailyIpcContracts = {
   }),
   saveSearxng: bind(techDailyIpc.saveSearxng, (args) => one(args, searxngConfigInputSchema)),
   testSearxng: bind(techDailyIpc.testSearxng, (args) => one(args, searxngConfigInputSchema)),
-  collect: bind(techDailyIpc.collect, (args) => one(args, techDailyWorkspaceInputSchema)),
+  collect: bind(techDailyIpc.collect, (args) =>
+    one(args, saveTechDailySettingsSchema.pick({ workspacePath: true, revision: true })),
+  ),
   listMonth: bind(techDailyIpc.listMonth, (args) => one(args, techDailyMonthInputSchema)),
   getRun: bind(techDailyIpc.getRun, (args) => one(args, techDailyDayInputSchema)),
   generate: bind(techDailyIpc.generate, (args) => one(args, techDailyGenerateInputSchema)),

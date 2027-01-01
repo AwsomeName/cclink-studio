@@ -295,7 +295,7 @@ export interface ArticlePublishingComposer {
 
 export interface ArticlePublishingState {
   /**
-   * 短工作（ADR 0035）创建的任务只做到保存草稿：持有期间主进程拒绝任何发布动作，
+   * 历史工作（ADR 0035）创建的任务只做到保存草稿：持有期间主进程拒绝任何发布动作，
    * 发布步骤只能报告等待用户授权。
    */
   publishHold?: { heldAt: string }

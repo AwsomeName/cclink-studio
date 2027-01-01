@@ -1,46 +1,24 @@
 import { plainMessage } from '@shared/message-parts'
 import { isProjectAffairPath } from '@shared/project-affair/project-affair'
 import { captureWorkbenchIntent } from '../../utils/workbench-intent'
-import { WORK_TASK_SUFFIX, type WorkTaskMode } from '@shared/task-modes'
+import { HISTORY_SUFFIX } from '@shared/task-modes'
 import { useAgentStore, useTabStore, useUIStore } from '../../stores'
 import { belongsToProject } from '../agent-conversations/project-conversations'
 import { createConversationRuntimeForWorkspace } from '../agent-conversations/view-model'
-import { createConversationRunController } from '../agent-conversations/conversation-run-controller'
 
-export type WorkTaskDraftResource = { path: string; access: 'read' | 'write' }
-
-export function workTaskTitleFromPath(path: string): string {
+export function projectDocumentTitle(path: string): string {
   const name = path.split('/').pop() ?? path
-  if (name.toLowerCase().endsWith(WORK_TASK_SUFFIX)) return name.slice(0, -WORK_TASK_SUFFIX.length)
+  if (name.toLowerCase().endsWith(HISTORY_SUFFIX)) return name.slice(0, -HISTORY_SUFFIX.length)
   return name
 }
 
 /** Opens a work file as a Tab (one Tab per file). */
-export function openWorkTaskTab(path: string, title?: string): void {
+export function openProjectDocument(path: string, title?: string): void {
   useTabStore.getState().openTab({
-    type: 'work-task',
-    title: title ?? workTaskTitleFromPath(path),
+    type: 'project-document',
+    title: title ?? projectDocumentTitle(path),
     icon: isProjectAffairPath(path) ? '◈' : '◎',
     filePath: path,
-  })
-}
-
-/** Opens the new-task form in the main area. Nothing is written until you press 开始 or 保存. */
-export function openNewWorkTaskForm(
-  resources: WorkTaskDraftResource[] = [],
-  mode?: WorkTaskMode,
-  options: { lockMode?: boolean; label?: string } = {},
-): void {
-  useTabStore.getState().openTab({
-    type: 'work-task',
-    title: options.label ? `新建${options.label}` : '使用能力',
-    icon: '◎',
-    workTaskDraft: {
-      resources,
-      ...(mode ? { mode } : {}),
-      ...(mode && options.lockMode ? { lockMode: true } : {}),
-    },
-    forceNew: true,
   })
 }
 
@@ -61,7 +39,7 @@ function revealConversation(conversationId: string): void {
  * Shows the task's Agent conversation on the right. With `create`, a task without a session gets
  * a new one bound to it on this device (ADR 0035). Returns the conversation id or null.
  */
-export async function showWorkTaskConversation(
+export async function showAffairDiscussion(
   path: string,
   title: string,
   options: { create: boolean; current?: () => boolean; draft?: string },
@@ -71,9 +49,8 @@ export async function showWorkTaskConversation(
   const current = () => intent.current() && (!options.current || options.current())
   if (!current() || workspaceRef.kind !== 'local' || !projectRelativePath(workspaceRef.path, path))
     return null
-  const api = isProjectAffairPath(path)
-    ? window.cclinkStudio.projectAffair
-    : window.cclinkStudio.workTask
+  if (!isProjectAffairPath(path)) return null
+  const api = window.cclinkStudio.projectAffair
   const session = await api.getSession({ path })
   if (!current()) return null
   if (!session.success) throw new Error(session.error)
@@ -101,18 +78,4 @@ export async function showWorkTaskConversation(
     useAgentStore.getState().setInput(plainMessage(options.draft), id)
   revealConversation(id)
   return id
-}
-
-/** Starts (or continues) the Agent on a task. Studio attaches the task context in main. */
-export async function startWorkTaskRun(
-  path: string,
-  title: string,
-  message: string,
-): Promise<void> {
-  const conversationId = await showWorkTaskConversation(path, title, { create: true })
-  if (!conversationId) throw new Error('无法打开此任务的会话')
-  const result = await createConversationRunController({ conversationId }).send(message)
-  if (result.status === 'failed') throw new Error(result.error)
-  if (result.status !== 'accepted' && result.status !== 'queued')
-    throw new Error('Agent 没有开始，请在右侧会话中查看原因')
 }

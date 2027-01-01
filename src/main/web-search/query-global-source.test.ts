@@ -84,3 +84,49 @@ describe('global search boundary', () => {
     await expect(load('<feed><entry>')).rejects.toThrow('arXiv')
   })
 })
+
+const ipcMain = vi.hoisted(() => ({ handle: vi.fn(), removeHandler: vi.fn() }))
+vi.mock('electron', () => ({ ipcMain }))
+
+it('limits global cancellation to the trusted requesting renderer and cleans up listeners', async () => {
+  const { EventEmitter } = await import('node:events')
+  const { registerWebSearchIpc } = await import('./web-search-ipc')
+  const { TrustedIpcRegistrationScope } = await import('../ipc/trusted-renderer-guard')
+  const { WebSearchService, DEFAULT_WEB_SEARCH_SETTINGS } = await import('./web-search-service')
+  const ipcRegistrations = new TrustedIpcRegistrationScope()
+  const sender = Object.assign(new EventEmitter(), { id: 1 })
+  let release!: (r: Response) => void
+  const upstream = vi.fn(
+    async (_url: unknown, _init?: RequestInit) =>
+      new Promise<Response>((resolve) => {
+        release = resolve
+      }),
+  )
+  const service = new WebSearchService({
+    statePath: 'unused',
+    resolveAgentKey: () => 'fixture',
+    resolveOwnKey: () => null,
+    fetch: upstream,
+  })
+  await service.saveSettings({ ...DEFAULT_WEB_SEARCH_SETTINGS, enabled: true })
+  registerWebSearchIpc(() => service, { assert: vi.fn(), isTrusted: () => true, ipcRegistrations })
+  const call = (channel: string) => ipcMain.handle.mock.calls.find(([name]) => name === channel)![1]
+  const cancel = call(webSearchIpcContracts.cancelQuery.channel)
+  try {
+    const query = call(webSearchIpcContracts.query.channel)(
+      { sender },
+      { source: 'web', query: 'x', requestId: 5 },
+    )
+    const signal = upstream.mock.calls[0][1]!.signal!
+    expect(await cancel({ sender }, -1)).toMatchObject({ success: false })
+    await cancel({ sender: { id: 2 } }, 5)
+    expect(signal.aborted).toBe(false)
+    await cancel({ sender }, 5)
+    expect(signal.aborted).toBe(true)
+    release(Response.json({ results: [] }))
+    await expect(query).resolves.toMatchObject({ success: false, error: '已取消' })
+    expect(sender.listenerCount('destroyed')).toBe(0)
+  } finally {
+    ipcRegistrations.dispose()
+  }
+})

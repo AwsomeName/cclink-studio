@@ -2,11 +2,12 @@
 import { selectCapability } from './sidebar-entry-lib.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
+import { realpath, mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { makeHome } from './diary-acceptance-lib.mjs'
-const root = await mkdtemp(join(tmpdir(), 'affair-compat-'))
+const root = await realpath(await mkdtemp(join(tmpdir(), 'affair-compat-')))
+console.log('isolated root', root)
 let s
 try {
   s = await makeHome(root, 'desktop', { browserAutomationMode: 'legacy-cdp', background: true })
@@ -50,7 +51,62 @@ try {
   await writeFile(join(project, '样本.md'), '样本')
   const archive = join(project, '旧档.longterm.md')
   await writeFile(archive, '历史原文')
+  const originals = new Map()
+  const taskId = randomUUID()
+  let linked = ''
+  for (const mode of ['writing', 'ai-video', 'publishing', 'part-edit', 'board-check']) {
+    for (const status of ['draft', 'running', 'waiting', 'done', 'dropped']) {
+      const name = mode + '-' + status
+      const path = join(project, name + '.work.md')
+      if (name === 'writing-running') linked = path
+      originals.set(
+        path,
+        [
+          '---',
+          'cclink: work/1',
+          'id: ' + (path === linked ? taskId : randomUUID()),
+          'mode: ' + mode,
+          'status: ' + status,
+          'title: ' + name,
+          "created: '2026-12-31'",
+          '---',
+          '## 要做什么',
+          '保留原始字节 ' + name,
+          '',
+        ].join('\r\n'),
+      )
+    }
+  }
+  for (const name of ['quote-done', 'quote-draft', 'review-done', 'review-draft']) {
+    const file = name + '.work.md'
+    originals.set(
+      join(project, file),
+      await readFile(join('src/shared/history/fixtures', file), 'utf8'),
+    )
+  }
+  originals.set(join(project, '损坏.work.md'), '---\ncclink: [\n---\n保留损坏文件')
+  for (const [path, bytes] of originals) await writeFile(path, bytes)
+  const index = join(s.profile, 'work-task-sessions.json')
+  const session = JSON.stringify({
+    version: 1,
+    tasks: {
+      [taskId]: {
+        root: project,
+        taskPath: linked,
+        conversationIds: ['old-chat'],
+        current: 'old-chat',
+      },
+    },
+  })
+  await writeFile(index, session)
   const page = await s.launch({})
+  const shot = async (win, name) => {
+    if (process.argv[2]) {
+      await mkdir(process.argv[2], { recursive: true })
+      await win.screenshot({ path: join(process.argv[2], name + '.png') })
+    }
+  }
+
   const button = (name) => page.getByRole('button', { name, exact: true }).first()
   const show = async () => {
     if (!(await page.locator('.project-affair-sidebar').isVisible()))
@@ -64,142 +120,133 @@ try {
     .locator(`.project-strip-item[data-project-path="${project}"][aria-current="page"]`)
     .first()
     .waitFor()
+  const notice = page.locator('.project-history-notice')
+  await notice.waitFor()
+  await notice.locator('summary').click()
+  assert.equal(await notice.locator('details button').count(), 17)
+  await shot(page, '01-pending')
+  await button('知道了').click()
   await show()
   const catalog = await page.evaluate(() => window.cclinkStudio.projectAffair.listProjectAffairs())
   assert.deepEqual(catalog.data, [])
   assert.equal(await readFile(join(folder, '事务.md'), 'utf8'), '# 旧调研\n')
   assert.equal(JSON.parse(await readFile(join(folder, '.owner.json'), 'utf8')).record.id, id)
   console.log('✓ 旧调研不进入清单，保留原件和 journal')
-  const views = {
-    writing: '.work-task-header',
-    'board-check': '[role="tab"]:has-text("板子")',
-    publishing: '.publishing-top',
-    'part-edit': '[role="tab"]:has-text("3D")',
-    'ai-video': '[role="tab"]:has-text("预览")',
-    custom: 'h1:has-text("专业custom")',
-  }
-  const paths = await page.evaluate(
-    async ({ project, modes }) => {
-      const api = window.cclinkStudio.workTask
-      const paths = {}
-      for (const mode of modes) {
-        const title = '专业' + mode
-        if (mode === 'publishing') {
-          const rejected = await api.create({ title, mode, resources: [], goal: '原始要求' })
-          if (rejected.success || !rejected.error.includes('已停止新建'))
-            throw Error('发布短工作仍可新建')
-          continue
-        }
-        const r =
-          mode === 'custom'
-            ? await api.review({
-                kind: 'create',
-                root: project,
-                title,
-                input: {
-                  source: '粘贴',
-                  request: '',
-                  rows: [{ name: '样机', category: '问题', price: 1, days: 1 }],
-                  mode: {
-                    id: crypto.randomUUID(),
-                    version: 1,
-                    rules: {
-                      name: '复盘',
-                      kind: 'review',
-                      priority: 'price',
-                      price: 100,
-                      days: 12,
-                      group: true,
-                      instructions: '',
-                      output: '结论',
-                      fields: [{ name: '建议', required: true }],
-                    },
-                  },
-                },
-              })
-            : await api.create({ title, mode, resources: [], goal: '原始要求' })
-        if (!r.success) throw Error(mode + r.error)
-        paths[mode] = (r.data.snapshot ?? r.data).path
-      }
-      return paths
-    },
-    { project, modes: Object.keys(views) },
-  )
-  paths.publishing = join(project, '专业publishing.work.md')
-  const legacy = (await readFile(paths.writing, 'utf8'))
-    .replace('专业writing', '专业publishing')
-    .replace('mode: writing', 'mode: publishing')
-    .replace(/^id: .+$/m, 'id: ' + randomUUID())
-  await writeFile(paths.publishing, legacy)
-  const originals = new Map()
-  for (const p of Object.values(paths)) originals.set(p, await readFile(p, 'utf8'))
-  for (const [mode, selector] of Object.entries(views)) {
-    await show()
-    const item = page.locator('[data-project-affair] button').filter({ hasText: '专业' + mode })
-    await item.click({ timeout: 12000 })
-    await page.locator(selector).filter({ visible: true }).first().waitFor({ timeout: 12000 })
-    if (mode !== 'custom')
-      await page
-        .locator('.work-task-header h2')
-        .filter({ hasText: '专业' + mode })
-        .waitFor()
-    console.log('✓ 项目交办打开原视图', mode)
-  }
-  for (const [p, original] of originals) assert.equal(await readFile(p, 'utf8'), original)
-  await show()
-  await page.locator('[data-project-affair] button').filter({ hasText: '专业writing' }).click()
-  const details = page.locator('.work-task-details:visible')
-  const detailTab = page.getByRole('tab', { name: '详情', exact: true })
-  await detailTab.click()
-  await details.getByText('修改', { exact: true }).click()
-  await details.locator('textarea').fill('交办修改后的目标')
-  await details.getByText('保存', { exact: true }).click()
-  await details.getByText('交办修改后的目标').waitFor()
-  await selectCapability(page, '写作')
-  await page.locator('.work-task-sidebar[aria-label="写作"]').getByText('专业writing').click()
-  await detailTab.click()
-  await details.getByText('交办修改后的目标').waitFor()
-  await details.getByText('修改', { exact: true }).click()
-  await details.locator('textarea').fill('不能覆盖磁盘')
-  await page.evaluate(async (path) => {
-    const api = window.cclinkStudio.workTask
-    const original = await api.read({ path })
-    const result = await api.updateGoal({
-      path,
-      expectedHash: original.data.hash,
-      goal: '另一个入口修改的目标',
-    })
-    if (!result.success) throw Error(result.error)
-  }, paths.writing)
-  await details.getByRole('alert').waitFor()
-  assert.ok(await details.getByText('保存', { exact: true }).isDisabled())
-  assert.equal(await details.locator('textarea').inputValue(), '不能覆盖磁盘')
-  await details.getByText('取消', { exact: true }).click()
-  await details.getByText('另一个入口修改的目标').waitFor()
-  assert.match(await readFile(paths.writing, 'utf8'), /另一个入口修改的目标/)
-  console.log('✓ 交办与写作共用目标，冲突保留编辑稿且不覆盖外部修改')
-  const check = async (p) =>
-    p.evaluate(async () => {
-      const api = window.cclinkStudio.workTask
-      const catalog = await window.cclinkStudio.projectAffair.listProjectAffairs()
-      const work = await api.list()
+  const check = async (win) => {
+    const result = await win.evaluate(async (linked) => {
+      const api = window.cclinkStudio.historyFiles
+      const list = await api.list()
+      if (!list.success) throw Error(list.error)
+      const rows = await Promise.all(
+        list.data.map(async (row) => {
+          const read = await api.read({ path: row.path })
+          if (!read.success) throw Error(read.error)
+          return [
+            row.path,
+            read.data.hash,
+            read.data.document?.properties.mode ?? null,
+            read.data.document?.properties.status ?? null,
+          ]
+        }),
+      )
       return {
-        paths: catalog.data.map((i) => i.path).sort(),
-        direct: work.data.map((i) => i.path).sort(),
+        keys: Object.keys(api).sort(),
+        rows,
+        link: await api.getSession({ path: linked }),
+        catalog: await window.cclinkStudio.projectAffair.listProjectAffairs(),
       }
-    })
-  const before = await check(page)
-  assert.deepEqual(before.direct, Object.values(paths).sort())
-  assert.deepEqual(before.paths, before.direct)
+    }, linked)
+    assert.deepEqual(result.keys, ['getAffair', 'getSession', 'list', 'onChanged', 'read'])
+    assert.deepEqual(result.link, { success: true, data: 'old-chat' })
+    assert.deepEqual(result.catalog.data, [])
+    assert.equal(result.rows.length, originals.size)
+    for (const [path, hash, mode, status] of result.rows) {
+      const bytes = originals.get(path)
+      assert.equal(hash, createHash('sha256').update(bytes).digest('hex'))
+      if (path.endsWith('损坏.work.md')) assert.equal(mode, null)
+      else {
+        assert.equal(mode, /^mode: (.*)$/m.exec(bytes)[1])
+        assert.equal(status, /^status: (.*)$/m.exec(bytes)[1])
+      }
+      assert.equal(await readFile(path, 'utf8'), bytes)
+    }
+    assert.equal(await readFile(index, 'utf8'), session)
+    assert.equal(await readFile(archive, 'utf8'), '历史原文')
+  }
+  await check(page)
+  await selectCapability(page, '写作')
+  const list = page.locator('.writing-sidebar details')
+  await list.locator('summary').click()
+  for (const [path, bytes] of originals) {
+    const file = path.slice(project.length + 1)
+    await list.locator('button[title="' + file + '"]').click()
+    const view = page.locator('.history-view:visible')
+    await view.getByRole('button', { name: '查看原文' }).click()
+    await view.locator('pre').waitFor()
+    assert.equal(
+      (await view.locator('pre').textContent()).replaceAll('\r', ''),
+      bytes.replaceAll('\r', ''),
+    )
+    if (file === 'quote-done.work.md' || file === '损坏.work.md')
+      await shot(page, file === '损坏.work.md' ? '03-broken' : '02-custom')
+  }
+  await page.evaluate(async (workspace) => {
+    const api = window.cclinkStudio
+    const owner = 'local:' + (await api.identity.getLocalIdentity()).localId
+    const state = await api.workspaceState.get(workspace, owner)
+    const value =
+      state.sections.agentConversations ??
+      (await api.workspaceState.get(null, owner)).sections.agentConversations
+    const template = value.conversations[value.conversationOrder[0]]
+    const id = 'old-chat'
+    value.conversations[id] = {
+      ...template,
+      id,
+      title: '旧文稿讨论',
+      createdAt: 1,
+      updatedAt: 2,
+      runtime: { ...template.runtime, workspaceRef: { kind: 'local', path: workspace } },
+      messages: [
+        {
+          id: 'legacy-reply',
+          role: 'assistant',
+          timestamp: 2,
+          isStreaming: false,
+          content: [{ type: 'text', text: '旧文稿原会话保留这句话' }],
+        },
+      ],
+    }
+    value.conversationOrder.push(id)
+    const result = await api.workspaceState.setSection(
+      workspace,
+      'agentConversations',
+      value,
+      owner,
+    )
+    if (!result.success) throw Error(result.error)
+  }, project)
   await s.close()
   const again = await s.launch({})
   await again
     .locator(`.project-strip-item[data-project-path="${project}"][aria-current="page"]`)
     .first()
     .waitFor()
-  assert.deepEqual(await check(again), before)
-  assert.equal(await readFile(archive, 'utf8'), '历史原文')
-  console.log('✓ 两个入口读取同一批原件，重启不列出或改动旧档')
+  await check(again)
+  assert.equal(await again.locator('.project-history-notice').count(), 0)
+  await shot(again, '04-restart')
+  await selectCapability(again, '写作')
+  const records = again.locator('.writing-sidebar details')
+  if (!(await records.evaluate((node) => node.open))) await records.locator('summary').click()
+  await records.locator('button[title="writing-running.work.md"]').click()
+  await again.getByRole('button', { name: '打开原会话', exact: true }).click()
+  const source = again.locator('.history-source').filter({ hasText: '原会话 · 只读' })
+  await source.getByText('旧文稿原会话保留这句话').waitFor({ timeout: 10000 })
+  await shot(again, '05-original')
+  await source.getByRole('button', { name: '返回当前会话' }).click()
+  await check(again)
+  console.log(
+    'PASS 25 mode/status combinations, 4 legacy reviews, 1 broken document, session and byte preservation across restart',
+  )
 } catch (e) {
   if (s?.page && !s.page.isClosed())
     console.error((await s.page.locator('body').innerText()).slice(0, 950))
@@ -207,4 +254,5 @@ try {
 } finally {
   await s?.close()
   await rm(root, { recursive: true, force: true })
+  await assert.rejects(realpath(root), { code: 'ENOENT' })
 }

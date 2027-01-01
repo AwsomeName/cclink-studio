@@ -98,6 +98,14 @@ export class RollupStore {
       undefined,
     )
   }
+  async saveEvidence(runId: string, evidence: object) {
+    const dir = await privateDir(this.root, 'project-panorama', this.key, 'evidence')
+    await writeAtomic(
+      join(dir, z.uuid().parse(runId) + '.json'),
+      JSON.stringify(evidence),
+      this.check,
+    )
+  }
   async saveState(state: RollupState) {
     await writeAtomic(
       await this.file('state'),

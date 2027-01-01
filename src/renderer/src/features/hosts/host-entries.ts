@@ -1,3 +1,7 @@
+import { COLAB_HOST, COLAB_TITLE, isGpu } from '@shared/colab-compute'
+import { MODAL_HOST, MODAL_TITLE } from '@shared/modal-compute'
+import { modalSummary, useModalSnapshot } from './modal-view'
+import { useColabView } from './colab-view'
 import { useMemo } from 'react'
 import { LOCAL_HOST_ID, type CodexHostPolicy, type SshHost } from '@shared/hosts'
 import type { CclinkServer } from '@shared/cclink'
@@ -41,6 +45,7 @@ export interface HostEntry {
   subtitle: string
   status: HostStatus
   statusText: string
+  cloud?: boolean
   ssh?: SshHost
   codexhost?: { machine: CodexHostMachine; probe?: MachineProbeState; policy: CodexHostPolicy }
   cclink?: { server: CclinkServer; stale: boolean }
@@ -51,6 +56,7 @@ export interface HostEntry {
 type Status = Pick<HostEntry, 'status' | 'statusText'>
 
 interface Sources {
+  cloud?: HostEntry[]
   hosts: SshHost[]
   codexHostPolicies?: Record<string, CodexHostPolicy>
   probes: ReturnType<typeof useHostsStore.getState>['probes']
@@ -256,6 +262,7 @@ export function buildHostEntries(sources: Sources): HostEntry[] {
     })
   }
 
+  if (sources.cloud) entries.push(...sources.cloud)
   entries.push({
     id: LOCAL_HOST_ID,
     name: '本机',
@@ -267,7 +274,7 @@ export function buildHostEntries(sources: Sources): HostEntry[] {
   return entries
 }
 
-export type HostFilter = 'all' | 'ssh' | 'collab' | 'android' | 'online'
+export type HostFilter = 'cloud' | 'all' | 'ssh' | 'collab' | 'android' | 'online'
 
 export function filterHostEntries(
   entries: HostEntry[],
@@ -276,6 +283,7 @@ export function filterHostEntries(
 ): HostEntry[] {
   const text = query.trim().toLowerCase()
   return entries.filter((entry) => {
+    if (filter === 'cloud' && !entry.cloud) return false
     if (filter === 'ssh' && !entry.ssh) return false
     if (filter === 'collab' && !entry.codexhost && !entry.cclink && !entry.share) return false
     if (filter === 'android' && !entry.android) return false
@@ -296,6 +304,10 @@ export function filterHostEntries(
 }
 
 export function useHostEntries(): HostEntry[] {
+  const hasColab = useHostsStore((s) => s.snapshot?.colab)
+  const hasModal = useHostsStore((s) => s.snapshot?.modal)
+  const modal = useModalSnapshot()
+  const colab = useColabView((s) => s.snapshot)
   const hosts = useHostsStore((s) => s.snapshot?.hosts)
   const codexHostPolicies = useHostsStore((s) => s.snapshot?.codexHostPolicies)
   const probes = useHostsStore((s) => s.probes)
@@ -306,35 +318,61 @@ export function useHostEntries(): HostEntry[] {
   const knownAndroidDevices = useAndroidStore((s) => s.knownDevices)
   const activeAndroidSerial = useAndroidStore((s) => s.activeSerial)
   const adbAvailable = useAndroidStore((s) => s.adbAvailable)
-  return useMemo(
-    () =>
-      buildHostEntries({
-        hosts: hosts ?? [],
-        codexHostPolicies,
-        probes,
-        machines: collab.machines,
-        machineProbes: collab.probes,
-        shares: collab.shares,
-        servers,
-        serversStale,
-        androidDevices,
-        knownAndroidDevices,
-        activeAndroidSerial,
-        adbAvailable,
-      }),
-    [
-      hosts,
+  return useMemo(() => {
+    const cloud: HostEntry[] = []
+    if (hasColab)
+      cloud.push({
+        id: COLAB_HOST,
+        name: COLAB_TITLE,
+        local: false,
+        cloud: true,
+        status: colab?.probe === 'ready' ? 'online' : 'unknown',
+        statusText: colab?.probe === 'ready' ? '就绪' : '待检测',
+        subtitle: colab?.usage
+          ? colab.usage.balance + ' CU · ' + colab.instances.filter(isGpu).length + ' 张活跃卡'
+          : '云端 GPU 算力',
+      })
+    if (hasModal)
+      cloud.push({
+        id: MODAL_HOST,
+        name: MODAL_TITLE,
+        local: false,
+        cloud: true,
+        status: modal?.ready ? 'online' : 'unknown',
+        statusText: modal?.ready ? '已验证' : '待核实',
+        subtitle: modalSummary(modal),
+      })
+    return buildHostEntries({
+      cloud,
+      hosts: hosts ?? [],
       codexHostPolicies,
       probes,
-      collab,
+      machines: collab.machines,
+      machineProbes: collab.probes,
+      shares: collab.shares,
       servers,
       serversStale,
       androidDevices,
       knownAndroidDevices,
       activeAndroidSerial,
       adbAvailable,
-    ],
-  )
+    })
+  }, [
+    hasModal,
+    modal,
+    hasColab,
+    colab,
+    hosts,
+    codexHostPolicies,
+    probes,
+    collab,
+    servers,
+    serversStale,
+    androidDevices,
+    knownAndroidDevices,
+    activeAndroidSerial,
+    adbAvailable,
+  ])
 }
 
 export function useSelectedHostEntry(): HostEntry | undefined {
@@ -351,7 +389,9 @@ export interface HostProject {
 }
 
 /** Projects already known to Studio: open first, then recently used ones. */
-export function useHostProjects(entry: HostEntry): HostProject[] {
+export function useHostProjects(
+  entry: Pick<HostEntry, 'local' | 'codexhost' | 'cclink'>,
+): HostProject[] {
   const open = useOpenProjectsStore((s) => s.openWorkspaceRefs)
   const recent = useOpenProjectsStore((s) => s.recentWorkspaceRefs)
   const spaces = useFixedSpacesStore((s) => s.spaces)

@@ -24,6 +24,8 @@ import {
   techDailyReportPath,
   techDailyStepIds,
 } from '../../shared/techdaily/techdaily-types'
+import { WebSearchError } from '../web-search/providers'
+import type { WebSearchCallOptions } from '../web-search/web-search-service'
 import { callAiJson, type AiText } from './ai-json'
 import { fetchArxivRecent, fetchGithubTrending } from './frontier-sources'
 import { updateLeaderboard } from './leaderboard'
@@ -37,10 +39,12 @@ import {
 } from './report-markdown'
 import { filterResults, newFunnel, type KeptItem, type QueryLanguage } from './filters'
 import {
-  deepSeekProvider,
+  studioProvider,
+  dailyOptions,
+  SearxngError,
   searxngProvider,
   toRawItem,
-  type DeepSeekSearchPort,
+  type StudioSearchPort,
   type SearchProvider,
   type SearxngConnection,
 } from './search-providers'
@@ -65,16 +69,23 @@ export interface TechDailyCredentialPort {
   remove(id: string): Promise<void>
 }
 
-export interface DeepSeekStatusPort {
-  /** null = ready; otherwise why web search cannot be used now. */
-  unavailableReason(): string | null
+function stopRequests(error: unknown) {
+  if (error instanceof SearxngError)
+    return !error.status || [401, 402, 403, 429].includes(error.status)
+  return (
+    error instanceof WebSearchError &&
+    (['LIMIT_REACHED', 'DISABLED', 'CANCELLED', 'MISSING_KEY'].includes(error.code) ||
+      error.routeUnavailable)
+  )
 }
 
 export interface TechDailyServiceDependencies {
   /** `userData/techdaily`. */
   dataDirectory: string
   personalRoot: () => string | null
-  deepSeek: DeepSeekSearchPort & DeepSeekStatusPort
+  webSearch: StudioSearchPort & {
+    readiness(id: Exclude<TechDailyProvider, 'searxng'>): TechDailyStatus['providers']['web_search']
+  }
   credentials: TechDailyCredentialPort
   credentialId: string
   timezone: (root: string) => Promise<string>
@@ -84,8 +95,8 @@ export interface TechDailyServiceDependencies {
   searxngDelayMs?: number
   /** Text-only local AI (Codex first, Claude Code fallback). Missing = generation unavailable. */
   ai?: AiText
-  /** DeepSeek page reading for originals; optional. */
-  fetchPage?: (url: string) => Promise<string>
+  /** Studio page reading for originals; optional. */
+  fetchPage?: (url: string, options: WebSearchCallOptions) => Promise<string>
   /** Settings were saved: the scheduler re-reads the generation time (ADR 0029). */
   onScheduleChanged?: () => Promise<void> | void
   /** The scheduler's next planned automatic run, for status display. */
@@ -238,18 +249,21 @@ export class TechDailyService {
     const snapshot = await readTechDailySettings(root)
     const { settings } = snapshot
     const provider = settings.search_provider
-    const readiness = async (id: TechDailyProvider) => {
-      const why = await this.unavailableReason(id)
-      return why ? { ready: false, reason: why } : { ready: true }
+    const providers = {
+      web_search: this.deps.webSearch.readiness('web_search'),
+      deepseek: this.deps.webSearch.readiness('deepseek'),
+      searxng: await this.readiness('searxng'),
     }
-    const providers = { deepseek: await readiness('deepseek'), searxng: await readiness('searxng') }
-    const reason = providers[provider].reason
+    const reason =
+      snapshot.status === 'invalid'
+        ? (snapshot.error ?? '设置.yaml 无效')
+        : providers[provider].reason
     return {
       provider,
-      ready: !reason,
+      ready: snapshot.status !== 'invalid' && providers[provider].ready,
       ...(reason ? { reason } : {}),
       providers,
-      callsToday: this.db().callsOn(dayIn(await this.deps.timezone(root), this.now()), provider),
+      callsToday: this.db().callsOn(dayIn(await this.deps.timezone(root), this.now())),
       dailyCallLimit: settings.daily_call_limit,
       collecting: this.collecting,
       ...(this.lastCollect ? { lastCollect: this.lastCollect } : {}),
@@ -257,10 +271,10 @@ export class TechDailyService {
     }
   }
 
-  private async unavailableReason(provider: TechDailyProvider): Promise<string | null> {
-    if (provider === 'deepseek') return this.deps.deepSeek.unavailableReason()
+  private async readiness(provider: TechDailyProvider) {
+    if (provider !== 'searxng') return this.deps.webSearch.readiness(provider)
     const file = await this.readSearxngFile()
-    return file ? null : 'SearXNG 服务地址未配置'
+    return file ? { ready: true } : { ready: false, reason: 'SearXNG 服务地址未配置' }
   }
 
   // ── SearXNG ──
@@ -395,8 +409,33 @@ export class TechDailyService {
     return result
   }
 
-  private async providerFor(provider: TechDailyProvider): Promise<SearchProvider> {
-    if (provider === 'deepseek') return deepSeekProvider(this.deps.deepSeek)
+  private budget(settings: TechDailySettings, day: string) {
+    const limit = settings.daily_call_limit
+    let used = 0
+    return {
+      get used() {
+        return used
+      },
+      get exhausted() {
+        return limit > 0 && used >= limit
+      },
+      consume: () => {
+        if (limit > 0 && used >= limit)
+          throw new WebSearchError(
+            'LIMIT_REACHED',
+            `达到单次调用上限 ${limit}，已用完本轮上游请求预算`,
+          )
+        this.db().addCall(day, settings.search_provider)
+        used++
+      },
+    }
+  }
+
+  private async providerFor(
+    provider: TechDailyProvider,
+    consumeRequest: () => void,
+  ): Promise<SearchProvider> {
+    if (provider !== 'searxng') return studioProvider(this.deps.webSearch, provider, consumeRequest)
     const file = await this.readSearxngFile()
     if (!file) throw new Error('SearXNG 服务地址未配置')
     return searxngProvider(
@@ -405,6 +444,7 @@ export class TechDailyService {
         fetchImpl: this.deps.fetchImpl,
         sleep: this.deps.sleep,
         delayMs: this.deps.searxngDelayMs,
+        consumeRequest,
       },
     )
   }
@@ -413,11 +453,11 @@ export class TechDailyService {
 
   /**
    * Trial collection: every word-list query once, filters, URL merge, local upsert.
-   * No AI and no report file. Stops at the per-run call cap; DeepSeek monthly cap is
+   * No AI and no report file. Stops at the per-run call cap; Studio monthly cap is
    * enforced inside WebSearchService.
    */
   async collect(
-    input: { workspacePath: string },
+    input: { workspacePath: string; revision?: string | null },
     signal?: AbortSignal,
   ): Promise<TechDailyCollectResult> {
     const root = this.root(input.workspacePath)
@@ -426,12 +466,13 @@ export class TechDailyService {
     try {
       const snapshot = await readTechDailySettings(root)
       if (snapshot.status === 'invalid') throw new Error(snapshot.error ?? '设置.yaml 无效')
+      if (input.revision !== undefined && snapshot.revision !== input.revision)
+        throw new Error('科技日报设置已变化，请重新读取后再试采')
       const settings = snapshot.settings
-      const reason = await this.unavailableReason(settings.search_provider)
-      if (reason) throw new Error(reason)
-      const provider = await this.providerFor(settings.search_provider)
+      const readiness = await this.readiness(settings.search_provider)
+      if (!readiness.ready) throw new Error(readiness.reason ?? '搜索服务不可用')
       const today = dayIn(await this.deps.timezone(root), this.now())
-      const { result } = await this.searchAll(settings, provider, today, signal)
+      const { result } = await this.searchAll(settings, this.budget(settings, today), today, signal)
       this.lastCollect = result
       return result
     } finally {
@@ -441,11 +482,12 @@ export class TechDailyService {
 
   private async searchAll(
     settings: TechDailySettings,
-    provider: SearchProvider,
+    budget: ReturnType<TechDailyService['budget']>,
     today: string,
     signal?: AbortSignal,
     progress?: (detail: string) => void,
   ): Promise<{ result: TechDailyCollectResult; kept: KeptItem[] }> {
+    const provider = await this.providerFor(settings.search_provider, budget.consume)
     const startedAt = this.now()
     const started = Date.now()
     const store = this.db()
@@ -474,7 +516,7 @@ export class TechDailyService {
     let stop = false
     for (const domain of settings.domains) {
       if (stop) break
-      if (limit > 0 && result.requests >= limit) {
+      if (budget.exhausted) {
         result.stoppedReason = `达到单次调用上限 ${limit}，其余搜索词未执行`
         break
       }
@@ -491,14 +533,13 @@ export class TechDailyService {
           stop = true
           break
         }
-        if (limit > 0 && result.requests >= limit) {
+        if (budget.exhausted) {
           result.stoppedReason = `达到单次调用上限 ${limit}，其余搜索词未执行`
           stop = true
           break
         }
         funnel.requests++
         result.requests++
-        store.addCall(today, settings.search_provider)
         progress?.(
           `${domain.name} · 第 ${result.requests}/${total} 次 · 已留下 ${
             runSeen.size + seen.size
@@ -513,7 +554,7 @@ export class TechDailyService {
           const message = (error as Error).message || '搜索失败'
           failures.add(message)
           // Cap or missing key: every further call fails the same way.
-          if (signal?.aborted || /上限|未启用|Key|拒绝访问|无法连接/.test(message)) {
+          if (signal?.aborted || stopRequests(error)) {
             result.stoppedReason = signal?.aborted ? '已停止' : message
             stop = true
             break
@@ -571,6 +612,7 @@ export class TechDailyService {
       }))
     if (!result.stoppedReason && result.failedRequests && result.failedRequests === result.requests)
       result.stoppedReason = [...failures][0] ?? '全部搜索失败'
+    result.upstreamRequests = budget.used
     result.durationMs = Date.now() - started
     return { result, kept }
   }
@@ -637,36 +679,43 @@ export class TechDailyService {
     trigger: TechDailyRunTrigger,
   ): Promise<TechDailyRun> {
     if (this.collecting) throw new Error('已有一轮采集或生成正在进行')
-    const snapshot = await readTechDailySettings(root)
-    if (snapshot.status === 'invalid') throw new Error(snapshot.error ?? '设置.yaml 无效')
-    // The day is fixed when the run starts; crossing midnight still counts as this day.
-    const day = dayIn(await this.deps.timezone(root), this.now())
-    if ((await this.reportExists(root, day)) && !overwrite)
-      throw new Error('今天已有科技日报；重新生成会覆盖当天文件')
     this.collecting = true
-    const run: TechDailyRun = {
-      day,
-      runId: `${day.replaceAll('-', '')}-${this.now().toISOString().slice(11, 19).replaceAll(':', '')}`,
-      trigger,
-      status: 'running',
-      startedAt: this.now().toISOString(),
-      steps: techDailyStepIds.map((id) => ({
-        id,
-        label: STEP_LABELS[id][0],
-        actor: STEP_LABELS[id][1],
-        state: 'pending',
-      })),
+    try {
+      const snapshot = await readTechDailySettings(root)
+      if (snapshot.status === 'invalid') throw new Error(snapshot.error ?? '设置.yaml 无效')
+      if (trigger !== 'manual' && !snapshot.settings.enabled) throw new Error('科技日报未开启')
+      // The day is fixed when the run starts; crossing midnight still counts as this day.
+      const day = dayIn(await this.deps.timezone(root), this.now())
+      if ((await this.reportExists(root, day)) && !overwrite)
+        throw new Error('今天已有科技日报；重新生成会覆盖当天文件')
+      const run: TechDailyRun = {
+        day,
+        runId: `${day.replaceAll('-', '')}-${this.now().toISOString().slice(11, 19).replaceAll(':', '')}`,
+        trigger,
+        status: 'running',
+        startedAt: this.now().toISOString(),
+        steps: techDailyStepIds.map((id) => ({
+          id,
+          label: STEP_LABELS[id][0],
+          actor: STEP_LABELS[id][1],
+          state: 'pending',
+        })),
+      }
+      const abort = new AbortController()
+      this.current = { run, abort }
+      await this.persistRun(run)
+      void this.pipeline(root, snapshot.settings, run, abort.signal)
+        .catch(() => undefined)
+        .finally(() => {
+          this.collecting = false
+          if (this.current?.run === run) this.current = null
+        })
+      return structuredClone(run)
+    } catch (error) {
+      this.collecting = false
+      this.current = null
+      throw error
     }
-    const abort = new AbortController()
-    this.current = { run, abort }
-    await this.persistRun(run)
-    void this.pipeline(root, snapshot.settings, run, abort.signal)
-      .catch(() => undefined)
-      .finally(() => {
-        this.collecting = false
-        if (this.current?.run === run) this.current = null
-      })
-    return structuredClone(run)
   }
 
   private async pipeline(
@@ -719,8 +768,8 @@ export class TechDailyService {
     try {
       // 1 check
       begin('check')
-      const reason = await this.unavailableReason(settings.search_provider)
-      if (reason) return await failAt('check', `搜索服务不可用：${reason}`)
+      const readiness = await this.readiness(settings.search_provider)
+      if (!readiness.ready) return await failAt('check', readiness.reason ?? '搜索服务不可用')
       if (!this.deps.ai)
         return await failAt('check', '本机 AI 不可用（Codex / Claude Code 都未就绪）')
       end(
@@ -743,8 +792,8 @@ export class TechDailyService {
       // 3 search
       current = 'search'
       begin('search', '开始搜索…')
-      const provider = await this.providerFor(settings.search_provider)
-      const { result: searched } = await this.searchAll(settings, provider, run.day, signal, (d) =>
+      const budget = this.budget(settings, run.day)
+      const { result: searched } = await this.searchAll(settings, budget, run.day, signal, (d) =>
         update('search', d),
       )
       if (signal.aborted) return await failAt('search', '已停止')
@@ -753,7 +802,7 @@ export class TechDailyService {
       const datedPct = searched.articles
         ? Math.round((searched.dated / searched.articles) * 100)
         : 0
-      const searchDetail = `${searched.requests} 次搜索${
+      const searchDetail = `${searched.requests} 次搜索（上游请求 ${searched.upstreamRequests} 次）${
         searched.failedRequests ? `（失败 ${searched.failedRequests}）` : ''
       } → 原始 ${raw} 条，过滤后留下 ${searched.articles} 篇（带日期 ${datedPct}%）${
         searched.stoppedReason ? `；${searched.stoppedReason}` : ''
@@ -770,6 +819,7 @@ export class TechDailyService {
         fetchGithubTrending(fetchImpl, run.day),
         fetchArxivRecent(fetchImpl, run.day),
       ])
+      if (signal.aborted) return await failAt('frontier', '已停止')
       end(
         'frontier',
         'done',
@@ -879,20 +929,34 @@ export class TechDailyService {
       current = 'render'
       begin('render')
       const texts = new Map<string, string>()
-      if (settings.search_provider === 'deepseek' && this.deps.fetchPage) {
+      if (
+        settings.search_provider !== 'searxng' &&
+        this.deps.fetchPage &&
+        !searched.stoppedReason
+      ) {
         let read = 0
         for (const p of picked.slice(0, MAX_ITEMS)) {
-          if (signal.aborted) break
+          if (signal.aborted || budget.exhausted) break
           update('render', `读取原文 ${read + 1}/${picked.length}…`)
           try {
-            texts.set(p.slot, (await this.deps.fetchPage(p.url)).slice(0, 1500))
+            texts.set(
+              p.slot,
+              (
+                await this.deps.fetchPage(
+                  p.url,
+                  dailyOptions(settings.search_provider, budget.consume, signal),
+                )
+              ).slice(0, 1500),
+            )
             read++
-          } catch {
+          } catch (error) {
+            if (stopRequests(error)) break
             // Fall back to the search snippet.
           }
         }
         update('render', `读取原文 ${read}/${picked.length}；本机 AI 正在成稿…`)
-      } else update('render', '用搜索摘要成稿（SearXNG 不读取原文）；本机 AI 正在成稿…')
+      } else update('render', '用搜索摘要成稿；本机 AI 正在成稿…')
+      if (signal.aborted) return await failAt('render', '已停止')
       const quickInput: QuickEntry[] = [
         ...repos.map((r, i) => ({
           id: `os#${i}`,
@@ -962,7 +1026,7 @@ export class TechDailyService {
       end(
         'render',
         'done',
-        `成稿 ${report.funnel.selected} 条${report.headline ? '，含头条解读' : ''}；速览 ${quick.length} 条`,
+        `成稿 ${report.funnel.selected} 条${report.headline ? '，含头条解读' : ''}；速览 ${quick.length} 条；本轮上游请求 ${budget.used} 次`,
       )
 
       // 9 leaderboard

@@ -1,12 +1,10 @@
 import { benchTag, benchScope, validateBench } from '../../../shared/cad/cable-bench'
 import { motionBlocked } from '../../../shared/cad/hinge'
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdtemp, readFile, rm, rmdir, realpath } from 'node:fs/promises'
+import { lstat, mkdtemp, readFile, rm, rmdir, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, join, relative, sep } from 'node:path'
+import { basename, dirname, join, relative, sep } from 'node:path'
 import {
-  lastFit,
-  trialFits,
   type DesignAction,
   type DesignJob,
   type DesignResult,
@@ -35,6 +33,11 @@ export async function designStep(
   signal: AbortSignal,
   execute: CadScriptExecutor = workerExecutor(join(__dirname, 'cad-script-worker.js')),
 ): Promise<DesignResult> {
+  // Readers see an atomic design.json snapshot even during an in-flight calculation.
+  if (action.kind === 'readDesign') {
+    const { document, hash } = await tasks.read(action.path, root)
+    return { kind: 'readDesign', document, hash }
+  }
   const key = join(root, relative(root, action.path))
   if (busy.has(key)) throw Error('该设计正在计算，请稍候')
   busy.add(key)
@@ -76,33 +79,46 @@ export async function designStep(
         if (scratch) await rm(scratch, { recursive: true, force: true })
       }
     }
+    if (action.kind === 'migrate')
+      return await tasks.migrate(root, action, signal, async (basePath, placement) => {
+        const jobDir = await mkdtemp(join(tmpdir(), 'studio-migration-'))
+        try {
+          const r = await execute(
+            {
+              design: { kind: 'baseline', placement },
+              basePath,
+              jobDir,
+              code: '',
+              timeoutMs: CAD_SCRIPT_TIMEOUT_MS,
+            },
+            signal,
+          )
+          if (!r.ok) throw Error('几何核验失败：' + r.message)
+        } finally {
+          await rm(jobDir, { recursive: true, force: true })
+        }
+      })
+    if (action.kind === 'relink') {
+      const { data, hash } = await tasks.read(action.path, root)
+      if (hash !== action.expectedHash) throw Error('设计已变化，请重新核对')
+      await tasks.validate(root, action.path, data, signal, action.replacement)
+      if (action.replacement)
+        await tasks.update(action.path, root, hash, (d) => Object.assign(d, data))
+      return { kind: 'relink' }
+    }
     const current = async () => {
-      if (action.kind === 'import') throw Error('请选择工作')
+      if (action.kind === 'import') throw Error('请选择设计')
       const snap = await tasks.read(action.path, root)
-      const props = snap.document?.properties
-      if (!props || props.mode !== 'part-edit' || snap.hash !== action.expectedHash)
-        throw Error('工作已变化，请重新打开并核对')
-      const targets = props.resources.filter((item) => item.access === 'write')
-      if (targets.length !== 1 || props.status === 'dropped' || props.status === 'running')
-        throw Error('请等待零件工作停止，或选择可用工作')
-      if (
-        props.status === 'done' &&
-        action.kind !== 'trial' &&
-        action.kind !== 'bench' &&
-        action.kind !== 'measure' &&
-        action.kind !== 'surface' &&
-        action.kind !== 'motion' &&
-        action.kind !== 'check'
-      )
-        throw Error('已完成，请从已导出的 STEP 新建设计')
-      const dir = join(root, targets[0].path)
-      if ((await realpath(dir)) !== join(await realpath(root), targets[0].path))
-        throw Error('零件目录不能经过链接')
-      return { dir, records: snap.document!.records, assembly: props.assembly }
+      if (snap.hash !== action.expectedHash) throw Error('设计已变化，请重新打开并核对')
+      if (['formSave', 'export', 'bench', 'trial'].includes(action.kind))
+        await tasks.validate(root, action.path, snap.data, signal)
+      const { records, assembly, versions, trials } = snap.document
+      const dir = join(root, snap.document.properties.resources[0].path)
+      return { dir, records, assembly, versions, trials }
     }
     const context = action.kind === 'import' ? null : await current()
     if (action.kind === 'formDraft' || action.kind === 'formCad' || action.kind === 'formSave') {
-      const { dir, assembly, records } = context!
+      const { dir, assembly } = context!
       if (!assembly) throw Error('请从项目文件选择 STEP 并指定修改件')
       return await designOuterForm({
         files,
@@ -110,42 +126,16 @@ export async function designStep(
         root,
         dir,
         assembly,
-        records,
+        versions: context!.versions,
         action,
         signal,
         execute,
       })
     }
-    if (action.kind === 'saveVersion') {
-      return await saveStepVersion(
-        files,
-        tasks,
-        root,
-        context!.dir,
-        action,
-        signal,
-        async (basePath) => {
-          const jobDir = await mkdtemp(join(tmpdir(), 'studio-version-'))
-          try {
-            const result = await execute(
-              {
-                design: { kind: 'baseline' },
-                basePath,
-                code: '',
-                timeoutMs: CAD_SCRIPT_TIMEOUT_MS,
-                jobDir,
-              },
-              signal,
-            )
-            if (!result.ok) throw Error(result.message)
-          } finally {
-            await rm(jobDir, { recursive: true, force: true })
-          }
-        },
-      )
-    }
+    if (action.kind === 'saveVersion' || action.kind === 'verifyVersion')
+      return await saveStepVersion(files, tasks, root, context!.dir, action, signal, execute)
     if (action.kind === 'trial') {
-      const record = lastFit(context!.records)
+      const record = context!.trials.at(-1)?.receipt
       if (!record || record.output !== action.output || record.file !== action.file)
         throw Error('请核对试装版本')
       const output = await files.createAuthorizedFileSnapshot(join(context!.dir, record.file))
@@ -155,6 +145,7 @@ export async function designStep(
           action.path,
           root,
           `实物试装 · ${action.outcome} · ${record.file} · SHA-256 ${record.output} · 批次/配件 ${action.batch} · ${action.note}`,
+          action.expectedHash,
         )
         return { kind: 'trial' }
       } finally {
@@ -169,7 +160,7 @@ export async function designStep(
           : undefined
     const trial =
       piece && piece !== 'model.step'
-        ? trialFits(context!.records).find((item) => item.file === piece)
+        ? context!.trials.map((t) => t.receipt).find((item) => item.file === piece)
         : undefined
     const hinge =
       action.kind === 'bench'
@@ -300,16 +291,45 @@ export async function designStep(
       await frame?.verifyUnchanged()
       signal.throwIfAborted()
       if (action.kind === 'import') {
-        const name = basename(path)
-          .replace(/\.ste?p$/i, '')
-          .slice(0, 88)
-        const id =
-          (name.replace(/[^\p{L}\p{N}_-]/gu, '_').slice(0, 38) || '零件') +
-          '-' +
-          randomUUID().slice(0, 12)
+        const name =
+          /^model\.ste?p$/i.test(basename(path)) && dirname(path) !== root
+            ? basename(dirname(path)).slice(0, 50) + ' 副本'
+            : basename(path)
+                .replace(/\.ste?p$/i, '')
+                .slice(0, 88)
+        const label =
+          (setup?.title ?? name)
+            .replace(/[^\p{L}\p{N} _-]/gu, '_')
+            .trim()
+            .slice(0, 60) || '零件'
         const folder = join(root, '产品设计')
-        const dest = join(folder, id)
-        const stage = join(folder, '.import-' + id)
+        const dest = join(
+          folder,
+          placement?.adopted ? label + ' · V' + placement.adopted.version : label,
+        )
+        const stage = join(folder, '.import-' + randomUUID())
+        if ((await files.readDir(root)).some((e) => e.name === '产品设计' && e.symbolicLink))
+          throw Error('产品设计目录不能经过链接')
+        if (
+          await lstat(dest).then(
+            () => true,
+            (e) => {
+              if (e.code === 'ENOENT') return false
+              throw e
+            },
+          )
+        ) {
+          const existing = await tasks.read(join(dest, 'design.json'), root).catch(() => null)
+          if (
+            !setup &&
+            existing &&
+            !existing.data.assembly &&
+            existing.data.source.path === sourceRel &&
+            existing.data.source.hash === source.hash
+          )
+            return { kind: 'import', path: existing.path, title: existing.data.title }
+          throw Error('零件目录已存在，请打开已有设计或为原件选择其他名称；不会覆盖已有文件')
+        }
         const created: string[] = []
         let moved = false
         try {
@@ -326,27 +346,11 @@ export async function designStep(
           signal.throwIfAborted()
           await files.rename(stage, dest)
           moved = true
-          const title = setup?.title ?? '设计 · ' + name
-          const reads = setup
-            ? [...new Set(setup.assembly.filter((i) => i.role === 'reference').map((i) => i.path))]
-            : [sourceRel]
-          const task = await tasks.create({
-            root,
-            mode: 'part-edit',
+          const title = setup?.title ?? name
+          const task = await tasks.create(root, dest, {
             title,
+            source: { path: sourceRel, hash: source.hash },
             assembly: setup?.assembly,
-            goal:
-              (setup
-                ? setup.goal +
-                  '\n已按装配位置提取第 ' +
-                  (placement!.solid + 1) +
-                  ' 个实体，基于工作副本按整机坐标修改。\n'
-                : '') +
-              `原件 ${sourceRel}（SHA-256 ${source.hash}），参考外廓（不可作配合尺寸）${Object.values(result.measurements.bounds.size).join(' × ')} mm。只修改副本。先听取我的要求，确认安装基准、尺寸与保护区域，资料不足先提问。`,
-            resources: [
-              { path: '产品设计/' + id, access: 'write' },
-              ...reads.map((path) => ({ path, access: 'read' as const })),
-            ],
           })
           if (result.formBasis) rememberFormBasis(tasks, task.path, result.formBasis)
           return { kind: 'import', path: task.path, title }
@@ -427,10 +431,12 @@ export async function designStep(
         await check.cleanup()
       }
       try {
-        await tasks.appendRecord(
+        await tasks.trial(
           action.path,
           root,
-          `仅供试配 · 中心余厚 ${report.wall} mm · ${report.closure ? '盖板静态检查 · 喇叭间距 ' + report.closure.speaker.distance + ' mm · 线束间距 ' + (report.closure.wire?.distance ?? '未建模') + ' mm' : '未选盖板'} · 手填合盖余量 ${report.coverGap === null ? '未核验' : report.coverGap + ' mm'} · ${report.motion ? '镜框开合 · ' + report.motion.parts.join('、') + ' · 抽测最小间距 ' + report.motion.worst.gap + ' mm' : '未检查镜框开合'} · ${report.motion?.cable ? '跨铰链软线 · 抽测最小单侧余量 ' + report.motion.cable.closest.clearance.toFixed(4) + ' mm' : '跨铰链软线未检查'} · 去料 ${report.removed} mm³ · 试装件凭据 ${JSON.stringify(record)}`,
+          action.expectedHash,
+          record,
+          `仅供试配 · 中心余厚 ${report.wall} mm · ${report.closure ? '盖板静态检查 · 喇叭间距 ' + report.closure.speaker.distance + ' mm · 线束间距 ' + (report.closure.wire?.distance ?? '未建模') + ' mm' : '未选盖板'} · 手填合盖余量 ${report.coverGap === null ? '未核验' : report.coverGap + ' mm'} · ${report.motion ? '镜框开合 · ' + report.motion.parts.join('、') + ' · 抽测最小间距 ' + report.motion.worst.gap + ' mm' : '未检查镜框开合'} · ${report.motion?.cable ? '跨铰链软线 · 抽测最小单侧余量 ' + report.motion.cable.closest.clearance.toFixed(4) + ' mm' : '跨铰链软线未检查'} · 去料 ${report.removed} mm³ · `,
         )
         return { kind: 'export', record, path: output }
       } catch {
@@ -438,7 +444,7 @@ export async function designStep(
           kind: 'export',
           record,
           path: output,
-          warning: '副本已生成，工作记录写入失败。请保留路径并核对任务文件。',
+          warning: '副本已生成，试装记录写入失败。请保留路径并核对 design.json。',
         }
       }
     } finally {

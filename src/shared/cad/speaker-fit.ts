@@ -63,7 +63,14 @@ export const exportLabel = z
   .min(1)
   .max(48)
   .regex(/^[\p{L}\p{N} _().（）-]+$/u)
-const task = absolutePathSchema.refine((p) => /\.work\.md$/i.test(p))
+const task = absolutePathSchema.refine((p) => p.endsWith('/design.json'))
+const wall = z
+  .strictObject({
+    point: z.tuple([offset, offset, offset]),
+    minimum: z.number().positive().max(1000),
+  })
+  .optional()
+const replacement = z.string().min(1).max(1024).optional()
 const request = { path: task, expectedHash: digest }
 export const fitRecord = z.strictObject({
   input: digest,
@@ -103,7 +110,23 @@ export const designAction = z.discriminatedUnion('kind', [
     kind: z.literal('inspectAssembly'),
     path: absolutePathSchema.refine((p) => /\.ste?p$/i.test(p)),
   }),
-  z.strictObject({ kind: z.literal('saveVersion'), ...request, revision: z.uuid() }),
+  z.strictObject({ kind: z.literal('readDesign'), path: task }),
+  z.strictObject({
+    kind: z.literal('migrate'),
+    path: absolutePathSchema.refine((p) => /\.work\.md$/i.test(p)),
+    expectedHash: digest,
+    preview: z.boolean().optional(),
+    replacement,
+  }),
+  z.strictObject({ kind: z.literal('relink'), ...request, replacement }),
+  z.strictObject({ kind: z.literal('verifyVersion'), ...request, wall }),
+  z.strictObject({
+    kind: z.literal('saveVersion'),
+    ...request,
+    revision: z.uuid(),
+    proof: digest,
+    wall,
+  }),
   z.strictObject({
     kind: z.literal('import'),
     setup: z
@@ -173,6 +196,7 @@ export type DesignJob =
       frame?: import('./outer-form').FormFrame
     }
   | { kind: 'inspectAssembly' }
+  | { kind: 'verify'; wall?: z.infer<typeof wall>; references: string[] }
   | { kind: 'baseline'; placement?: AssemblyInstance }
   | { kind: 'motion'; hinge: Hinge; fit?: SpeakerFit }
   | { kind: 'surface'; point: Triple }
@@ -184,6 +208,25 @@ export interface AssemblyPreview {
   parts: { stl: string; size: number[] }[]
 }
 export type DesignResult =
+  | {
+      kind: 'readDesign'
+      hash: string
+      document: import('./product-design/design-document').DesignDocument
+    }
+  | {
+      kind: 'migrate'
+      path: string
+      data: import('./product-design/design-data').DesignData
+      existing: boolean
+    }
+  | { kind: 'relink' }
+  | {
+      kind: 'verifyVersion'
+      proof: string
+      revision: string
+      file: string
+      measurements: import('./cad-script').CadScriptMeasurements
+    }
   | FormPreview
   | ({ kind: 'inspectAssembly' } & AssemblyPreview)
   | { kind: 'saveVersion'; file: string; hash: string }

@@ -58,6 +58,8 @@ import {
 } from './project-conversations'
 
 function kindOf(tab?: Tab) {
+  if (tab?.type === 'product-design') return '结构设计'
+  if (tab?.type === 'production-board') return '硬件生产'
   if (tab?.type === 'editor' && tab.manuscriptId && tab.workspaceRef?.kind === 'local')
     return '写作'
   if (tab?.type === 'promotion' && tab.promotionStage === 'assets') return '素材库'
@@ -120,7 +122,7 @@ export function useBoundTabNavigation(tab?: Tab, hosting?: string) {
   const tabId = workspace.kind === 'remote' ? undefined : tab?.id
   const type = workspace.kind === 'remote' ? undefined : tab?.type
   // A work form has no session. Saved work selects its own session asynchronously
-  // in WorkTaskView when one exists. A publication can already identify it here.
+  // in ProjectDocumentView when one exists. A publication can already identify it here.
   const ownsSession =
     tab?.type === 'article-publishing' &&
     !!tab.articlePublishing &&
@@ -194,7 +196,14 @@ export function useBoundTabNavigation(tab?: Tab, hosting?: string) {
     const state = useAgentStore.getState()
     const selected = selectedProjectConversation(state, workspace, undefined)
     if (kind) {
-      if (hosting || kind === '视频工程' || kind === '写作') showBoundChat()
+      if (
+        hosting ||
+        kind === '视频工程' ||
+        kind === '结构设计' ||
+        kind === '硬件生产' ||
+        kind === '写作'
+      )
+        showBoundChat()
       return
     }
     if (
@@ -673,7 +682,7 @@ function claimBoundPanel(
     return (standard) => (
       <div className="bound-video-agent">
         <div className="bound-video-title" title={bound.manuscript}>
-          写作专属会话 · {bound.manuscript?.split('/').pop()}
+          {kind}专属会话 · {bound.manuscript?.split('/').pop()}
         </div>
         {standard}
       </div>

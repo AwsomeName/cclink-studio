@@ -176,3 +176,70 @@ it('keeps the row being read when an older remote page arrives between a wheel e
   })
   expect(list().scrollTop).toBe(3130)
 })
+
+it('keeps reading position and settled offsets aligned when prepended rows have fractional height', () => {
+  act(() => root.render(null))
+  resetConversationScrollMemoryForTests()
+  function FractionalPanel() {
+    const scroll = useConversationScroll('center:chat', history.length)
+    const start = useProgressiveTimelineStart(
+      'center',
+      'chat',
+      history,
+      scroll.listRef,
+      scroll.keepPosition,
+    )
+    return (
+      <div
+        onScroll={scroll.onScroll}
+        onWheel={scroll.onWheel}
+        ref={(node) => {
+          scroll.listRef.current = node
+          if (!node || Object.hasOwn(node, 'scrollTop')) return
+          let top = 0
+          Object.defineProperties(node, {
+            scrollTop: {
+              get: () => top,
+              set: (value: number) => {
+                top = Math.round(
+                  Math.max(0, Math.min(value, node.scrollHeight - node.clientHeight)),
+                )
+              },
+            },
+            clientHeight: { value: 200 },
+            clientWidth: { value: 320 },
+            scrollHeight: { get: () => Math.round(node.children.length * 100.5) },
+          })
+        }}
+      >
+        {history.slice(start).map(({ id }) => (
+          <div
+            key={id}
+            data-scroll-message={id}
+            ref={(row) => {
+              if (!row) return
+              row.getBoundingClientRect = () => {
+                const container = row.parentElement!
+                const index = Array.from(container.children).indexOf(row)
+                return new DOMRect(0, index * 100.5 - container.scrollTop, 320, 100.5)
+              }
+            }}
+          />
+        ))}
+      </div>
+    )
+  }
+  act(() => root.render(<FractionalPanel />))
+  for (let i = 0; i < 10; i++) runFrame()
+  wheel(-1260)
+  runFrame()
+  scrolled()
+  const beforeRow =
+    list().children[Math.floor(list().scrollTop / 100.5)]!.getAttribute('data-scroll-message')
+  wheel(-20)
+  runFrame()
+  runFrame()
+  expect(list().children.length).toBe(INITIAL_TIMELINE_ITEMS + 12)
+  expect(savedConversationScroll('center:chat')?.anchor?.id).toBe(beforeRow)
+  expect(savedConversationScroll('center:chat')?.scrollTop).toBe(list().scrollTop)
+})

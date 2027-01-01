@@ -532,3 +532,33 @@ it.each([-160, -240, -320])(
     expect(list.scrollTop).toBe(1460 + delta)
   },
 )
+
+it('does not snap back to an old anchor when ResizeObserver fires before scroll after moving downward', () => {
+  render(rows(20))
+  wheel(-1500)
+  frames()
+  expect(list.scrollTop).toBe(200)
+  // User scrolls downward to recent messages; streaming grows the list and triggers
+  // ResizeObserver before the scroll event has been processed.
+  list.scrollTop = 1600
+  render(rows(21), 'side:s', true, false)
+  resize()
+  frames()
+  expect(list.scrollTop).toBe(1600)
+})
+
+it('does not snap back to an old anchor when scrolling downward to the bottom while content shrinks', () => {
+  render(rows(20))
+  wheel(-1500)
+  frames()
+  expect(list.scrollTop).toBe(200)
+  // Content shrinks slightly (e.g. a thinking block collapses) while the user scrolls down to bottom.
+  render(rows(18), 'side:s', true, false)
+  scroll(1500)
+  resize()
+  frames()
+  expect(list.scrollTop).toBe(1500)
+  render(rows(19))
+  resize()
+  expect(list.scrollTop).toBe(1600)
+})

@@ -242,7 +242,7 @@ it('repartitions HTML and special formats without promoting an arbitrary outside
   const tabs = [
     { id: 'view', type: 'browser', filePath: page },
     { id: 'source', type: 'editor', filePath: page },
-    { id: 'work', type: 'work-task', filePath: work },
+    { id: 'work', type: 'project-document', filePath: work },
     {
       id: 'board',
       type: 'hardware-gerber',

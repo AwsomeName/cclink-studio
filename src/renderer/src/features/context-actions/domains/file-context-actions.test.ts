@@ -40,9 +40,23 @@ describe('file context commands', () => {
     })
   })
 
+  it.each(['fileTree.uploadToDrive', 'fileTree.uploadToDriveAndTrash'])(
+    'contributes Drive once for files and rejects a vanished target before IPC',
+    async (id) => {
+      const command = createFileContextCommands().find((c) => c.id === id)!
+      expect(fileMenuContributions.filter((c) => c.commandId === id)).toHaveLength(1)
+      const context = { source: 'context-menu' as const, target: fileTarget }
+      expect(command.visible?.(context)).toBe(true)
+      expect(
+        command.visible?.({ ...context, target: { ...fileTarget, fileType: 'directory' } }),
+      ).toBe(true)
+      useFsStore.setState({ tree: [] })
+      await expect(command.action(context)).rejects.toThrow('文件已变化')
+    },
+  )
   it('opens the selected Markdown directly with writing and no task form', async () => {
     const command = createFileContextCommands().find(
-      (item) => item.id === 'fileTree.startShortWork',
+      (item) => item.id === 'fileTree.useCapability',
     )!
     const open = vi.spyOn(writing, 'openWriting').mockResolvedValue()
     try {

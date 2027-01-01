@@ -48,6 +48,8 @@ export function DeploymentPanel({
       )
     })
   }, [page])
+  const configure = (id?: string) =>
+    useAppPageStore.getState().openSettings('connections:cloudflare' + (id ? ':' + id : ''))
   const valid = accounts.some((a) => a.account === account && a.configured && a.verified)
   return (
     <>
@@ -124,15 +126,7 @@ export function DeploymentPanel({
             </button>
           </>
         )}
-        <button
-          onClick={() =>
-            useAppPageStore
-              .getState()
-              .openSettings('connections:cloudflare' + (account ? ':' + account : ''))
-          }
-        >
-          配置账号与权限
-        </button>
+        <button onClick={() => configure(d?.account ?? account)}>配置手机阅读页账号与权限</button>
         {d && !change && (
           <>
             <p>
@@ -240,6 +234,8 @@ export function DeploymentPanel({
         </p>
         <p>本月用量（UTC） {k.usage?.month === utcMonth() ? k.usage.queries : 0} / 900</p>
         {k.removing > 0 && <p className="warn">撤回尚未核实，云端旧副本可能仍可见。</p>}
+        <button onClick={() => configure(k.account ?? selected)}>配置知识库账号与权限</button>
+        {k.warning && <p className="warn">{k.warning}</p>}
         {k.error && <p role="alert">{k.error}</p>}
         {k.permissionDenied && <p role="alert">请核对 AI Search:Run 权限后重试。</p>}
         {k.blockedMonth === utcMonth() && <p>本月云端查询额度已用完。</p>}

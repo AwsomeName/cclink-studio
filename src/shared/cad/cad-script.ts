@@ -41,7 +41,7 @@ export const cadScriptRequest = z.strictObject({
     .max(1024)
     .optional()
     .describe(
-      '零件修改短工作专用：要原地修改的零件目录（含 model.step）。结果直接替换该目录里的 model.step/model.stl/model.js/revision.json，旧外形由 Git 保留；不能和 sourceId 同时使用。目录里有 base.step 时脚本中以 `base` 读取；只有 model.step 没有 model.js 时，第一次修改会把原 model.step 存为 base.step 作为基体。',
+      '结构设计专用：要原地修改的零件目录（含 model.step）。结果直接替换该目录里的 model.step/model.stl/model.js/revision.json，已采纳版本保留在 V*.step；不能和 sourceId 同时使用。目录里有 base.step 时脚本中以 `base` 读取；只有 model.step 没有 model.js 时，第一次修改会把原 model.step 存为 base.step 作为基体。',
     ),
 })
 export type CadScriptRequest = z.infer<typeof cadScriptRequest>

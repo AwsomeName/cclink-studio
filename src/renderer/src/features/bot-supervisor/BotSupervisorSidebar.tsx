@@ -12,7 +12,7 @@ import { badge, goal, ledger, useSupervisor } from './use-bot-supervisor'
 
 import { openAgentFileTab } from '../../stores/tab-store'
 import { fileTabDraft } from '../local-browse/local-file-draft'
-import { openWorkTaskTab } from '../task-tabs/task-actions'
+import { openProjectDocument } from '../task-tabs/task-actions'
 
 function showProjectFile(panel: 'files' | 'handoffs') {
   const ui = useUIStore.getState()
@@ -125,7 +125,7 @@ export function BotSupervisorSidebar() {
                 key={s.id}
                 onClick={() => {
                   showProjectFile('handoffs')
-                  openWorkTaskTab(project.rootPath + '/' + s.target, s.description)
+                  openProjectDocument(project.rootPath + '/' + s.target, s.description)
                 }}
               >
                 <span>↗ 交办 · {s.description}</span>

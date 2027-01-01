@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FsDirEntry } from '@shared/ipc/fs'
-import type { WorkTaskListItemDto } from '@shared/ipc/work-task'
-import { WORK_TASK_STATUS_LABEL } from '@shared/work-task/work-task-file'
+import type { HistoryListItemDto } from '@shared/ipc/history'
+import { HISTORY_STATUS_LABEL } from '@shared/history/history-file'
 import { useAgentStore } from '../../stores/agent-store'
 import { useTabStore } from '../../stores/tab-store'
 import { getWorkspaceStateOwnerKey } from '../../utils/workspace-state'
 import { conversationBusyStatus } from '../agent-conversations/conversation-state'
-import { openWorkTaskTab } from '../task-tabs/task-actions'
+import { openProjectDocument } from '../task-tabs/task-actions'
 import { hideManuscript, isManuscript, useDocuments, type Manuscript } from './documents'
 import { openWriting, writingError } from './open-writing'
 import './writing.css'
@@ -146,9 +146,10 @@ function WritingRow({
   row: Manuscript
   relocate: () => void
 }) {
-  const [missing, setMissing] = useState(false)
+  const [unavailable, setUnavailable] = useState(false)
+  const missing = row.detached || unavailable
   const active = useTabStore(
-    (s) => s.tabs.find((t) => t.id === s.activeTabId)?.filePath === row.path,
+    (s) => !row.detached && s.tabs.find((t) => t.id === s.activeTabId)?.filePath === row.path,
   )
   const state = useAgentStore((s) => {
     const c = s.conversations[row.id]
@@ -157,13 +158,14 @@ function WritingRow({
     return busy === '待确认' ? '等你回复' : (busy ?? (c.runStatus === 'failed' ? '失败' : ''))
   })
   useEffect(() => {
+    if (row.detached) return
     let live = true
     async function check() {
       const found = await window.cclinkStudio.fs.stat(row.path).then(
         (s) => s.type === 'file',
         () => false,
       )
-      if (live) setMissing(!found)
+      if (live) setUnavailable(!found)
       return found
     }
     const refresh = () => void check()
@@ -173,7 +175,7 @@ function WritingRow({
       live = false
       window.removeEventListener('focus', refresh)
     }
-  }, [row.path, active])
+  }, [row.path, row.detached, active])
   const path = row.path.slice(root.length + 1)
   return (
     <div className={'writing-row' + (active ? ' selected' : '')}>
@@ -184,7 +186,7 @@ function WritingRow({
             ? relocate()
             : void openWriting(root, row.path).catch(async (e) => {
                 if (!(await window.cclinkStudio.fs.stat(row.path).catch(() => null))) {
-                  setMissing(true)
+                  setUnavailable(true)
                   relocate()
                 } else writingError(e)
               })
@@ -215,47 +217,7 @@ function WritingRow({
 export function WritingSidebar({ root }: { root: string }) {
   const rows = useDocuments(root).filter((r) => !r.hidden)
   const [picker, setPicker] = useState<'new' | 'open' | Manuscript>()
-  const [history, setHistory] = useState<WorkTaskListItemDto[]>([])
-  const [notice, setNotice] = useState(false)
-  const [error, setError] = useState('')
-  useEffect(() => {
-    let live = true
-    const key = 'writing.history.' + JSON.stringify([getWorkspaceStateOwnerKey(), root])
-    async function load() {
-      const result = await window.cclinkStudio.workTask.list()
-      if (!live) return
-      if (!result.success) {
-        setError(result.error)
-        return
-      }
-      setError(result.warning ?? '')
-      setHistory(result.data)
-      if (result.data.some(pending) && !localStorage.getItem(key)) {
-        setNotice(true)
-        localStorage.setItem(key, '1')
-      }
-    }
-    const refresh = () => void load().catch(writingError)
-    refresh()
-    window.addEventListener('focus', refresh)
-    const off = window.cclinkStudio.workTask.onChanged((r) => {
-      if (root === r) refresh()
-    })
-    return () => {
-      live = false
-      off()
-      window.removeEventListener('focus', refresh)
-    }
-  }, [root])
-  const show = (item: WorkTaskListItemDto) => (
-    <button
-      key={item.path}
-      title={item.relativePath}
-      onClick={() => openWorkTaskTab(item.path, item.title)}
-    >
-      {item.relativePath} · {item.status ? WORK_TASK_STATUS_LABEL[item.status] : '原文'}
-    </button>
-  )
+  const { history, error, show } = useLegacyList(root)
   return (
     <section className="writing-sidebar">
       <div className="sidebar-header">
@@ -267,14 +229,6 @@ export function WritingSidebar({ root }: { root: string }) {
         </button>
         <button onClick={() => setPicker('open')}>打开已有</button>
       </div>
-      {notice && (
-        <aside>
-          <button style={{ float: 'right' }} onClick={() => setNotice(false)}>
-            知道了
-          </button>
-          还有未结束的历史工作{history.filter(pending).map(show)}
-        </aside>
-      )}
       <div className="writing-recent">
         {rows.length ? (
           <small>最近文稿</small>
@@ -296,6 +250,94 @@ export function WritingSidebar({ root }: { root: string }) {
     </section>
   )
 }
-function pending(item: WorkTaskListItemDto) {
+function pending(item: HistoryListItemDto) {
   return !!item.status && !['done', 'dropped'].includes(item.status)
+}
+
+export function ProjectHistoryNotice({ root }: { root: string }) {
+  const { notice, setNotice, history, show } = useLegacyList(root, true)
+  useEffect(() => {
+    if (!notice) return
+    return useTabStore.subscribe((current, previous) => {
+      if (current.activeTabId !== previous.activeTabId) setNotice(false)
+    })
+  }, [notice, setNotice])
+  if (!notice) return null
+  return (
+    <aside className="project-history-notice" role="status">
+      <button style={{ float: 'right' }} onClick={() => setNotice(false)}>
+        知道了
+      </button>
+      还有未结束的历史工作
+      <details>
+        <summary>查看文件（{history.filter(pending).length}）</summary>
+        <div onClick={() => setNotice(false)}>{history.filter(pending).map(show)}</div>
+      </details>
+    </aside>
+  )
+}
+function useLegacyList(root: string, notify = false) {
+  const [history, setHistory] = useState<HistoryListItemDto[]>([])
+  const [notice, setNotice] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let live = true
+    const key = 'writing.history.' + JSON.stringify([getWorkspaceStateOwnerKey(), root])
+    if (!window.cclinkStudio?.historyFiles || (notify && localStorage.getItem(key))) return
+    async function load() {
+      const result = await window.cclinkStudio.historyFiles.list()
+      if (!live) return
+      if (!result.success) {
+        setError(result.error)
+        return
+      }
+      setError(result.warning ?? '')
+      setHistory(result.data)
+      if (notify && result.data.some(pending) && !localStorage.getItem(key)) {
+        setNotice(true)
+        localStorage.setItem(key, '1')
+      }
+    }
+    const refresh = () => void load().catch(writingError)
+    refresh()
+    if (notify)
+      return () => {
+        live = false
+      }
+    window.addEventListener('focus', refresh)
+    const off = window.cclinkStudio.historyFiles.onChanged((r) => {
+      if (root === r) refresh()
+    })
+    return () => {
+      live = false
+      off()
+      window.removeEventListener('focus', refresh)
+    }
+  }, [root, notify])
+  const show = (item: HistoryListItemDto) => (
+    <button
+      key={item.path}
+      title={item.relativePath}
+      onClick={() => openProjectDocument(item.path, item.title)}
+    >
+      {item.relativePath} · {item.status ? HISTORY_STATUS_LABEL[item.status] : '原文'}
+    </button>
+  )
+
+  return { history, notice, setNotice, error, show }
+}
+export function HistoryList({ root, mode }: { root: string; mode: string }) {
+  const { history, show, error } = useLegacyList(root)
+  const items = history.filter((h) => h.mode === mode)
+  return (
+    <>
+      {error && <small role="alert">{error}</small>}
+      {!!items.length && (
+        <details>
+          <summary>历史工作 · {items.length}</summary>
+          {items.map(show)}
+        </details>
+      )}
+    </>
+  )
 }

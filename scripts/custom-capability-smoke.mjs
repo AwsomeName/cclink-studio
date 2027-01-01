@@ -560,10 +560,7 @@ try {
   await writeFile(business, '{}')
   await writeFile(join(s.home, 'outside'), 'private')
   for (const key of fixtures)
-    await copyFile(
-      'src/shared/work-task/fixtures/' + key + '.work.md',
-      join(first, key + '.work.md'),
-    )
+    await copyFile('src/shared/history/fixtures/' + key + '.work.md', join(first, key + '.work.md'))
   await writeFile(
     join(first, 'damaged.work.md'),
     '---\nmode: custom\ncustom: [\n---\nBROKEN_WORK_RAW',
@@ -797,32 +794,21 @@ try {
   await (await sidebarEntry(page, '文件')).click()
   for (const key of fixtures) {
     const filename = key + '.work.md',
-      path = join(first, filename),
-      dest = join(first, key + '.md')
+      path = join(first, filename)
     const original = await hash(path)
     await page.locator('.file-tree-item.file').filter({ hasText: filename }).first().click()
-    const legacy = page.locator('.work-task-broken:visible')
-    await legacy.getByText('旧版自定义工作，仅供查看').waitFor()
-    assert.equal(await legacy.locator('button').count(), 2)
-    const report = await legacy.locator('pre').textContent()
-    assert.match(report, /^# /)
-    await s.app.evaluate(({ dialog }, filePath) => {
-      dialog.showSaveDialog = async () => ({ canceled: false, filePath })
-    }, dest)
-    await legacy.getByText('导出 Markdown').click()
-    await legacy.getByText('已导出 Markdown').waitFor()
-    assert.equal(await readFile(dest, 'utf8'), report + '\n')
-    await legacy.getByText('以 Markdown 打开').click()
-    await legacy.waitFor({ state: 'hidden' })
+    const legacy = page.locator('.history-view:visible')
+    await legacy.getByText('查看原文').click()
+    assert.equal(await legacy.locator('pre').textContent(), await readFile(path, 'utf8'))
     assert.equal(await hash(path), original)
   }
   await page.locator('.file-tree-item.file').filter({ hasText: 'damaged.work.md' }).first().click()
   await page
-    .locator('.ProseMirror:visible, .cm-content:visible')
+    .locator('.history-view pre:visible')
     .filter({ hasText: 'BROKEN_WORK_RAW' })
     .first()
     .waitFor()
-  console.log('9 four historical files, export, source hashes and damaged file fallback OK')
+  console.log('9 four historical files, raw Markdown, source hashes and damaged file fallback OK')
   await (await sidebarEntry(page, 'Cards')).click()
   await count(2)
   await remoteSmoke(first)

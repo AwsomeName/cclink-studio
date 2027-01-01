@@ -266,3 +266,81 @@ describe('WebSearchService billing boundaries', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 })
+
+it.each([
+  [undefined, 300000],
+  ['invalid', 300000],
+  ['Tue, 24 Nov 2026 10:02:00 GMT', 120000],
+  ['9999999999', 86400000],
+] as const)(
+  'expires 429 for Retry-After %s and keeps unbillable attempts separate',
+  async (header, duration) => {
+    const now = new Date('2026-11-24T10:00:00Z')
+    const service = create(now)
+    await service.load()
+    await service.saveSettings({ ...DEFAULT_WEB_SEARCH_SETTINGS, enabled: true })
+    fetchMock.mockResolvedValueOnce(
+      new Response('', { status: 429, headers: header ? { 'Retry-After': header } : {} }),
+    )
+    const run = () => service.search({ query: 'q' }, { source: 'codex' })
+    await expect(run()).rejects.toMatchObject({ status: 429 })
+    await expect(run()).rejects.toMatchObject({ code: 'COOLDOWN', retryAfterMs: duration })
+    expect(service.getStatus().usage).toMatchObject({
+      search: 0,
+      failed: 1,
+      bySourceAndProvider: { codex: { deepseek: { search: 1, fetch: 0 } } },
+    })
+    now.setTime(now.getTime() + duration)
+    fetchMock.mockResolvedValueOnce(json(200, result(1)))
+    await expect(run()).resolves.toHaveLength(1)
+    fetchMock.mockResolvedValueOnce(json(402, {}))
+    await expect(run()).rejects.toMatchObject({ status: 402 })
+    agentKey = 'new-test-key'
+    fetchMock.mockResolvedValueOnce(json(200, result(1)))
+    await expect(run()).resolves.toHaveLength(1)
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+  },
+)
+
+it('books late responses to the dispatch month and frees the new monthly allowance', async () => {
+  const now = new Date(2026, 11, 31, 23, 59, 59)
+  const service = create(now)
+  await service.load()
+  await service.saveSettings({ ...DEFAULT_WEB_SEARCH_SETTINGS, enabled: true, monthlyLimit: 1 })
+  let reply!: (r: Response) => void
+  fetchMock
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          reply = resolve
+        }),
+    )
+    .mockResolvedValueOnce(json(200, result(1)))
+  const run = () => service.search({ query: 'q' }, { source: 'codex' })
+  const first = run()
+  now.setSeconds(60)
+  const second = run()
+  reply(json(200, result(1)))
+  expect((await Promise.allSettled([first, second])).map((r) => r.status)).toEqual([
+    'fulfilled',
+    'fulfilled',
+  ])
+  for (const month of ['2026-12', '2027-01'])
+    expect(service.getUsage(month)).toMatchObject({
+      search: 1,
+      byProvider: { deepseek: { search: 1 } },
+      bySource: { codex: { search: 1 } },
+      bySourceAndProvider: { codex: { deepseek: { search: 1 } } },
+    })
+})
+
+it('rejects malformed retry dates and bounds zero and past dates', async () => {
+  const { retryAfterMs } = await import('./providers')
+  const now = Date.parse('Tue, 24 Nov 2026 10:00:00 GMT')
+  for (const bad of ['-1', '1.5', 'bad 10', 'Tue, 31 Feb 2026 10:02:00 GMT', 'Nov 24 2026'])
+    expect(retryAfterMs(bad, now)).toBeUndefined()
+  for (const date of ['Tuesday, 24-Nov-26 10:02:00 GMT', 'Tue Nov 24 10:02:00 2026'])
+    expect(retryAfterMs(date, now)).toBe(120000)
+  for (const short of [' 0 ', 'Tue, 24 Nov 2026 09:59:59 GMT'])
+    expect(retryAfterMs(short, now)).toBe(1000)
+})

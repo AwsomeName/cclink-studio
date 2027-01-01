@@ -86,8 +86,8 @@
 | [Studio 通知与提醒](reminders.md) | 已实现 | — |
 | [定时任务通过 Git 随工作空间共享](scheduled-task-git-sharing.md) | 已接入，专项待验 | [0026](../decisions/0026-project-sync.md) |
 | [工作空间定时任务](scheduled-tasks.md) | 已接入，专项待验 | [0023](../decisions/0023-automatic-task-agent-selection.md) |
-| [三种工作模式开发计划](work-modes-development-plan.md) | 实施记录 | [0035](../decisions/0035-work-modes-and-task-files.md) |
-| [工作模式与任务文件（.work.md / .longterm.md）](work-modes.md) | 已实现 | [0035](../decisions/0035-work-modes-and-task-files.md) |
+| [文件能力验收清单](work-modes-development-plan.md) | 回归动作 | [0110](../decisions/0110-file-based-capabilities.md) |
+| [文件能力与历史记录](work-modes.md) | 隔离环境验证 | [0110](../decisions/0110-file-based-capabilities.md) |
 | [工作 Tab 的历史边界](work-tab.md) | 历史对照 | [0035](../decisions/0035-work-modes-and-task-files.md) |
 
 ## 4. 文档、浏览器、网站账号与文章发布
@@ -96,7 +96,7 @@
 | --- | --- | --- |
 | [AI 网页事务代理人](ai-web-affairs-agent.md) | 历史事务可用，新建入口已下架 | [0014](../decisions/0014-global-web-account-catalog.md) · [0016](../decisions/0016-agent-web-account-execution.md) |
 | [AI 工作浏览器路线](ai-work-browser.md) | 部分实现 | [0065](../decisions/0065-unified-browser-entry.md) · [0074](../decisions/0074-browser-site-login.md) · [0087](../decisions/0087-background-project-browser.md) |
-| [Markdown 文章平台发布](article-platform-publishing.md) | 短工作限两站草稿，直接发布七站按稿验收 | [0016](../decisions/0016-agent-web-account-execution.md) · [0095](../decisions/0095-official-article-publishing-adapter-pack.md) |
+| [Markdown 文章平台发布](article-platform-publishing.md) | 历史草稿锁保留，直接发布按稿验收 | [0016](../decisions/0016-agent-web-account-execution.md) · [0095](../decisions/0095-official-article-publishing-adapter-pack.md) |
 | [文章发布逐步可观测执行协议](article-publishing-observable-execution-protocol.md) | 部分实现 | [0016](../decisions/0016-agent-web-account-execution.md) · [0095](../decisions/0095-official-article-publishing-adapter-pack.md) |
 | [文章发布中断恢复规则](article-publishing-restart-recovery.md) | 部分实现 | [0016](../decisions/0016-agent-web-account-execution.md) · [0095](../decisions/0095-official-article-publishing-adapter-pack.md) |
 | [内嵌浏览器与按需自动化](browser-automation.md) | 已接入，专项待验 | [0065](../decisions/0065-unified-browser-entry.md) · [0074](../decisions/0074-browser-site-login.md) · [0087](../decisions/0087-background-project-browser.md) |

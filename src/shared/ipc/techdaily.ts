@@ -13,6 +13,7 @@ import type {
 } from '../techdaily/techdaily-types'
 
 type WorkspaceInput = { workspacePath: string }
+type CollectInput = WorkspaceInput & { revision: string | null }
 
 export const techDailyIpc = {
   getSettings: defineIpcCall<[WorkspaceInput], TechDailyResult<TechDailySettingsSnapshot>>(
@@ -31,7 +32,7 @@ export const techDailyIpc = {
   testSearxng: defineIpcCall<[SearxngConfigInput], TechDailyResult<SearxngTestResult>>(
     'techdaily:test-searxng',
   ),
-  collect: defineIpcCall<[WorkspaceInput], TechDailyResult<TechDailyCollectResult>>(
+  collect: defineIpcCall<[CollectInput], TechDailyResult<TechDailyCollectResult>>(
     'techdaily:collect',
   ),
   listMonth: defineIpcCall<
@@ -56,7 +57,7 @@ export interface TechDailyApiContract {
   getSearxng(): Promise<TechDailyResult<SearxngConfigSnapshot>>
   saveSearxng(input: SearxngConfigInput): Promise<TechDailyResult<SearxngConfigSnapshot>>
   testSearxng(input: SearxngConfigInput): Promise<TechDailyResult<SearxngTestResult>>
-  collect(input: WorkspaceInput): Promise<TechDailyResult<TechDailyCollectResult>>
+  collect(input: CollectInput): Promise<TechDailyResult<TechDailyCollectResult>>
   listMonth(input: {
     workspacePath: string
     month: string

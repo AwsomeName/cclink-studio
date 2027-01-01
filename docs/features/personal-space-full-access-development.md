@@ -15,7 +15,7 @@
 | ------------------------------------------------------------ | -------------------------- | --------------------------------------------------------------------------------- |
 | `src/main/ipc/agent-ipc.ts:348`                              | 用户对话唯一入口           | 在这里正向签发；不要在 `AgentBridge.sendMessage` 内按排除法推断，后台服务也调用它 |
 | `src/main/agent-core/tools/types.ts` `ToolExecutionContext`  | 没有全机事实               | 增加主进程签发的可选字段，写法参照 `workTaskPolicy`                               |
-| `src/main/agent/agent-bridge.ts` `sendMessage`               | 组装运行参数               | 传递签发结果；若随后识别为 Bot、短工作等运行，丢弃它                              |
+| `src/main/agent/agent-bridge.ts` `sendMessage`               | 组装运行参数               | 传递签发结果；若随后识别为 Bot、交办讨论等运行，丢弃它                              |
 | `local-codex-backend.ts` 启动参数                            | `workspace-write`、禁网    | 获签发时用 `danger-full-access`；`approvalPolicy` 仍为 `untrusted`                |
 | `codex-runtime-policy.ts`、`codex-permission-diagnostics.ts` | 只接受目录内沙箱           | 按本次请求核对：获签发只接受全机，未获签发只接受原值                              |
 | `local-codex-backend.ts` `codexPatchStaysInWorkspace`        | 越界补丁拒绝               | 获签发时允许越界，但拒绝写 `userData`                                             |
@@ -43,7 +43,7 @@
 
 ## 自动测试
 
-- 签发矩阵：我的空间、普通项目、我的公司、Bot、短工作、定时任务、文章发布、图片调研；开关开与关；绑定损坏。
+- 签发矩阵：我的空间、普通项目、我的公司、Bot、交办讨论、定时任务、文章发布、图片调研；开关开与关；绑定损坏。
 - renderer 传入伪造的授权字段无效。
 - 两个后端：获签发时越界读写成功；未获签发时行为与现在一致。
 - 越界删除不直接放行：`auto` 交给 AI 审核（ADR 0061），其他三种模式弹确认。

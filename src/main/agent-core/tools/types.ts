@@ -135,20 +135,16 @@ export interface ToolExecutionContext {
     launchOperationId: string
   }
   /**
-   * 短工作（ADR 0035）运行由主进程按任务文件签发：只允许写可写资源，命令行关闭。
+   * 交办讨论只读，执行由独立的交办服务负责。
    * 渲染端 IPC 和模型参数都不能提供或覆盖它。
    */
-  workTaskPolicy?: {
-    origin: 'work-task'
+  affairDiscussion?: {
+    origin: 'affair-discussion'
     taskId: string
     title: string
     taskPath: string
     workspaceRoot: string
     directoryIdentity?: string
-    /** 绝对路径；同时含字面路径和解析符号链接后的路径。不含任务文件本身。 */
-    writablePaths: string[]
-    /** 面向用户的项目相对路径，用于拒绝原因。 */
-    writableLabels: string[]
   }
   /** 图片调研运行由主进程签发的不可伪造身份。 */
   imageResearchPolicy?: {
@@ -221,6 +217,8 @@ export interface ToolModule {
   tools: ToolDefinition[]
   /** 按本次 MCP session 决定是否列出并允许该模块的工具；省略表示始终可见。 */
   isVisible?(context?: ToolExecutionContext, toolName?: string): boolean
+  /** Bridge preparation must consult the same switch as listing and dispatch. */
+  bindModuleEnabled?(enabled: () => boolean): void
   /** Stop pending approvals and release transient module resources on user disable. */
   onDisabled?(): void
   /** 解释当前业务前提，不改变宿主签发的工具清单和授权。 */

@@ -68,7 +68,7 @@ function hubEntryLabel(tab: Tab): string | null {
 /** 固定标签中需要显示文字的宽度；null 表示只显示图标。 */
 function pinnedLabelWidth(tab: Tab): number | null {
   if (companyProductId(tab.hostingTarget) || tab.dashboard) return 120
-  if (tab.type === 'work-task') return 120
+  if (tab.type === 'project-document') return 120
   if (hostIdFromScope(tab.tabScope) !== undefined && tab.type === 'workspace-home') return 160
   return hubEntryLabel(tab) ? 72 : null
 }
@@ -115,6 +115,11 @@ interface TabBarProps {
   onDropOutsideTabs?: (tabId: string, x: number, y: number) => boolean
 }
 
+import { useDriveStatus } from '../../features/cloud-storage/cloud-storage-store'
+function DriveCount() {
+  const count = useDriveStatus()?.activeCount
+  return count ? ' · ' + count : null
+}
 export function TabBar({
   detachedTabs = [],
   tabBarRef,
@@ -700,7 +705,12 @@ export function TabBar({
         <span className={`tab-icon${conversations ? ' in-conversation' : ''}`}>
           <WorkbenchTabIcon tab={tab} live={isLiveDesktop(tab)} accountLabels={accountLabels} />
         </span>
-        {(!tab.pinned || pinnedWidth !== null) && <span className="tab-title">{title}</span>}
+        {(!tab.pinned || pinnedWidth !== null) && (
+          <span className="tab-title">
+            {title}
+            {tab.type === 'cloud-storage' && <DriveCount />}
+          </span>
+        )}
         {(tab.localExternal || tab.type === 'folder-browser') && workspaceRef.kind !== 'global' && (
           <small className="local-tab-badge">
             {workspaceRef.kind === 'remote' ? '本机' : '外部'}

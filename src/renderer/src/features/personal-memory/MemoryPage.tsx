@@ -163,6 +163,23 @@ function TargetRow({
     </section>
   )
 }
+// Reapply only the fields the user changed. Keep concurrent changes to scope
+// and sync settings unless the user explicitly edited those fields too.
+function mergeDraft<T extends object>(before: T, local: T, latest: T): T {
+  const merged = { ...local }
+  for (const key of Object.keys(local) as (keyof T)[])
+    if (before[key] === local[key]) merged[key] = latest[key]
+  return merged
+}
+function folderSnapshot(view: MemoryView, id: string) {
+  return JSON.stringify([
+    view.folders.find((f) => f.id === id),
+    view.repository,
+    address(view.deploy),
+    view.knowledge.account,
+    view.knowledge.instance,
+  ])
+}
 function FolderEdit({
   data,
   folder,
@@ -171,12 +188,34 @@ function FolderEdit({
 }: {
   data: MemoryView
   folder: Folder
-  run: Run
+  run: EditorRun
   close: () => void
 }) {
   const [f, set] = useState(folder)
   const [remove, del] = useState(false)
-  const [revision] = useState(data.revision)
+  const [base, rebase] = useState(data)
+  const [conflict, showConflict] = useState(false)
+  const revision = base.revision
+  const retry = (latest: MemoryView) => {
+    const before = base.folders.find((v) => v.id === f.id)
+    const current = latest.folders.find((v) => v.id === f.id)
+    const affected = (v: MemoryView) =>
+      JSON.stringify(v.entries.filter((e) => e.folder === f.id).map((e) => [e.id, e.version]))
+    if (
+      folderSnapshot(base, f.id) === folderSnapshot(latest, f.id) &&
+      affected(base) === affected(latest) &&
+      (!remove ||
+        folderSnapshot(base, base.folders[0].id) === folderSnapshot(latest, latest.folders[0].id))
+    )
+      return true
+    if (before && current) {
+      const merged = mergeDraft(before, f, current)
+      set({ ...merged, knowledge: merged.search && merged.knowledge })
+    }
+    showConflict(true)
+    rebase(latest)
+    return false
+  }
   const original = data.folders.find((v) => v.id === folder.id)
   const entries = data.entries.filter((e) => e.folder === folder.id)
   const first = folder.id === data.folders[0].id
@@ -193,7 +232,7 @@ function FolderEdit({
           github: data.repository,
           cloudflare: address(data.deploy) || undefined,
         }
-    if (await run(input)) close()
+    if (await run(input, retry)) close()
   }
   return (
     <>
@@ -201,6 +240,13 @@ function FolderEdit({
         close={close}
         title={remove ? '删除文件夹' : original ? '文件夹设置' : '新建文件夹'}
       />
+      {conflict && (
+        <p role="alert">
+          文件夹或同步范围已变化，已保留输入。当前设置 ·{' '}
+          {original ? original.name + ' · ' + scope(original) : '文件夹不存在'}
+          。请核对下方范围和条目后再次确认。
+        </p>
+      )}
       {remove ? (
         <p>保留以下条目，移入「未分类」。全局注入将关闭。</p>
       ) : (
@@ -268,7 +314,11 @@ function FolderEdit({
       )}
       <EntryPreview entries={entries} expanded />
       <div className="pm-row">
-        <button className="primary" disabled={!f.name.trim()} onClick={() => void save()}>
+        <button
+          className="primary"
+          disabled={!f.name.trim() || (conflict && !original && folder.name !== '')}
+          onClick={() => void save()}
+        >
           {remove ? '确认移入并删除' : '确认保存范围'}
         </button>
         {!first && original && !remove && <button onClick={() => del(true)}>删除文件夹</button>}
@@ -303,24 +353,27 @@ function Editor({
     workspace: note?.workspace ?? null,
     agent: note?.agent ?? null,
   })
-  const [base] = useState(data)
+  const [base, rebase] = useState(data)
   const revision = base.revision
-  const [conflict, showConflict] = useState<MemoryView>()
+  const [conflict, showConflict] = useState<{ before?: Note; current?: Note }>()
   const retry = (latest: MemoryView) => {
+    const before = base.entries.find((e) => e.id === note?.id)
     const current = latest.entries.find((e) => e.id === note?.id)
-    const before = base.folders.find((f) => f.id === draft.folder)
-    const after = latest.folders.find((f) => f.id === draft.folder)
     if (
-      current?.version === note?.version &&
-      before &&
-      after &&
-      JSON.stringify(before) === JSON.stringify(after)
+      current?.version === before?.version &&
+      latest.folders.some((f) => f.id === draft.folder) &&
+      folderSnapshot(base, draft.folder) === folderSnapshot(latest, draft.folder)
     )
       return true
-    showConflict(latest)
+    const merged = before && current ? mergeDraft<Draft>(before, draft, current) : draft
+    if (!merged.enabled || !latest.folders.find((f) => f.id === merged.folder)?.search)
+      set({ ...merged, inject: false })
+    else set(merged)
+    showConflict({ before, current })
+    rebase(latest)
     return false
   }
-  const current = conflict?.entries.find((e) => e.id === note?.id)
+  const current = conflict?.current
   const dest = data.folders.find((f) => f.id === draft.folder)
   const [remove, del] = useState(false)
   const save = async () => {
@@ -346,9 +399,9 @@ function Editor({
           {note && (
             <>
               <p>
-                打开时 · v{note.version} · {note.title}
+                打开时 · v{conflict.before?.version} · {conflict.before?.title}
               </p>
-              <pre>{note.text}</pre>
+              <pre>{conflict.before?.text}</pre>
               {current ? (
                 <>
                   <p>
@@ -361,9 +414,7 @@ function Editor({
               )}
             </>
           )}
-          <p>
-            当前目标文件夹 · {conflict.folders.find((f) => f.id === draft.folder)?.name ?? '已删除'}
-          </p>
+          <p>当前目标文件夹 · {dest?.name ?? '已删除，请重新选择'}</p>
         </section>
       )}
       {remove ? (
@@ -396,6 +447,11 @@ function Editor({
               value={draft.folder}
               onChange={(e) => set({ ...draft, folder: e.target.value, inject: false })}
             >
+              {!dest && (
+                <option value={draft.folder} disabled>
+                  请选择文件夹
+                </option>
+              )}
               {data.folders.map((f) => (
                 <option key={f.id} value={f.id}>
                   {f.name}
@@ -465,9 +521,14 @@ function Editor({
         <button
           className="primary"
           onClick={() => void save()}
-          disabled={!draft.title.trim() || !draft.text.trim()}
+          disabled={
+            !draft.title.trim() ||
+            !draft.text.trim() ||
+            (!remove && !dest) ||
+            !!(conflict && note && !current)
+          }
         >
-          {remove ? '确认删除' : '确认保存'}
+          {remove ? '确认删除' : conflict ? '基于最新版本保存草稿' : '确认保存'}
         </button>
         {note && !remove && <button onClick={() => del(true)}>删除</button>}
       </div>
@@ -536,14 +597,31 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
       if (
         active() &&
         retry &&
-        (input.op === 'save' || input.op === 'remove') &&
+        (input.op === 'save' ||
+          input.op === 'remove' ||
+          input.op === 'folder' ||
+          input.op === 'removeFolder') &&
         'error' in result &&
         result.error.includes('记忆已变化')
       ) {
         const latest = await api.memory({ op: 'list' })
         if (!active()) return false
-        if ('view' in latest && retry(latest.view))
-          result = await api.memory({ ...input, revision: latest.view.revision })
+        if ('view' in latest) {
+          if (retry(latest.view))
+            result = await api.memory({ ...input, revision: latest.view.revision })
+          else {
+            if (latest.view.revision >= shown.current.revision) {
+              shown.current = {
+                revision: latest.view.revision,
+                sequence: latest.view.sequence ?? request,
+              }
+              display(latest.view)
+              updateMemoryBadge(latest.view)
+            }
+            notify('')
+            return false
+          }
+        }
       }
       if ('error' in result) return fail(result.error)
       if ('view' in result) {
@@ -631,6 +709,7 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
   }
   const edit = (f: Folder) => open({ type: 'folder', folder: f })
   const { entries: pending, cleanup, count } = pendingMemory(data)
+  const withdrawn = pending.size - data.entries.filter((e) => pending.has(e.id)).length
   const list = data.entries.filter(
     (e) =>
       (!current || e.folder === current.id) &&
@@ -815,6 +894,9 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
                 </button>
               ))}
             </div>
+            {filter === '待处理' && !current && !query && withdrawn > 0 && (
+              <p className="warn">另有 {withdrawn} 条已删除记忆待撤回，请在同步管理中核对。</p>
+            )}
             {list.map((e) => (
               <button
                 className="pm-item"

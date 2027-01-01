@@ -51,6 +51,8 @@ import './altium-preview.css'
 
 /** Optional component picking on a PCB (used by 板子检查 short work). */
 export interface AltiumBoardSelection {
+  view?: { scale: number; x: number; y: number }
+  save?: (view: { scale: number; x: number; y: number }) => void
   selected: string | null
   /** Designators to mark as problems. */
   highlighted: string[]
@@ -165,7 +167,11 @@ function AltiumDrawing({
   const [showHidden, setShowHidden] = useState(remembered?.showHidden ?? initial.showHidden)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [view, setView] = useState(remembered?.view ?? { scale: 1, x: 0, y: 0 })
+  const [view, setView] = useState(board?.view ?? remembered?.view ?? { scale: 1, x: 0, y: 0 })
+  const saveBoardView = board?.save
+  useEffect(() => {
+    saveBoardView?.(view)
+  }, [saveBoardView, view])
   const [guideIndex, setGuideIndex] = useState<number | null>(null)
   // Overlapping text: marked only on request, in the original and the tidied layout alike.
   const [showOverlaps, setShowOverlaps] = useState(false)

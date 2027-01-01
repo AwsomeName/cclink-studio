@@ -1,6 +1,9 @@
 import { createLocalBackendsRuntime } from '../local-backends/local-backends-runtime'
 import { createVoiceBarRuntime } from '../voice-bar/voice-bar-runtime'
 import { createCompanyWorkspaceRuntime } from '../company-workspace/company-workspace-runtime'
+import { createModalRuntime } from '../modal-compute/runtime'
+import { createCloudStorageRuntime } from '../cloud-storage/runtime'
+import { createColabRuntime } from '../colab-compute/runtime'
 import { createHostsRuntime } from '../hosts/hosts-runtime'
 import { createLocalCaptureRuntime } from '../local-capture/local-capture-runtime'
 import { createDesktopRuntime } from '../remote-desktop/desktop-runtime'
@@ -134,12 +137,15 @@ export function createRuntimeServiceRegistry(
     start: () => createWindowRuntime(runtime, windowOptions),
     stop: () => destroyWindowRuntime(runtime),
   })
+  registry.register(createModalRuntime(runtime))
+  registry.register(createColabRuntime(runtime))
   registry.register(createHostsRuntime(runtime))
   registry.register({
     name: 'main-process-services',
     start: () => bootstrapMainProcessServices(runtime),
     stop: () => shutdownMainProcessServices(runtime, stopAgentStep),
   })
+  registry.register(createCloudStorageRuntime(runtime))
   registry.register(createCompanyWorkspaceRuntime(runtime))
   registry.register(createLocalTtsRuntime(runtime))
   registry.register(createVoiceInputRuntime(runtime))

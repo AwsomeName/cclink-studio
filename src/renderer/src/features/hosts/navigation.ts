@@ -29,3 +29,12 @@ export function selectHost(id: string, name: string): void {
 export function currentHostId(): string | undefined {
   return hostIdFromScope(useTabStore.getState().tabScope)
 }
+
+/** A status badge always leads to the overview, even if a terminal was last active. */
+export async function openHostOverview(id: string, name: string) {
+  if (!(await openHostsWorkbench())) return
+  selectHost(id, name)
+  const tabs = useTabStore.getState()
+  const home = tabs.tabs.find((t) => t.tabScope === hostScope(id) && t.type === 'workspace-home')
+  if (home) tabs.activateTab(home.id)
+}

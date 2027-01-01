@@ -9,13 +9,14 @@ import { ProjectFrontendsService } from '../project-frontends/project-frontends-
 import { registerProjectFrontendsIpc } from '../project-frontends/project-frontends-ipc'
 import { LocalBackendService } from '../local-backends/service'
 import { registerLocalBackendsIpc } from '../local-backends/local-backends-ipc'
+import { canQuitColab } from '../colab-compute/runtime'
 import { localBackendsIpcEvents } from '../../shared/ipc/local-backends'
 import { cloudServicesIpcEvents } from '../../shared/ipc/cloud-services'
 import { CloudService } from '../cloud-services/service'
 import { registerCloudServicesIpc } from '../cloud-services/cloud-services-ipc'
 import { AiReviews } from '../agent-core/tools/ai-review'
 import { agentIpcEvents } from '../../shared/ipc/agent'
-import { isWorkTaskPath } from '../../shared/work-task/work-task-file'
+import { isHistoryPath } from '../../shared/history/history-file'
 import { registerEdaIpc } from '../eda/eda-ipc'
 import { KicadFootprintLibraries } from '../eda/kicad-footprint-library'
 import { KicadSymbolLibraries } from '../eda/kicad-symbol-library'
@@ -169,7 +170,8 @@ import { readSyncOrigin } from '../git/sync-origin'
 import { remoteDiaryNames } from '../git/git-fast-forward'
 import { DiaryChangeTracker } from '../workspace/diary-change-tracker'
 import { registerCompanyAccountsIpc } from '../company-accounts/company-accounts-ipc'
-import { WebSearchService } from '../web-search/web-search-service'
+import { studioReadiness } from '../techdaily/search-providers'
+import { WebSearchError, WebSearchService } from '../web-search/web-search-service'
 import { registerWebSearchIpc } from '../web-search/web-search-ipc'
 import { StudioPairing } from '../studio-pairing/pairing'
 import { withStudioDevices } from '../studio-pairing/client'
@@ -211,12 +213,10 @@ import { BotDecisionRunner } from '../bot-supervisor/bot-decision-runner'
 import { registerBotSupervisorIpc, notifySupervisor } from '../bot-supervisor/bot-supervisor-ipc'
 import { ProjectAffairHarness } from '../project-affair/project-affair-harness'
 import { registerTaskIpc } from './task-ipc'
-import { notifyWorkTask } from '../work-task/work-task-ipc'
-import { PublishingTaskFollower } from '../work-task/publishing-task-follower'
-import { WorkTaskService } from '../work-task/work-task-service'
+import { HistoryReader } from '../history/history-reader'
 import { registerCustomCapabilityIpc } from '../custom-capability/custom-capability-ipc'
 import type { ViewHooks } from '../custom-capability/capability-view-manager'
-import { WorkTaskAgentBinding } from '../work-task/work-task-agent-binding'
+import { ProjectAffairBinding } from '../project-affair/project-affair-binding'
 import { SEARXNG_CREDENTIAL_ID } from '../../shared/techdaily/techdaily-types'
 import { defaultDiaryTimezone } from '../../shared/personal-diary-source'
 import { WEB_SEARCH_OWN_CREDENTIAL_ID } from '../../shared/web-search/web-search-types'
@@ -602,8 +602,8 @@ export async function bootstrapMainProcessServices(
         workspace: runtime.workspaceStateService!,
         busy: (id) => !!runtime.agentRuntimeStateStore?.getActiveRun(id),
         task: async (path) => {
-          if (isWorkTaskPath(path)) {
-            const work = await workTaskService.read(path, root)
+          if (isHistoryPath(path)) {
+            const work = await historyReader.read(path, root)
             const properties = work.document?.properties
             return properties
               ? ['工作 ' + work.relativePath, properties.title + ' · ' + properties.status]
@@ -696,7 +696,8 @@ export async function bootstrapMainProcessServices(
     {
       isDev: runtime.isDev,
       hideOnClose: process.platform === 'darwin',
-      canQuit: async () => (await runtime.personalApp?.canQuit()) ?? true,
+      canQuit: async () =>
+        ((await runtime.personalApp?.canQuit()) ?? true) && canQuitColab(runtime.colab),
     },
   )
   console.log('[CCLink Studio] 工作台状态 IPC 已注册')
@@ -734,6 +735,18 @@ export async function bootstrapMainProcessServices(
         runtime.settingsService?.getAll().provider === 'deepseek' ? readKey('agent:default') : null,
       credentials: runtime.credentialService ?? undefined,
       resolveOwnKey: () => readKey(WEB_SEARCH_OWN_CREDENTIAL_ID),
+      confirmRemoval: async (message) => {
+        const window = runtime.mainWindow
+        if (!window || window.isDestroyed()) return false
+        const { response } = await dialog.showMessageBox(window, {
+          type: 'warning',
+          message,
+          buttons: ['取消', '确认'],
+          defaultId: 0,
+          cancelId: 0,
+        })
+        return response === 1
+      },
     })
     await runtime.webSearchService.load()
     runtime.credentialService?.connections?.attachSearch(runtime.webSearchService)
@@ -1095,18 +1108,12 @@ export async function bootstrapMainProcessServices(
           return null
         }
       },
-      deepSeek: {
+      webSearch: {
         search: (input, options) => {
-          if (!runtime.webSearchService) throw new Error('联网搜索当前不可用')
+          if (!runtime.webSearchService) throw new WebSearchError('DISABLED', '联网搜索当前不可用')
           return runtime.webSearchService.search(input, options)
         },
-        unavailableReason: () => {
-          const status = runtime.webSearchService?.getStatus()
-          if (!status) return '联网搜索当前不可用'
-          if (!status.providers.some((r) => r.id === 'deepseek' && r.enabled && r.verifiedAt))
-            return '请先在联网搜索中启用 DeepSeek'
-          return status.state === 'ready' ? null : (status.reason ?? '联网搜索不可用')
-        },
+        readiness: (id) => studioReadiness(id, runtime.webSearchService?.getStatus()),
       },
       credentials: {
         resolve: (id) => {
@@ -1129,9 +1136,9 @@ export async function bootstrapMainProcessServices(
         if (!runtime.agentBridge) throw new Error('本机 AI 未就绪')
         return runtime.agentBridge.requestInternalText({ purpose, prompt, timeoutMs })
       },
-      fetchPage: async (url) => {
-        if (!runtime.webSearchService) throw new Error('联网搜索当前不可用')
-        return (await runtime.webSearchService.fetchPage({ url }, { source: 'techdaily' })).content
+      fetchPage: async (url, options) => {
+        if (!runtime.webSearchService) throw new WebSearchError('DISABLED', '联网搜索当前不可用')
+        return (await runtime.webSearchService.fetchPage({ url }, options)).content
       },
       timezone: async (root) =>
         (await readWorkspaceSettings(root, 'diary')).settings.diary?.timezone ??
@@ -1446,16 +1453,14 @@ export async function bootstrapMainProcessServices(
     runtime.fileService,
   )
   console.log('[CCLink Studio] 文件系统 IPC 已注册')
-  // ADR 0035: short work (.work.md). Git is looked up lazily so a Git failure only disables
-  // the commit on completion, not the task files themselves.
-  const workTaskService = new WorkTaskService(runtime.fileService)
-  runtime.workTaskAgentBinding = new WorkTaskAgentBinding({
+  const historyReader = new HistoryReader(runtime.fileService)
+  runtime.projectAffairBinding = new ProjectAffairBinding({
     storePath: join(app.getPath('userData'), 'work-task-sessions.json'),
     capabilityBound: async (id) => !!(await capabilityService.conversationOwner(id)),
-    service: workTaskService,
+    service: historyReader,
     files: runtime.fileService,
   })
-  const workBinding = runtime.workTaskAgentBinding
+  const workBinding = runtime.projectAffairBinding
   const capabilities = registerCustomCapabilityIpc(
     runtime.mainWindow,
     runtime.trustedRendererGuard,
@@ -1503,16 +1508,6 @@ export async function bootstrapMainProcessServices(
     offTurn?.()
     capabilities.off()
   }
-  runtime.publishingTaskFollower = new PublishingTaskFollower({
-    service: workTaskService,
-    binding: runtime.workTaskAgentBinding,
-    getAffair: (affairId) => {
-      const snapshot = runtime.webAffairService?.getSnapshot()
-      return snapshot?.success
-        ? (snapshot.data.affairs.find((affair) => affair.id === affairId) ?? null)
-        : null
-    },
-  })
   const taskFiles = runtime.fileService
   const userData = app.getPath('userData')
   const notifyAffair = (root: string) => {
@@ -1536,7 +1531,7 @@ export async function bootstrapMainProcessServices(
   const affairBridge = new BotAffairBridge(
     workBinding.affairFiles,
     affairs,
-    runtime.workTaskAgentBinding,
+    runtime.projectAffairBinding,
   )
   const supervisor = (runtime.botSupervisor = new BotSupervisorRuntime({
     scope: 'project',
@@ -1580,26 +1575,24 @@ export async function bootstrapMainProcessServices(
     projectId: async (root) =>
       isFixedSpacePath(workspace.getFixedSpaces(), root) ? null : workspace.getLocalProjectId(root),
   })
-  const stopWorkTask = registerTaskIpc({
+  const stopTaskIpc = registerTaskIpc({
     affairs,
     notifyAffair,
-    notify: (root) => {
-      notifyWorkTask(runtime.mainWindow ?? null, root)
-      notifyAffair(root)
+    getAffair: (id) => {
+      const result = runtime.webAffairService?.getSnapshot()
+      return result?.success ? (result.data.affairs.find((item) => item.id === id) ?? null) : null
     },
-    publishing: runtime.publishingTaskFollower,
-    service: workTaskService,
+    service: historyReader,
     fileService: runtime.fileService,
-    git: () => runtime.gitWorkspaceService ?? null,
-    binding: runtime.workTaskAgentBinding,
+    binding: runtime.projectAffairBinding,
     getMainWindow: () => runtime.mainWindow ?? null,
     guard: runtime.trustedRendererGuard,
   })
   const offBot = workspace.onActiveWorkspaceChanged(activateBot)
   activateBot()
-  runtime.workTaskCleanup = async () => {
+  runtime.taskIpcCleanup = async () => {
     offBot()
-    await stopWorkTask()
+    await stopTaskIpc()
   }
 
   try {
@@ -2190,11 +2183,10 @@ export async function shutdownMainProcessServices(
   // Startup rollback can reach here before agent-runtime has been registered as started.
   if (runtime.botSupervisor)
     await stopAgentStep('BotSupervisor', () => runtime.botSupervisor?.stop())
-  await runShutdownStep('WorkTask', () => runtime.workTaskCleanup?.())
-  runtime.workTaskCleanup = null
+  await runShutdownStep('History', () => runtime.taskIpcCleanup?.())
+  runtime.taskIpcCleanup = null
   runtime.botSupervisor = null
-  runtime.workTaskAgentBinding = null
-  runtime.publishingTaskFollower = null
+  runtime.projectAffairBinding = null
   await runShutdownStep('CodexDiagnostics', () => runtime.diagnosticsIpcCleanup?.())
   runtime.diagnosticsIpcCleanup = null
   await runShutdownStep('RendererWorkspaceStateFlush', async () => {

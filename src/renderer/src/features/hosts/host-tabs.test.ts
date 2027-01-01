@@ -1,5 +1,9 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { COLAB_HOST, COLAB_TITLE } from '@shared/colab-compute'
+import { useColabView } from './colab-view'
+import { useToastStore } from '../../components/common/Toast'
+import { closeTabWithDraftPolicy } from '../../utils/close-tab'
 import { hostScope } from '@shared/hosts'
 import { belongsToWorkspace, useTabStore } from '../../stores/tab-store'
 import { useAppPageStore } from '../../stores/app-page-store'
@@ -55,6 +59,90 @@ beforeEach(() => {
 })
 
 describe('host Tabs', () => {
+  it.each([0, 1, 2])(
+    'keeps Colab under the same host scope and confirms close choice %s',
+    async (response) => {
+      const request = vi.fn(async () => ({
+        ok: true,
+        snapshot: { probe: 'ready', instances: [{ endpoint: 'ep1', name: 'test' }] },
+      }))
+      const showMessageBox = vi.fn(async () => ({ response }))
+      Object.assign(window.cclinkStudio, { colab: { request }, dialog: { showMessageBox } })
+      selectHost(COLAB_HOST, COLAB_TITLE)
+      await openHostTerminal(COLAB_HOST, COLAB_TITLE, { name: 'test', endpoint: 'ep1' })
+      const tab = state().getActiveTab()!
+      expect(tab.terminal?.runtime.hostId).toBe('colab:ep1')
+      selectHost(a, 'A')
+      selectHost(COLAB_HOST, COLAB_TITLE)
+      expect(state().activeTabId).toBe(tab.id)
+      expect(await closeTabWithDraftPolicy(tab.id)).toBe(response !== 2)
+      if (response === 2) {
+        expect(state().getActiveTab()?.id).toBe(tab.id)
+        expect(terminal.terminatePty).not.toHaveBeenCalled()
+      }
+      expect(showMessageBox).toHaveBeenCalledWith(
+        expect.objectContaining({
+          buttons: ['关闭并释放 GPU 实例（推荐）', '仅关闭终端（继续计费）', '取消'],
+          defaultId: 0,
+          cancelId: 2,
+        }),
+      )
+      if (response === 0) expect(request).toHaveBeenCalledWith({ action: 'stop', endpoint: 'ep1' })
+      else expect(request).toHaveBeenCalledTimes(1)
+    },
+  )
+  it.each([0, 1, 2])(
+    'allows a close decision %s even after an unsuccessful refresh',
+    async (response) => {
+      const snapshot = {
+        probe: response === 1 ? 'PROBE_FAILED' : 'AUTH_REQUIRED',
+        instances: [],
+        diagnostic: 'offline',
+      }
+      const request = vi.fn(async () => ({ ok: false, error: 'release failed', snapshot }))
+      const showMessageBox = vi.fn(async () => ({ response }))
+      Object.assign(window.cclinkStudio, { colab: { request }, dialog: { showMessageBox } })
+      selectHost(COLAB_HOST, COLAB_TITLE)
+      await openHostTerminal(COLAB_HOST, COLAB_TITLE, { name: 'dev', endpoint: 'ep1' })
+      const tab = state().getActiveTab()!
+      useTabStore.setState({
+        tabs: state().tabs.map((t) =>
+          t.id === tab.id ? { ...t, terminal: { ...t.terminal!, status: 'running' } } : t,
+        ),
+      })
+      expect(await closeTabWithDraftPolicy(tab.id)).toBe(response === 1)
+      expect(useColabView.getState().snapshot).toBe(snapshot)
+      expect(showMessageBox).toHaveBeenCalledWith(
+        expect.objectContaining({
+          detail: expect.stringContaining('当前无法核实实例状态，可能仍在计费'),
+        }),
+      )
+      expect(state().tabs.some((t) => t.id === tab.id)).toBe(response !== 1)
+      expect(terminal.terminatePty).toHaveBeenCalledTimes(response === 1 ? 1 : 0)
+      expect(request).toHaveBeenCalledTimes(response === 0 ? 2 : 1)
+      if (response === 0)
+        expect(useToastStore.getState()).toMatchObject({ type: 'error', message: 'release failed' })
+    },
+  )
+  it.each(['rejected', 'stalled'])('offers close-only when the probe IPC is %s', async (mode) => {
+    const request = vi.fn(() =>
+      mode === 'rejected' ? Promise.reject(Error('offline')) : new Promise(() => {}),
+    )
+    const showMessageBox = vi.fn(async () => ({ response: 1 }))
+    Object.assign(window.cclinkStudio, { colab: { request }, dialog: { showMessageBox } })
+    selectHost(COLAB_HOST, COLAB_TITLE)
+    await openHostTerminal(COLAB_HOST, COLAB_TITLE, { name: 'dev', endpoint: 'ep1' })
+    vi.useFakeTimers()
+    try {
+      const close = closeTabWithDraftPolicy(state().getActiveTab()!.id)
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(await close).toBe(true)
+      expect(showMessageBox).toHaveBeenCalledOnce()
+      expect(request).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
   it('shows only the selected host and keeps the other terminals and their selection', async () => {
     selectHost(a, 'A')
     await openCurrentHostTerminal()
@@ -160,4 +248,53 @@ describe('host Tabs', () => {
     expect(state().tabScope).toBe(hostScope('local'))
     terminal.listSessions.mockResolvedValue([])
   })
+})
+
+it('asks once per instance on batch close and keeps a live PTY if GPU release fails', async () => {
+  const request = vi.fn(async ({ action }: { action: string }) => ({
+    ok: action !== 'stop',
+    error: 'release failed',
+    snapshot: { probe: 'ready', instances: [{ endpoint: 'ep1', name: 'dev' }] },
+  }))
+  const showMessageBox = vi.fn(async () => ({ response: 1 }))
+  Object.assign(window.cclinkStudio, { colab: { request }, dialog: { showMessageBox } })
+  selectHost(COLAB_HOST, COLAB_TITLE)
+  const open = () => openHostTerminal(COLAB_HOST, COLAB_TITLE, { name: 'dev', endpoint: 'ep1' })
+  await open()
+  await open()
+  await closeHostTerminals(COLAB_HOST)
+  expect(showMessageBox).toHaveBeenCalledTimes(1)
+  expect(state().tabs.filter((t) => t.type === 'terminal')).toHaveLength(0)
+  await open()
+  const tab = state().getActiveTab()!
+  showMessageBox.mockResolvedValueOnce({ response: 0 })
+  expect(await closeTabWithDraftPolicy(tab.id)).toBe(false)
+  expect(state().getActiveTab()?.id).toBe(tab.id)
+})
+it('checks the current PTY after the close decision and avoids a second prompt on repeated close', async () => {
+  const request = vi.fn(async () => ({
+    ok: true,
+    snapshot: { probe: 'ready', instances: [{ endpoint: 'ep1', name: 'dev' }] },
+  }))
+  selectHost(COLAB_HOST, COLAB_TITLE)
+  await openHostTerminal(COLAB_HOST, COLAB_TITLE, { name: 'dev', endpoint: 'ep1' })
+  const tab = state().getActiveTab()!
+  function project(status: 'running' | 'exited') {
+    useTabStore.setState({
+      tabs: state().tabs.map((t) =>
+        t.id === tab.id ? { ...t, terminal: { ...t.terminal!, status } } : t,
+      ),
+    })
+  }
+  project('running')
+  const showMessageBox = vi.fn(async () => {
+    project('exited')
+    return { response: 0 }
+  })
+  Object.assign(window.cclinkStudio, { colab: { request }, dialog: { showMessageBox } })
+  expect(
+    await Promise.all([closeTabWithDraftPolicy(tab.id), closeTabWithDraftPolicy(tab.id)]),
+  ).toEqual([true, false])
+  expect(showMessageBox).toHaveBeenCalledTimes(1)
+  expect(terminal.terminatePty).not.toHaveBeenCalled()
 })

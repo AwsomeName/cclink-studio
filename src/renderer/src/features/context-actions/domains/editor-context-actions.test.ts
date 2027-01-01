@@ -704,7 +704,7 @@ describe('记到主页… (diary.recordToHome) context menu visibility & capture
 })
 
 describe('active editor ownership', () => {
-  function host(type: 'workspace-home' | 'project-hub' | 'work-task') {
+  function host(type: 'workspace-home' | 'project-hub' | 'project-document') {
     useTabStore.setState({
       tabs: ['left', 'right'].map((id) => ({ id, type, title: id, icon: '' })),
       activeTabId: 'left',
@@ -723,7 +723,7 @@ describe('active editor ownership', () => {
     ['workspace-home', 'techdaily'],
     ['project-hub', 'journal'],
     ['project-hub', 'journal-rules'],
-    ['work-task', 'work-task'],
+    ['project-document', 'project-document'],
   ] as const)('routes %s / %s even after the palette takes focus', async (type, prefix) => {
     const element = host(type)
     const id = prefix + ':/diary/note.md'
@@ -770,7 +770,7 @@ describe('active editor ownership', () => {
   })
 
   it('routes a split to its active host and refuses ambiguity when focus leaves', async () => {
-    const left = host('work-task')
+    const left = host('project-document')
     const right = document.body.appendChild(document.createElement('div'))
     right.dataset.workbenchContentTab = 'right'
     const a = vi.fn()

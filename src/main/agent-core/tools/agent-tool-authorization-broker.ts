@@ -15,7 +15,7 @@ import type {
 import { productionCommandFor, type ProductionCommand } from './production-host-policy.js'
 import { deleteKillReasonFor } from './delete-kill-policy.js'
 import { workspaceAccessDenial } from './workspace-access-policy.js'
-import { workTaskDenialFor } from './work-task-write-policy.js'
+import { discussionDenialFor } from './affair-discussion.js'
 import { isOwnerConversationId } from '../../../shared/legacy-owner'
 import { targetPaths } from './tool-target-paths'
 import { remoteToolConfirmationReason } from './remote-tool-authorization-input.js'
@@ -514,7 +514,7 @@ export class AgentToolAuthorizationBroker {
       const params = { file_path }
       const reason =
         (await sourceDenial({ context: request.context, toolName: 'Write', params })) ??
-        workTaskDenialFor(request.context, 'Write', params)
+        discussionDenialFor(request.context, 'Write', params)
       if (reason) return { behavior: 'deny', reason }
     }
     if (
@@ -531,14 +531,14 @@ export class AgentToolAuthorizationBroker {
       }
     }
 
-    // 短工作（ADR 0035）：只允许写任务的可写资源，任何权限模式都不能放宽。
-    const workTaskDenial = workTaskDenialFor(
+    // 交办讨论仅供读取，执行由交办服务接管。
+    const discussionDenial = discussionDenialFor(
       request.context,
       request.toolName,
       request.params,
       request.annotations,
     )
-    if (workTaskDenial) return { behavior: 'deny', reason: workTaskDenial }
+    if (discussionDenial) return { behavior: 'deny', reason: discussionDenial }
     if (isOwnerConversationId(request.context.conversationId))
       return { behavior: 'deny', reason: '旧版 Bot 会话已停用' }
 
@@ -929,8 +929,8 @@ export class AgentToolAuthorizationBroker {
       )
       if (reason) return { behavior: 'deny', reason }
     }
-    const workTaskDenial = workTaskDenialFor(request.context, request.toolName, request.params)
-    if (workTaskDenial) return { behavior: 'deny', reason: workTaskDenial }
+    const discussionDenial = discussionDenialFor(request.context, request.toolName, request.params)
+    if (discussionDenial) return { behavior: 'deny', reason: discussionDenial }
     if (isOwnerConversationId(request.context.conversationId))
       return { behavior: 'deny', reason: '旧版 Bot 会话已停用' }
 

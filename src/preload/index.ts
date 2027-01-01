@@ -12,6 +12,9 @@ import {
   type CloudServicesApi,
 } from '../shared/ipc/cloud-services'
 import { contextBridge, ipcRenderer } from 'electron'
+import { modalApi } from './modal-api'
+import { cloudStorageApi } from './cloud-storage-api'
+import { colabApi } from './colab-api'
 import { hostsApi } from './hosts-api'
 import { localCaptureApi } from './local-capture-api'
 import { desktopApi } from './remote-desktop-api'
@@ -86,7 +89,7 @@ import { personalizationApi } from './personalization-api'
 import { cclinkAgentHostApi } from './cclink-agent-host-api'
 import { customCapabilityApi } from './custom-capability-api'
 import { projectAffairApi } from './project-affair-api'
-import { workTaskApi } from './work-task-api'
+import { historyFilesApi } from './history-api'
 import { companyWorkspaceApi } from './company-workspace-api'
 import { altiumApi } from './altium-api'
 import { edaApi } from './eda-api'
@@ -559,6 +562,7 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
   projectFrontends: projectFrontendsApi,
   localBackends: localBackendsApi,
   cloudServices: cloudServicesApi,
+  cloudStorage: cloudStorageApi,
   credentials: credentialsApi,
 
   altium: altiumApi,
@@ -579,6 +583,7 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
   gitBackup: gitBackupApi,
   localCapture: localCaptureApi,
   remoteDesktop: desktopApi,
+  ...(process.platform === 'darwin' ? { colab: colabApi, modalCompute: modalApi } : {}),
   hosts: hostsApi,
   voiceBar: voiceBarHostApi,
   localTts: localTtsApi,
@@ -656,7 +661,7 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
   diet: dietApi,
   botSupervisor: botSupervisorApi,
   projectAffair: projectAffairApi,
-  workTask: workTaskApi,
+  historyFiles: historyFilesApi,
   customCapability: customCapabilityApi,
   companyWorkspace: companyWorkspaceApi,
 

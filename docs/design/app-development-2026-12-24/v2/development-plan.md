@@ -1,3 +1,5 @@
+> 已退役 · 本稿中的旧任务流程仅作历史参考，现行文件能力见 ADR 0110。
+
 # Studio App 开发计划
 
 Claude Opus（`claude-opus-5-6`）原稿，Codex 依据 [Claude Opus 与 agy 交叉评审](cross-review.md) 修订 · 2026-12-24 · 计划稿，未开工

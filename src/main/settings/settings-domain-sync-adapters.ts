@@ -260,7 +260,15 @@ export function attachWebSearchSyncAdapter(
       return toJsonText(snapshot)
     },
     validateAndApply: async (rawJson, { nowIso }) => {
-      const parsed = webSearchDeclarativeSettingsSchema.safeParse(rawJson)
+      // Earlier declarations may omit policy. Retain the local selection (or its default).
+      const missingPolicy =
+        !!rawJson &&
+        typeof rawJson === 'object' &&
+        !Array.isArray(rawJson) &&
+        !('policy' in rawJson)
+      const parsed = webSearchDeclarativeSettingsSchema.safeParse(
+        missingPolicy ? { ...rawJson, policy: webSearchService.getStatus().policy } : rawJson,
+      )
       if (!parsed.success) {
         return {
           ok: false,
@@ -270,7 +278,13 @@ export function attachWebSearchSyncAdapter(
       }
       try {
         const changed = await webSearchService.applyDeclarativeSettings(parsed.data)
-        return { ok: true, changed }
+        const canonical = webSearchService.toDeclarativeSettings()
+        return {
+          ok: true,
+          changed,
+          rewriteCanonical:
+            missingPolicy || JSON.stringify(parsed.data) !== JSON.stringify(canonical),
+        }
       } catch (error) {
         return classifyDomainApplyError(file, '$', error, nowIso)
       }

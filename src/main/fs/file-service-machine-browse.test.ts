@@ -399,6 +399,45 @@ it('isolates picker writes from ordinary saves, including cancellation and a fre
   )
 })
 
+it('opens a file through a linked directory without granting access to the directory', async () => {
+  const link = join(workspace, '研发日记')
+  const requested = join(link, 'nested', '图解.html')
+  const actual = join(outside, 'nested', '图解.html')
+  await symlink(outside, link)
+  await writeFile(actual, '<p>hello</p>')
+  const files = new FileService({
+    getActiveWorkspace: () => workspace,
+    listRegisteredWorkspaces: () => [workspace, outside],
+    machineBrowse: { protectedRoots: [studioData] },
+  })
+  const ui = <T>(run: () => Promise<T>) => files.withAccess({ rendererId: 7 }, run)
+  for (const mode of ['identity', undefined, 'availability'] as const) {
+    await expect(ui(() => files.inspectLocalFile(requested, mode))).resolves.toMatchObject({
+      path: actual,
+      workspacePath: outside,
+    })
+  }
+  await expect(ui(() => files.resolveLocalFile(actual))).resolves.toBe(actual)
+  await expect(ui(() => files.readDir(link))).rejects.toThrow('LINK_AUTH_REQUIRED')
+  await expect(ui(() => files.writeFile(requested, 'changed'))).rejects.toThrow('OUTSIDE_WORKSPACE')
+  await expect(ui(() => files.inspectLocalFile(requested, 'attachment'))).rejects.toThrow(
+    'OUTSIDE_WORKSPACE',
+  )
+  await expect(
+    files.withAccess({ trustedWorkspace: { kind: 'local', rootPath: workspace } }, () =>
+      files.readFile(requested),
+    ),
+  ).rejects.toThrow('OUTSIDE_WORKSPACE')
+  expect(await readFile(actual, 'utf8')).toBe('<p>hello</p>')
+
+  await symlink(actual, join(workspace, 'shortcut.html'))
+  await expect(ui(() => files.inspectLocalFile(join(workspace, 'shortcut.html')))).rejects.toThrow()
+  await symlink(studioData, join(outside, 'private'))
+  await expect(
+    ui(() => files.inspectLocalFile(join(link, 'private', 'session.json'))),
+  ).rejects.toThrow(MACHINE_BROWSE_PROTECTED)
+})
+
 it('only lets the local workbench follow file aliases in the same project from its tree', async () => {
   const nested = join(workspace, 'child')
   await mkdir(nested)

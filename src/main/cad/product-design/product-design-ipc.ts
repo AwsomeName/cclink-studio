@@ -31,7 +31,10 @@ export function registerProductDesignIpc(
           event.sender.removeListener('destroyed', cancel)
         }
       },
-      ['import', 'export', 'trial', 'bench', 'saveVersion', 'formSave'].includes(input.kind),
+      (input.kind === 'migrate' && !input.preview) ||
+        ['relink', 'import', 'export', 'trial', 'bench', 'saveVersion', 'formSave'].includes(
+          input.kind,
+        ),
     ),
   )
 }

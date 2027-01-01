@@ -1,0 +1,166 @@
+import { spaceDetail } from './DownloadFile'
+import { useEffect, useState } from 'react'
+import {
+  busyTransfer,
+  cloudSize,
+  transferPageSize,
+  type TransferItem,
+  type Transfer,
+} from '@shared/cloud-storage'
+import { useDriveStatus, useTransfers } from './cloud-storage-store'
+
+const labels: Record<Transfer['state'], string> = {
+  queued: '已排队',
+  preparing: '准备中',
+  running: '传输中',
+  trash_pending: '正在核实废纸篓结果',
+  verifying: '正在核验',
+  blocked: '已阻止',
+  quota_paused: '配额暂停',
+  retry_wait: '等待重试',
+  paused: '已暂停',
+  needs_verification: '待核验',
+  skipped: '已跳过',
+  done: '已完成',
+  failed: '失败',
+  cancelled: '已取消',
+}
+function ItemList({ job }: { job: Transfer }) {
+  const [start, page] = useState<number>()
+  const [items, show] = useState<TransferItem[]>()
+  const [failed, fail] = useState(false)
+  useEffect(() => {
+    if (start === undefined) return
+    let active = true
+    fail(false)
+    void window.cclinkStudio.cloudStorage
+      .query({ action: 'transfers', taskId: job.taskId, itemOffset: start })
+      .then((r) => {
+        if (active) {
+          if (r.ok && r.entries) show(r.entries)
+          else fail(true)
+        }
+      })
+      .catch(() => {
+        if (active) fail(true)
+      })
+    return () => {
+      active = false
+    }
+  }, [job.taskId, start, job.state])
+  const go = (n?: number) => {
+    show(undefined)
+    page(n)
+  }
+  return (
+    <div>
+      <button onClick={() => go(start === undefined ? 0 : undefined)}>
+        {start === undefined ? '查看目录清单' : '收起清单'}
+      </button>
+      {start !== undefined && (
+        <>
+          <button disabled={!start} onClick={() => go(start - transferPageSize)}>
+            上一页
+          </button>
+          <button
+            disabled={start + transferPageSize >= job.items!.total}
+            onClick={() => go(start + transferPageSize)}
+          >
+            下一页
+          </button>
+          {failed ? (
+            <small>无法读取清单，请重新打开</small>
+          ) : (
+            items?.map((item) => (
+              <small key={item.path}>
+                {
+                  { verified: '已核', skipped: '跳过', failed: '失败', pending: '待处理' }[
+                    item.state
+                  ]
+                }{' '}
+                · {item.path || '.'}
+                {item.directory ? '/' : ' · ' + cloudSize(item.size)}{' '}
+                {item.fileId && ' · Drive ' + item.fileId}{' '}
+                {item.sha256 && ' · SHA-256 ' + item.sha256}
+              </small>
+            ))
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+export function TransferPanel({ root }: { root: string }) {
+  const status = useDriveStatus()
+  const tasks = useTransfers()
+  const [message, report] = useState('')
+  async function control(t: Transfer, operation: 'pause' | 'resume' | 'cancel') {
+    if (!status) return
+    report('')
+    try {
+      const r = await window.cclinkStudio.cloudStorage.command({
+        action: 'control',
+        taskId: t.taskId,
+        operation,
+        workspacePath: root,
+        connectionId: 'default',
+        revision: status.revision,
+      })
+      if (!r.ok) report(r.safeMessage)
+    } catch {
+      report('任务已变化，请刷新')
+    }
+  }
+  if (!tasks.length) return null
+  return (
+    <section className="drive-transfers">
+      <b>传输队列 · {status?.activeCount} 项进行中</b>
+      {message && <p role="alert">{message}</p>}
+      {tasks.map((t) => (
+        <article key={t.taskId}>
+          <div className="drive-row">
+            <b>
+              {t.direction === 'upload' ? '↑' : '↓'} {t.name}
+            </b>
+            {labels[t.state]} · {cloudSize(t.offset)} / {cloudSize(t.size)}
+            {t.verified && ' · 摘要一致'}
+            {t.message ?? t.reason}
+            {t.observedFreeBytes && ' · 当前可用 ' + cloudSize(t.observedFreeBytes)}
+            {t.moveToTrash && t.localTrash === 'retained' && ' · 本机保留'}
+            {spaceDetail(t.space)}
+            {t.residue && <small>临时路径 · {t.residue}</small>}
+            {t.retryAt && ' · ' + new Date(t.retryAt).toLocaleString()}
+            {t.restarted && ' · 重传 ' + cloudSize(t.restarted)}
+            {t.reason !== 'trash_uncertain' &&
+              !['trash_pending', 'done', 'skipped', 'failed', 'cancelled'].includes(t.state) && (
+                <>
+                  <button onClick={() => void control(t, busyTransfer(t) ? 'pause' : 'resume')}>
+                    {busyTransfer(t)
+                      ? '暂停'
+                      : t.state === 'needs_verification'
+                        ? '重新核验'
+                        : '断点续传'}
+                  </button>
+                  <button onClick={() => void control(t, 'cancel')}>取消</button>
+                </>
+              )}
+          </div>
+          {t.items && (
+            <small>
+              {t.folderMode === 'archive' ? '归档' : '原目录'} · 已核 {t.items.verified} · 失败{' '}
+              {t.items.failed} · 跳过 {t.items.skipped} · 待处理{' '}
+              {t.items.total - t.items.verified - t.items.failed - t.items.skipped}{' '}
+              {t.items.current}
+            </small>
+          )}
+          {t.items && <ItemList job={t} />}
+          <progress value={Number(t.offset)} max={Number(t.size) || 1} />
+          <small>
+            {t.localPath} · Drive {t.fileId ?? t.folderId} · {t.taskId}{' '}
+            {t.sha256 && ' · SHA-256 ' + t.sha256} {t.md5 && ' · MD5 ' + t.md5}
+          </small>
+        </article>
+      ))}
+    </section>
+  )
+}

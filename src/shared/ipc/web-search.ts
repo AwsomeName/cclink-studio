@@ -12,6 +12,7 @@ import type {
 
 export const webSearchIpc = {
   query: defineIpcCall<[GlobalSearchQuery], WebSearchResult<GlobalSearchHit[]>>('web-search:query'),
+  cancelQuery: defineIpcCall<[number], WebSearchResult<void>>('web-search:cancel-query'),
   provider: defineIpcCall<[ProviderAction], WebSearchResult<WebSearchStatus>>(
     'web-search:provider',
   ),
@@ -27,6 +28,7 @@ export const webSearchIpc = {
 
 export interface WebSearchApiContract {
   query(input: GlobalSearchQuery): Promise<WebSearchResult<GlobalSearchHit[]>>
+  cancelQuery(requestId: number): Promise<WebSearchResult<void>>
   provider(input: ProviderAction): Promise<WebSearchResult<WebSearchStatus>>
   getStatus(): Promise<WebSearchResult<WebSearchStatus>>
   saveSettings(input: WebSearchSettingsInput): Promise<WebSearchResult<WebSearchStatus>>

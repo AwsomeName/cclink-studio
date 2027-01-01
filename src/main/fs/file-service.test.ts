@@ -1241,6 +1241,27 @@ describe('FileService', () => {
     expect(electronMock.trashItem).toHaveBeenCalledTimes(1)
   })
 
+  it('accepts a claimed canonical machine target while preserving protected roots and ordinary IPC scope', async () => {
+    const root = await realpath(tempDir)
+    const workspacePath = join(root, 'project'),
+      targetPath = join(root, 'outside'),
+      privatePath = join(root, 'private')
+    await mkdir(workspacePath)
+    await writeFile(targetPath, 'outside')
+    await mkdir(privatePath)
+    const service = new FileService({
+      getActiveWorkspace: () => workspacePath,
+      machineBrowse: { protectedRoots: [privatePath] },
+    })
+    const claim = vi.fn()
+    await expect(service.trashPath({ workspacePath, targetPath })).rejects.toThrow()
+    for (const path of [workspacePath, privatePath])
+      await expect(service.trashPath({ workspacePath, targetPath: path }, claim)).rejects.toThrow()
+    expect(claim).not.toHaveBeenCalled()
+    await service.trashPath({ workspacePath, targetPath }, claim)
+    expect(claim).toHaveBeenCalledOnce()
+    expect(electronMock.trashItem.mock.calls).toEqual([[targetPath]])
+  })
   it('reveals only paths associated with the declared workspace', async () => {
     const service = createFileService()
     const workspacePath = join(tempDir, 'workspace')
@@ -2282,12 +2303,12 @@ it.each(['strict', 'auto', 'automaticProject', 'full'] as const)(
         },
       )
     await report(rootPath)
-    expect(await readdir(join(rootPath, 'hardware', 'reports'))).toHaveLength(1)
+    expect(await readdir(rootPath)).toContain('检查报告.md')
     await symlink(workspaceKey, join(rootPath, 'linked'))
     for (const path of [workspaceKey, join(rootPath, 'linked')]) {
       if (mode === 'automaticProject' || mode === 'full') {
         await report(path)
-        expect((await readdir(join(workspaceKey, 'hardware', 'reports'))).length).toBeGreaterThan(0)
+        expect(await readdir(workspaceKey)).toContain('检查报告.md')
       } else {
         await expect(report(path)).rejects.toThrow()
         expect(await readdir(workspaceKey)).toEqual([])
@@ -2295,7 +2316,7 @@ it.each(['strict', 'auto', 'automaticProject', 'full'] as const)(
     }
     const nested = join(rootPath, 'nested')
     await mkdir(nested)
-    await symlink(userData, join(nested, 'hardware'))
+    await symlink(userData, join(nested, '检查报告.md'))
     scan.mockClear()
     for (const path of [nested, userData]) await expect(report(path)).rejects.toThrow()
     expect(scan).not.toHaveBeenCalled()

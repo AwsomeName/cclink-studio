@@ -38,7 +38,7 @@ export function useConversationFileOpener(ref?: WorkspaceRef | null) {
         if (!path) return notify('文件路径不在当前工作空间内', 'error')
         // In App 开发 a product file named by the Agent leads back to its object.
         if (locateProductPath(path)) return
-        await openLocalFile(path, { workspaceOnly: true })
+        await openLocalFile(path, { workspaceOnly: 'include-linked-directories' })
       }
     },
     [ref],

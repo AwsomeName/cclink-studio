@@ -2,6 +2,7 @@ import { mkdtemp, readFile, rm, writeFile, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { WebSearchError } from '../web-search/providers'
 import { TechDailyService } from './techdaily-service'
 
 let root: string
@@ -40,7 +41,13 @@ function make(
   const service = new TechDailyService({
     dataDirectory: data,
     personalRoot: () => root,
-    deepSeek: { search: search as never, unavailableReason: () => null },
+    webSearch: {
+      search: async (input, options) => {
+        options.consumeRequest?.()
+        return (await search(input)) as never
+      },
+      readiness: () => ({ ready: true }),
+    },
     credentials: {
       resolve: (id) => credentials.get(id) ?? null,
       set: async (id, fields) => void credentials.set(id, fields),
@@ -64,6 +71,38 @@ const hit = (title: string, url: string, date: string | null = null) => ({
 })
 
 describe('TechDailyService', () => {
+  it('protects the confirmed trial revision, counts across providers and honors unlimited runs', async () => {
+    const input = { workspacePath: root }
+    const file = join(root, '科技日报/设置.yaml')
+    const search = vi.fn(async () => [])
+    const { service } = make(search)
+    expect(await service.getStatus(input)).toMatchObject({ provider: 'deepseek' })
+    await mkdir(join(root, '科技日报'))
+    await writeFile(file, WORDS.replace('80', '0'))
+    const { revision } = await service.getSettings(input)
+    expect(await service.collect({ ...input, revision })).toMatchObject({ upstreamRequests: 3 })
+    await writeFile(file, WORDS.replace('deepseek', 'web_search').replace('80', '1'))
+    await expect(service.collect({ ...input, revision })).rejects.toThrow('重新读取')
+    expect(search).toHaveBeenCalledTimes(3)
+    expect(await service.collect(input)).toMatchObject({ upstreamRequests: 1 })
+    expect(await service.getStatus(input)).toMatchObject({ callsToday: 4 })
+  })
+
+  it('continues after one unauthorized channel and an empty alternative, stops on route-wide failure', async () => {
+    await mkdir(join(root, '科技日报'))
+    await writeFile(join(root, '科技日报/设置.yaml'), WORDS.replace('deepseek', 'web_search'))
+    const search = vi
+      .fn()
+      .mockRejectedValueOnce(new WebSearchError('UPSTREAM', 'partial', 401, undefined, false))
+      .mockRejectedValueOnce(new WebSearchError('UPSTREAM', 'all failed', 403))
+    const { service } = make(search)
+    expect(await service.collect({ workspacePath: root })).toMatchObject({
+      upstreamRequests: 2,
+      stoppedReason: 'all failed',
+    })
+    expect(search).toHaveBeenCalledTimes(2)
+  })
+
   it('only serves My Space', async () => {
     const { service } = make(async () => [])
     await expect(service.getSettings({ workspacePath: '/elsewhere' })).rejects.toThrow(/我的空间/)
@@ -138,17 +177,45 @@ describe('TechDailyService', () => {
     expect(capped.stoppedReason).toMatch(/上限 2/)
 
     const failing = await make(async () => {
-      throw new Error('本月已达 2000 次上限，已停止调用')
+      throw new WebSearchError('LIMIT_REACHED', 'monthly cap')
     }).service.collect({ workspacePath: root })
     expect(failing).toMatchObject({ requests: 1, failedRequests: 1 })
-    expect(failing.stoppedReason).toMatch(/上限/)
+    expect(failing.stoppedReason).toBe('monthly cap')
   })
 
   it('refuses to collect when the provider is not ready', async () => {
     const { service } = make(async () => [], {
-      deepSeek: { search: async () => [], unavailableReason: () => '联网搜索未启用' },
+      webSearch: {
+        search: async () => [],
+        readiness: () => ({ ready: false, reason: '联网搜索未启用' }),
+      },
     })
     await expect(service.collect({ workspacePath: root })).rejects.toThrow('联网搜索未启用')
+  })
+
+  it('charges SearXNG retries to the same per-run budget and does not call Studio', async () => {
+    await mkdir(join(root, '科技日报'))
+    await writeFile(
+      join(root, '科技日报/设置.yaml'),
+      WORDS.replace('deepseek', 'searxng').replace('80', '2'),
+    )
+    const upstream = vi.fn(async () => new Response('', { status: 429 }))
+    const search = vi.fn(async () => [])
+    const { service } = make(search, {
+      fetchImpl: upstream,
+      sleep: async () => {},
+      searxngDelayMs: 0,
+    })
+    await service.saveSearxng({
+      baseUrl: 'https://search.example.org',
+      engines: ['bing'],
+      auth: { mode: 'none' },
+    })
+    const result = await service.collect({ workspacePath: root })
+    expect(result.stoppedReason).toContain('上限 2')
+    expect(upstream).toHaveBeenCalledTimes(2)
+    expect(result.upstreamRequests).toBe(2)
+    expect(search).not.toHaveBeenCalled()
   })
 
   it('stores SearXNG address on this machine and the password only in credentials', async () => {

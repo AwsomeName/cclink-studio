@@ -8,9 +8,10 @@ export const SEARXNG_CREDENTIAL_ID = 'extension:searxng:default'
 /** Engines Argus verified on 2026-09-06; results from other engines are dropped. */
 export const SEARXNG_DEFAULT_ENGINES = ['bing', 'bing news', 'duckduckgo news'] as const
 
-export const techDailyProviders = ['deepseek', 'searxng'] as const
+export const techDailyProviders = ['web_search', 'deepseek', 'searxng'] as const
 export type TechDailyProvider = (typeof techDailyProviders)[number]
 export const TECHDAILY_PROVIDER_LABELS: Record<TechDailyProvider, string> = {
+  web_search: '跟随 Studio 联网搜索',
   deepseek: 'DeepSeek 联网搜索',
   searxng: 'SearXNG 远程服务',
 }
@@ -47,11 +48,12 @@ export const techDailySettingsSchema = z
   .object({
     /** Daily automatic generation (manual generation ignores it). On by default. */
     enabled: z.boolean().default(true),
+    // Legacy YAML without a selection must not silently expand its destinations.
     search_provider: z.enum(techDailyProviders).default('deepseek'),
     freshness_days: z.number().int().min(1).max(14).default(3),
     keep_undated: z.boolean().default(true),
     results_per_query: z.number().int().min(5).max(20).default(15),
-    /** Search calls one tech daily run may make; 0 = no own cap (monthly cap still applies). */
+    /** Actual upstream search, retry and page requests per run; 0 = no own cap (monthly cap still applies). */
     daily_call_limit: z.number().int().min(0).max(500).default(80),
     /** Daily generation time (HH:MM, workspace time zone); runs while `enabled`. */
     generate_at: generateAtSchema.default(TECHDAILY_DEFAULT_GENERATE_AT),
@@ -212,6 +214,7 @@ export interface TechDailyCollectResult {
   durationMs: number
   /** Set when the run stopped early (call cap, provider unavailable). */
   stoppedReason?: string
+  upstreamRequests?: number
   requests: number
   failedRequests: number
   domains: TechDailyDomainFunnel[]
@@ -231,7 +234,7 @@ export interface TechDailyStatus {
   ready: boolean
   reason?: string
   /** Readiness of each provider, so the page can explain an unsaved choice. */
-  providers: Record<TechDailyProvider, { ready: boolean; reason?: string }>
+  providers: Record<TechDailyProvider, { ready: boolean; reason?: string; route?: string }>
   callsToday: number
   dailyCallLimit: number
   collecting: boolean

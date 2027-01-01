@@ -11,7 +11,7 @@ import { openWriting, writingError } from './open-writing'
 
 export function WritingEntry({ tab }: { tab: Tab }) {
   const root = tab.workspaceRef?.kind === 'local' ? tab.workspaceRef.path : ''
-  const row = useDocuments(root).find((r) => r.path === tab.filePath)
+  const row = useDocuments(root).find((r) => !r.detached && r.path === tab.filePath)
   const bound = useBoundTab()
   if (!root || !row || (bound?.tabId === tab.id && bound?.phase !== 'left')) return null
   return (
@@ -22,7 +22,9 @@ export function WritingEntry({ tab }: { tab: Tab }) {
 }
 export function WritingSession({ tab }: { tab: Tab }) {
   const root = tab.workspaceRef?.kind === 'local' ? tab.workspaceRef.path : ''
-  const row = useDocuments(root).find((r) => r.id === tab.manuscriptId && r.path === tab.filePath)
+  const row = useDocuments(root).find(
+    (r) => !r.detached && r.id === tab.manuscriptId && r.path === tab.filePath,
+  )
   const id = row?.id
   // CLI edits may have no structured write tool result. Compare the open file on disk.
   useEffect(() => {

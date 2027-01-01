@@ -1,16 +1,12 @@
-import type { TaskResult } from '@shared/ipc/task-common'
+import { openDesign, type designDocuments } from './design-navigation'
 import type { DesignDocument } from '@shared/cad/product-design/design-document'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { FsDirEntry } from '@shared/ipc/fs'
 import { instanceName, type AssemblyInstance } from '@shared/cad/product-design/assembly'
-import { savedSteps } from '@shared/cad/speaker-fit'
+
 import { useTabStore, useWorkspaceStore } from '../../../stores'
-import {
-  openNewWorkTaskForm,
-  openWorkTaskTab,
-  projectRelativePath,
-} from '../../task-tabs/task-actions'
+import { projectRelativePath } from '../../task-tabs/task-actions'
 import { PartViewer } from './PartEdit'
 import { emptyFixture } from './SpeakerFitPanel'
 import {
@@ -222,7 +218,7 @@ export function ProductSetup({
       )
         return
       close()
-      openWorkTaskTab(result.data.path, result.data.title)
+      openDesign(root, result.data.path, goal.trim(), result.data.title)
     })
   return createPortal(
     <dialog
@@ -235,7 +231,7 @@ export function ProductSetup({
     >
       <header>
         <strong>结构设计</strong>
-        {['项目文件', '整机装配', '配置工作'].map((name, i) => (
+        {['项目文件', '整机装配', '配置设计'].map((name, i) => (
           <span key={name} className={step === i ? 'current' : ''}>
             {i + 1}　{name}
           </span>
@@ -272,7 +268,7 @@ export function ProductSetup({
           {!step ? (
             <div className="assembly-files">
               <h2>从项目选择 STEP</h2>
-              <p>勾选已有总装，或多选散件。原件保留，开始工作后只修改指定副本。</p>
+              <p>勾选已有总装，或多选散件。原件保留，开始设计后只修改指定副本。</p>
               {paths.map((p) => (
                 <button key={p} onClick={() => choose(paths.filter((x) => x !== p))}>
                   {p}　×
@@ -424,7 +420,7 @@ export function ProductSetup({
                 )}
                 <small>不勾选的零件仅用于整机显示。总装参照按原文件只读。</small>
                 <label>
-                  工作名称
+                  设计名称
                   <input
                     maxLength={100}
                     value={title}
@@ -484,7 +480,7 @@ export function ProductSetup({
             } else void start()
           }}
         >
-          {['预览整机', '下一步 · 选择修改件', '开始工作'][step]}
+          {['预览整机', '下一步 · 选择修改件', '开始设计'][step]}
         </button>
       </footer>
     </dialog>,
@@ -498,14 +494,11 @@ export function ProductAssembly({
   documents,
 }: {
   root: string
-  documents: {
-    read(input: { path: string }): Promise<TaskResult<{ document: DesignDocument | null }>>
-    onChanged(callback: (root: string) => void): () => void
-  }
+  documents: typeof designDocuments
 }) {
   const path = useTabStore((s) => {
     const tab = s.tabs.find((t) => t.id === s.activeTabId)
-    return tab?.type === 'work-task' ? tab.filePath : undefined
+    return tab?.type === 'product-design' ? tab.filePath + '/design.json' : undefined
   })
   const [bound, setBound] = useState<{ path: string; doc: DesignDocument }>()
   const [setup, setSetup] = useState<{ initial?: AssemblyInstance[] }>()
@@ -514,10 +507,10 @@ export function ProductAssembly({
     let ticket = 0
     const load = async () => {
       const id = ++ticket
-      const result = await documents.read({ path })
+      const result = await documents.read({ path }).catch(() => null)
       if (id !== ticket) return
-      const doc = result.success ? result.data.document : null
-      setBound(doc?.properties.mode === 'part-edit' ? { path, doc } : undefined)
+      const doc = result?.document
+      setBound(doc ? { path, doc } : undefined)
     }
     void load()
     const off = documents.onChanged((changed) => {
@@ -531,7 +524,7 @@ export function ProductAssembly({
   const doc = bound && bound.path === path ? bound.doc : null
   const items = doc?.properties.assembly
   const scope = useAssemblyView(path ?? '', items?.findIndex((i) => i.role === 'target') ?? -1)
-  const latest = doc && savedSteps(doc.records).at(-1)
+  const latest = doc?.versions.at(-1)
   const next = () => {
     const dir = doc?.properties.resources.find((i) => i.access === 'write')?.path
     const initial = items?.map(
@@ -612,16 +605,11 @@ export function ProductAssembly({
               </div>
             )
           })}
-          <button onClick={next}>沿用{latest ? latest.file : '原装配'}新建工作</button>
+          <button onClick={next}>沿用{latest ? latest.file : '原装配'}新建设计</button>
         </>
       )}
       <button className="sidebar-primary-button" onClick={() => setSetup({})}>
         从项目文件选择 STEP
-      </button>
-      <button
-        onClick={() => openNewWorkTaskForm([], 'part-edit', { lockMode: true, label: '结构设计' })}
-      >
-        使用已有零件目录（高级）
       </button>
     </div>
   )

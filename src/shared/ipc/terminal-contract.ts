@@ -1,3 +1,4 @@
+import { colabTerminalId } from '../colab-compute'
 import { TERMINAL_TRANSPORTS } from '../terminal'
 import { z } from 'zod'
 import {
@@ -51,6 +52,7 @@ const terminalSizeSchema = z
   })
   .strict()
 const terminalHostIdSchema = z.union([
+  colabTerminalId,
   z.uuid(),
   z
     .string()

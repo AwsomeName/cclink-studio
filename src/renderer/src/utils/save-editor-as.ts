@@ -167,7 +167,7 @@ export async function saveEditorAs({
     }
     const findTask = (path: string) =>
       findLocalTab(useTabStore.getState().tabs, workspaceRefKey(workspace.ref), path, undefined, {
-        requiredType: 'work-task',
+        requiredType: 'project-document',
       })
     const destination = useEditorStore.getState().files[targetKey]
     if (
@@ -265,7 +265,7 @@ export async function saveEditorAs({
     }
     const draft =
       !external && workspace.ref.kind === 'local' ? localFileDraft(info, workspace.ref.path) : null
-    if (task && draft?.type === 'work-task') {
+    if (task && draft?.type === 'project-document') {
       // Reuse the task in its existing window. A later source edit still belongs to the original.
       if (
         sourceTab.editorPresentation === 'source' ||
@@ -292,7 +292,7 @@ export async function saveEditorAs({
     useEditorStore.getState().closeFile(latestKey)
     continueEditing(fileKey, info.path, content, { ...saved.snapshot, path: info.path })
     const promote =
-      draft?.type === 'work-task' &&
+      draft?.type === 'project-document' &&
       sourceTab.editorPresentation !== 'source' &&
       !useEditorStore.getState().files[info.path]?.dirty &&
       !hasPendingEditorChanges(fileKey) &&

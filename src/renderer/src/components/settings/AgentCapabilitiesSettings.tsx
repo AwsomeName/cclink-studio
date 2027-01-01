@@ -229,6 +229,7 @@ export function AgentCapabilitiesSettings({
     run('modules', async (current) => {
       const result = await window.cclinkStudio.agent.setToolModuleEnabled(moduleId, enabled)
       if (!result.success) throw Error(result.error ?? '工具模块更新失败')
+      await useSettingsStore.getState().loadSettings()
       if (current())
         setModules((items) =>
           items.map((item) => (item.id === moduleId ? { ...item, enabled } : item)),

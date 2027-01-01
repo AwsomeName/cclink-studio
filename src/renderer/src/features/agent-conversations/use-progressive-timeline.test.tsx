@@ -108,3 +108,20 @@ it('starts above the remembered reading position', () => {
   saved.mockReturnValue({ scrollTop: 900, atBottom: true })
   expect(initialTimelineStart('center:chat', rows(0, 100))).toBe(84)
 })
+
+it('opens at the tail instead of loading back to an old anchor when a new reply arrived', () => {
+  const saved = vi.spyOn(scroll, 'savedConversationScroll')
+  const timeline = Array.from({ length: 100 }, (_, i) => ({
+    kind: 'message',
+    id: 'row-' + i,
+    conversationId: 'chat',
+    message: { id: 'row-' + i, role: 'assistant', timestamp: i + 1, isStreaming: false },
+  }))
+  saved.mockReturnValue({
+    scrollTop: 900,
+    atBottom: false,
+    reply: { id: JSON.stringify(['chat', 'row-98']), timestamp: 99, streaming: false },
+    anchor: { id: 'row-10', offset: 0, index: 10 },
+  })
+  expect(initialTimelineStart('center:chat', timeline)).toBe(84)
+})

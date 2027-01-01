@@ -105,8 +105,8 @@ export function StoryboardReview({
                 <b>
                   镜头 {c.index + 1} · {c.title}
                 </b>
-                {c.parts.map((p) => (
-                  <span key={p}>{p}</span>
+                {c.parts.map((p, index) => (
+                  <span key={index}>{p}</span>
                 ))}
               </button>
             )

@@ -21,7 +21,7 @@ type ScopeKind = AgentScope['kind']
 
 export interface PreparedRunFacts {
   getScopeKind: () => ScopeKind
-  hasWorkTask: boolean
+  hasDiscussion: boolean
   hasBrowserTask: boolean
 }
 
@@ -117,7 +117,7 @@ export function syncAddressPath(
   return context?.interactiveLocalMessage &&
     context.workspaceRef?.kind === 'local' &&
     ordinaryAgentChat(conversationId) &&
-    !facts.hasWorkTask &&
+    !facts.hasDiscussion &&
     !context.automaticRuntime &&
     !context.disableBuiltinTools &&
     !context.articlePublishingPolicy &&
@@ -141,7 +141,7 @@ export function planTerminalMounts(
   return facts.getScopeKind() === 'all' &&
     context?.interactiveLocalMessage &&
     ordinaryAgentChat(conversationId) &&
-    !facts.hasWorkTask &&
+    !facts.hasDiscussion &&
     !context.automaticRuntime &&
     !context.allowedTools &&
     !context.disableBuiltinTools &&
@@ -173,7 +173,7 @@ export function planPersonalMemory(
   const agent = handoffKindOf(facts.runtime)
   return facts.ordinaryLocalTools &&
     context?.workspaceRef?.kind === 'local' &&
-    !facts.hasWorkTask &&
+    !facts.hasDiscussion &&
     (!facts.hasBrowserTask || facts.sendOptions.browserAttachment) &&
     !facts.sendOptions.forceVisibleBrowser &&
     facts.getScopeKind() === 'all' &&
@@ -186,12 +186,12 @@ export function planPersonalMemory(
 export function usesAutomaticMessageContext(
   conversationId: string,
   context: Context,
-  hasWorkTask: boolean,
+  hasDiscussion: boolean,
   verifiedWorker = false,
 ): boolean {
   return (
     !!context?.automaticRuntime ||
-    hasWorkTask ||
+    hasDiscussion ||
     (!verifiedWorker && !ordinaryAgentChat(conversationId))
   )
 }
@@ -200,12 +200,12 @@ export function usesAutomaticMessageContext(
 export function reviewContextFor(
   conversationId: string,
   context: Context,
-  hasWorkTask: boolean,
+  hasDiscussion: boolean,
 ): string | undefined {
   return context?.interactiveLocalMessage &&
     ordinaryAgentChat(conversationId) &&
     !context.automaticRuntime &&
-    !hasWorkTask
+    !hasDiscussion
     ? context.reviewContext
     : undefined
 }
@@ -230,7 +230,7 @@ export function promptSuggestionWorkspaceKey(
     context.workspaceRef?.kind === 'local' &&
     facts.workspaceKey &&
     ordinaryAgentChat(conversationId) &&
-    !facts.hasWorkTask &&
+    !facts.hasDiscussion &&
     !context.articlePublishingPolicy &&
     !context.imageResearchPolicy &&
     !context.disableBuiltinTools &&

@@ -72,6 +72,23 @@ describe('registerCredentialsIpc', () => {
     expect(service.connections.action).toHaveBeenCalledExactlyOnceWith(input)
   })
 
+  it.each(['extension:google-drive:default', 'extension:google-drive:upload:job'])(
+    'protects %s',
+    async (id) => {
+      const service = createService()
+      registerCredentialsIpc(service as never, createGuard('trusted') as never)
+      for (const [method, ...args] of [
+        ['set', { id, kind: 'generic', fields: { token: 'x' } }],
+        ['remove', id],
+        ['revealField', id, 'token'],
+        ['copyField', id, 'token'],
+      ]) {
+        expect(
+          await mockIpcMain.handlers.get('credentials:' + method)!({ sender: 'trusted' }, ...args),
+        ).toMatchObject({ success: false, error: '请在 设置 → 素材与云服务 → Google Drive 管理' })
+      }
+    },
+  )
   it('does not reveal, copy or replace search keys through generic credentials IPC', async () => {
     const service = createService()
     registerCredentialsIpc(service as never, createGuard('trusted') as never)

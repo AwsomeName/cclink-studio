@@ -57,7 +57,7 @@ CCLink Studio 并不是要替代 Codex 或 Claude——恰恰相反，它直接�
 
 ### 源于 Linux「一切皆文件」的统一工作台架构
 
-无论是代码、文档、PDF 芯片手册、电路板（`.kicad_pcb`）、3D 结构件（`.step`）、结构化工作（`.work.md`），还是真实网页标签，本质上都有明确的文件或可核验对象承载。CCLink Studio 用一套统一工作台打破它们之间的壁垒：
+无论是代码、文档、PDF 芯片手册、电路板（`.kicad_pcb`）、3D 结构件（`.step`）、视频工程，还是真实网页标签，本质上都有明确的文件或可核验对象承载。CCLink Studio 用一套统一工作台打破它们之间的壁垒：
 
 - **左栏（资源与能力清单）**：集中组织当前空间的文件、手册、结构化任务、隔离网站账号与自定义能力入口；
 - **中栏（全类型查看 + 上下联动专业作业台）**：在同一窗口内原生打开任意专业文件与真实网页；**进入专业作业模式后自动上下分区**——上方操作可视化实体或分屏现场，下方实时呈现核验步骤、DRC/几何实测证据，支持**上下双向点击高亮定位**；
@@ -109,7 +109,7 @@ CCLink Studio 并不是要替代 Codex 或 Claude——恰恰相反，它直接�
 - **Markdown 双模式与多格式本地预览**：Tiptap 所见即所得 + CodeMirror 6 源码编辑，自动保存、外部修改冲突保护、本地图片与 AI 配图；内嵌只读预览 PDF / Word / Excel / PPTX；支持语音输入与 Kokoro 本地离线朗读。
 - **内嵌真实 Chromium 与全局隔离账号库**：多账号独立 Session 隔离，先正常登录网页再一键原地保存为正式账号（不掉线、不重登）；支持标签拆出独立窗口；Playwright 自动化按需介入且全程在可见页面执行。
 - **可观测文章发布与宣发视频工程**：
-  - _文章发布_　侧栏上方「新建工作」只支持 CSDN、知乎，最多保存草稿。下方「直接发布文章」可选[七个平台](docs/features/article-platform-publishing.md#用户入口)，需有效适配包、对应账号和本篇提交授权。`WebAffair` 记录正文与图片核验、保存、派发和公开结果，支持中断恢复。各站实测分别记录。
+  - _文章发布_　旧发布记录继续保留只到草稿的限制。从宣发或推广选稿，可选[七个平台](docs/features/article-platform-publishing.md#用户入口)，需有效适配包、对应账号和本篇提交授权。`WebAffair` 记录正文与图片核验、保存、派发和公开结果，支持中断恢复。各站实测分别记录。
   - _宣发视频_：支持从稿件生成口播/分镜工程与素材绑定（_云端视频 Provider 按次确认与本机 FFmpeg 成片导出链路已接入代码，当前优先打磨首步口播闭环_）。
 - **本地终端、数据源、Cloudflare 与真机直连**：内置 `node-pty` 真实终端（支持从对话代码块一键运行并在交互等待输入时直接接管）、左下角 Git 状态/Diff/私有仓同步、本地数据源只读查询、已关联 Cloudflare Worker / Pages / D1 状态与日志查看（支持对已接入受保护 GitHub Actions 工作流的 Worker 执行审查部署与回滚），以及自有 USB/Wi-Fi Android 真机控制。
 
@@ -121,13 +121,13 @@ CCLink Studio 并不是要替代 Codex 或 Claude——恰恰相反，它直接�
 
 软件不该把千行百业的工作方法写死在固定菜单里。在 CCLink Studio 中，你可以按自己的行业习惯由浅入深定制能力与专属应用：
 
-![CCLink Studio 三层能力自定义动态演示：L1 全部能力抽屉编排、L2 自定义供应商比选工作模式、L3 本地 Git 沙箱业务看板与主进程源码保护](docs/images/readme/feature-custom-capability.gif)
+
 
 1. **L1 · 按项目自定义能力布局**：点左上角「全部」打开能力抽屉，按需固定、隐藏或拖拽排序——让硬件项目常驻「结构设计 / 硬件生产」，公司空间常驻「账目 / 推广」，只改当前空间布局，不丢后台任务、不自动扩权。
-2. **L2 · 自定义可复用工作模式（`+ 新建能力`）**：基于「供应商比选」「逐条评审」等结构化模板自定义字段、必填项、交期/预算红线与排序规则（如“镜架选厂”“试戴评审”）。支持**纯本地零模型筛选**（敏感报价不出本机），也可请 AI 辅助分析；改规则只作用于后续新工作，历史每轮独立锁定为 `.work.md` 留存原始数据与入围理由。
+2. **L2 · 项目内 HTML 自定义能力**。从「全部 → 新建能力」进入定制模式，描述页面、左栏和业务规则。工作模式使用项目资料，两种模式分别保留会话。旧版比选和评审可查看原始 Markdown。
 3. **L3 · 在本地 Git 沙箱里长出自己的业务应用**：在启用本地 Git 的「我的空间」或本地项目中，由**专用空间定制 Agent**编写并热编译专属业务看板与多页面应用（无需重新打包 Studio），并可托管已核验的本地后台服务。应用源码受主进程写保护，普通 Agent 与 Bot 均不可篡改；涉及新可执行逻辑或读取真实资料时，先在示例数据下隔离预览，经你核对改动范围并显式授权后才读取真实数据，随时可一键回退基础首页。
 
-> 相关文档：[项目能力与自定义侧栏](docs/features/workspace-capabilities.md) · [自定义工作模式](docs/features/custom-work-modes.md) · [工作模式与任务文件](docs/features/work-modes.md)
+> 相关文档：[项目能力与自定义侧栏](docs/features/workspace-capabilities.md) · [自定义工作模式](docs/features/custom-work-modes.md) · [文件能力与历史记录](docs/features/work-modes.md)
 
 ---
 
@@ -140,7 +140,7 @@ CCLink Studio 并不是要替代 Codex 或 Claude——恰恰相反，它直接�
 - **我的空间（个人底座）**：个人笔记与长期记忆、日记聚合进展、提醒、饮食记录、科技日报与个人沙箱小应用。
 - **我的公司（OPC 经营总台）**：首页直列真实的「需要我处理」事项，不虚构综合健康分，每条均可下钻到原始回单、草稿或交办现场；覆盖月度银行/票据流水导入与 AI 分类建议（人工逐笔确认后才计入正式净收支）、业务项目归集、经营决策卡、宣发推广与客户售后。
 - **项目管理（多项目研发总览）**：只读聚合多项目进展、每日 Markdown 项目日志与 GitHub 提交/发布记录，选中资料直接向右侧 AI 提问。
-- **三层任务粒度：即时对话 → `.work.md` 任务文件 → 项目 Bot 长期交办**：短工作保存在 `.work.md`。周期检查统一由[定时任务](docs/features/scheduled-tasks.md)管理，历史 `.longterm.md` 可按普通 Markdown 打开；项目 **Bot** 先签范围、读写目录与联网上限约定卡，按依赖编排会话持续推进与补查，只在需要人拍板时弹待决卡（_注：通用交办模板引擎持续扩展中，当前 Bot 自动执行覆盖调研类交办_）。
+- **直接处理项目文件**。打开文稿、视频工程、板子目录或 STEP 副本即可开始。会话沿用普通权限档位，保存后需要提交时使用 Git 面板。历史文件与原会话只读。[定时任务](docs/features/scheduled-tasks.md)和项目交办分别保留执行记录。
 - **BYO 多后端算力位与严格凭证隔离**：支持 **本机 Codex（默认）**、**Studio 内置 Claude**（自配 API Key）、**本机 Claude**（自有 CLI 登录）、**本机 agy** 与 **OpenCode**。**任一后端未安装或认证失效时明确报错，绝不静默回退偷跑其他账号额度；仅在你主动配置了算力位接力顺序、且经核验确认当前额度池已耗尽时，才按序自动接手。**
 
 > 相关文档：[个人与公司空间](docs/features/personal-company-spaces-product-design.md) · [Bot 与交办](docs/features/ai-employees.md) · [Agent 系统](docs/features/agent-system.md) · [模型用量](docs/features/model-usage.md)
@@ -315,7 +315,7 @@ cclink-studio/
 | 方向                  | 推荐阅读                                                                                                                                                                                                                                                                                                                                                 |
 | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **架构与贡献**        | [完整文档索引](docs/README.md) · [架构说明与宪法](docs/architecture.md) · [开发指南](docs/development.md) · [决策记录索引](docs/decisions/README.md) · [稳定化记录](docs/stabilization.md)                                                                                                                                                               |
-| **核心协作与自定义**  | [项目能力与自定义侧栏](docs/features/workspace-capabilities.md) · [自定义工作模式](docs/features/custom-work-modes.md) · [工作模式与任务文件](docs/features/work-modes.md) · [Bot 与交办](docs/features/ai-employees.md) · [Agent 系统](docs/features/agent-system.md)                                                                                   |
+| **核心协作与自定义**  | [项目能力与自定义侧栏](docs/features/workspace-capabilities.md) · [自定义工作模式](docs/features/custom-work-modes.md) · [文件能力与历史记录](docs/features/work-modes.md) · [Bot 与交办](docs/features/ai-employees.md) · [Agent 系统](docs/features/agent-system.md)                                                                                   |
 | **跨领域与 OPC 空间** | [文档编辑器](docs/features/document-editor.md) · [浏览器自动化](docs/features/browser-automation.md) · [STEP 结构设计](docs/features/step-product-design.md) · [KiCad 原理图](docs/features/kicad-schematic-editor.md) · [KiCad 电路板](docs/features/kicad-board-editor.md) · [个人与公司空间](docs/features/personal-company-spaces-product-design.md) |
 | **远端、安全与发布**  | [CodexHost 集成](docs/features/codexhost-integration.md) · [Android 真机](docs/features/agent-device.md) · [本地凭证边界](docs/features/local-credentials.md) · [本地冒烟检查](docs/ops/local-smoke-check.md) · [OSS 发布手册](docs/ops/oss-release-runbook.md)                                                                                          |
 

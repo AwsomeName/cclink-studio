@@ -1,3 +1,4 @@
+import { MODAL_HOST } from '@shared/modal-compute'
 import { RemoteHostIcon } from '../../components/common/RemoteHostIcon'
 import { useAgentHostStatusStore } from '../cclink-remote/cclink-agent-host-status'
 import { IconHosts } from '../../components/common/Icons'
@@ -32,7 +33,8 @@ function Item(): React.ReactElement | null {
         <IconHosts size={12} />
       )}
       <span className="status-bar-text">
-        主机 · {entry.name}（{LABEL[entry.status]}） · 终端 {active} 活跃
+        主机 · {entry.name}（{entry.id === MODAL_HOST ? entry.statusText : LABEL[entry.status]}）
+        {entry.id !== MODAL_HOST && <> · 终端 {active} 活跃</>}
       </span>
     </span>
   )

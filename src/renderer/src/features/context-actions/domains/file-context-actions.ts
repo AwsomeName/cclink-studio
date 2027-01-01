@@ -1,10 +1,12 @@
+import { StaleContextTargetError } from '../context-target'
+import { selectUpload } from '../../cloud-storage/upload-command'
 import { readVideoProjectId } from '../../media-production/video-project-file'
 import { useUIStore } from '../../../stores/ui-store'
 import { isManuscript } from '../../writing/documents'
 import { openWriting } from '../../writing/open-writing'
 import { confirmTrashDrafts } from '../../../utils/confirm-trash-drafts'
 import { openVideo } from '../../media-production/video-navigation'
-import { suggestWorkFor } from '../../work-task/work-modes'
+import { suggestWorkFor } from '../../history/work-modes'
 import { useAgentStore } from '../../../stores/agent-store'
 import { hasPendingEditorChanges } from '../../editor-save-guard'
 import {
@@ -21,12 +23,12 @@ import { isHtmlFileExtension } from '../../../utils/html-files'
 import type { CommandContext, ContextTarget } from '../context-target'
 import { confirmDiaryPathChange } from '../../workspace-open/diary-files'
 import type { MenuContribution } from '../menu-contribution-registry'
-import { isWorkTaskPath } from '@shared/work-task/work-task-file'
+import { isHistoryPath } from '@shared/history/history-file'
 import { captureWorkbenchIntent } from '../../../utils/workbench-intent'
 import { useScheduledTaskStore } from '../../scheduled-tasks/scheduled-task-store'
 import { fileTaskTab, isTaskArchive } from '../../scheduled-tasks/file-task'
-import { isLongtermPath } from '@shared/work-task/longterm-task-file'
-import { openNewWorkTaskForm, projectRelativePath } from '../../task-tabs/task-actions'
+import { isLongtermPath } from '@shared/history/longterm-task-file'
+import { projectRelativePath } from '../../task-tabs/task-actions'
 import { localResourceActions } from './tab-conversation-actions'
 import { isMarkdownDocumentPath } from '@shared/markdown-document'
 import { usesMarkdownResources } from '@shared/markdown-paths'
@@ -337,7 +339,7 @@ export function createFileContextCommands(): Command[] {
       },
     },
     {
-      id: 'fileTree.startShortWork',
+      id: 'fileTree.useCapability',
       label: '对它使用能力',
       contextLabel: (context) => {
         const t = context && fileTarget(context)
@@ -351,7 +353,7 @@ export function createFileContextCommands(): Command[] {
       category: '文件',
       visible: (context) => {
         const target = fileTarget(context)
-        return Boolean(target && !isWorkTaskPath(target.path) && !isLongtermPath(target.path))
+        return Boolean(target && !isHistoryPath(target.path) && !isLongtermPath(target.path))
       },
       action: async (context) => {
         const target = requireFileTarget(context)
@@ -404,7 +406,19 @@ export function createFileContextCommands(): Command[] {
           useUIStore.getState().showPanel('writing')
           return
         }
-        openNewWorkTaskForm(suggestion.resources, suggestion.mode)
+        if (suggestion.mode === 'board-check') {
+          const { openDirectory } = await import('../../agent-conversations/directory-capability')
+          openDirectory(
+            target.workspaceKey!,
+            target.fileType === 'directory'
+              ? target.path
+              : target.path.slice(0, target.path.lastIndexOf('/')),
+            'production-board',
+          )
+          return
+        }
+        const { openPartDirectory } = await import('../../cad/product-design/StepEntry')
+        return openPartDirectory(target.workspaceKey!, target.path)
       },
     },
     {
@@ -414,7 +428,7 @@ export function createFileContextCommands(): Command[] {
       category: '文件',
       visible: (context) => {
         const target = fileTarget(context)
-        return !!target?.workspaceKey && !isWorkTaskPath(target.path)
+        return !!target?.workspaceKey && !isHistoryPath(target.path)
       },
       contextLabel: (context) => {
         const target = fileTarget(context)
@@ -470,6 +484,28 @@ export function createFileContextCommands(): Command[] {
         }
       },
     },
+    ...[false, true].map(
+      (trash): Command => ({
+        id: trash ? 'fileTree.uploadToDriveAndTrash' : 'fileTree.uploadToDrive',
+        label: trash ? '上传并校验后移入废纸篓' : '上传到 Google Drive…',
+        category: '文件',
+        contextOnly: true,
+        visible: (c) => !!fileTarget(c)?.workspaceKey,
+        action: async (c) => {
+          const current = () => {
+            try {
+              return !!requireFileTarget(c).workspaceKey
+            } catch {
+              return false
+            }
+          }
+          if (!current()) throw new StaleContextTargetError('文件已变化')
+          const t = requireFileTarget(c)
+          if (!t.workspaceKey) throw new StaleContextTargetError('项目已变化')
+          await selectUpload(t.workspaceKey, t.path, current, trash)
+        },
+      }),
+    ),
     {
       id: 'fileTree.copyImage',
       label: '复制图片',
@@ -825,11 +861,11 @@ export const fileMenuContributions: MenuContribution[] = [
     icon: '🎬',
   },
   {
-    id: 'file.start-short-work',
+    id: 'file.use-capability',
     targetKinds: ['file'],
     group: '30-edit',
     order: 5,
-    commandId: 'fileTree.startShortWork',
+    commandId: 'fileTree.useCapability',
     icon: '◎',
   },
   {
@@ -852,6 +888,22 @@ export const fileMenuContributions: MenuContribution[] = [
       ariaLabel: '重命名文件或文件夹',
       initialValue: (context) => fileTarget(context)?.name ?? '',
     },
+  },
+  {
+    id: 'file.upload-to-drive',
+    targetKinds: ['file'],
+    group: '35-cloud',
+    order: 10,
+    commandId: 'fileTree.uploadToDrive',
+    icon: '☁',
+  },
+  {
+    id: 'file.upload-to-drive-and-trash',
+    targetKinds: ['file'],
+    group: '35-cloud',
+    order: 20,
+    commandId: 'fileTree.uploadToDriveAndTrash',
+    icon: '☁',
   },
   {
     id: 'file.copy-image',

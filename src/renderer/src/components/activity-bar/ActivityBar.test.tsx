@@ -76,7 +76,7 @@ beforeEach(() => {
       listProjectAffairs: async () => ({ success: true, data: [] }),
       onChanged: () => () => undefined,
     },
-    workTask: {
+    historyFiles: {
       list: async () => ({
         success: true,
         data: [
@@ -126,7 +126,7 @@ describe('ActivityBar', () => {
       click(selector())
       return names
     }
-    const defaults = ['默认能力', '文件', '交办', '终端', '浏览器', '前端', '后端', '写作']
+    const defaults = ['默认能力', '文件', '交办', '终端', '浏览器', '前端', '后端', '云盘', '写作']
     const optional = ['App 开发', '进度', '视频创作']
     expect(labels()).toEqual(defaults)
     click(button('全部'))
@@ -260,8 +260,8 @@ describe('ActivityBar', () => {
       expect(selector().firstElementChild?.className).toBe('activity-nav-current')
       expect(container.querySelector('.activity-grid')).toBeNull()
       expect(selector().textContent).toBe('默认能力')
-      expect(selector().querySelector('[role=status]')?.getAttribute('data-count')).toBe('1')
-      expect(button('全部').querySelector('[role=status]')?.getAttribute('data-count')).toBe('1')
+      expect(selector().querySelector('[role=status]')).toBeNull()
+      expect(button('全部').querySelector('[role=status]')).toBeNull()
       press(selector(), 'ArrowDown')
       await act(() => new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve())))
       expect(document.activeElement).toBe(popupButton('默认能力'))
@@ -350,14 +350,14 @@ describe('ActivityBar', () => {
     }
   })
 
-  it('keeps historical video and writing out of pending actions while linking the exact live board', async () => {
+  it('keeps historical video and writing out of pending actions alongside historical boards', async () => {
     const previous = useTabStore.getState()
     const list = vi.fn()
     vi.stubGlobal('cclinkStudio', {
       ...window.cclinkStudio,
       mediaProjects: { list },
-      workTask: {
-        ...window.cclinkStudio.workTask,
+      historyFiles: {
+        ...window.cclinkStudio.historyFiles,
         list: async () => ({
           success: true,
           data: [
@@ -379,10 +379,7 @@ describe('ActivityBar', () => {
       click(document.querySelector<HTMLButtonElement>('.cap-manage')!)
       expect(document.querySelector('.cap-alerts button[title="短片"]')).toBeNull()
       expect(document.querySelector('.cap-alerts button[title="文章"]')).toBeNull()
-      click(document.querySelector<HTMLButtonElement>('.cap-alerts button[title="主板"]')!)
-      expect(selector().textContent).toBe('硬件生产')
-      expect(document.querySelector('.activity-popup')).toBeNull()
-      expect(useTabStore.getState().getActiveTab()?.filePath).toBe('/project/board.work.md')
+      expect(document.querySelector('.cap-alerts button[title="主板"]')).toBeNull()
       expect(list).not.toHaveBeenCalled()
     } finally {
       act(() => useTabStore.setState(previous))
@@ -436,6 +433,20 @@ describe('ActivityBar', () => {
         type: 'frontend-hosting',
         workspaceRef: workspace,
       })
+    } finally {
+      act(() => useTabStore.setState(previous))
+    }
+  })
+  it('opens one Drive tab in the current workspace without replacing the files panel', async () => {
+    const previous = useTabStore.getState()
+    try {
+      await act(async () => root.render(<ActivityBar />))
+      choose('云盘')
+      click(button('全部'))
+      click(popupButton('云盘'))
+      expect(useTabStore.getState().tabs.filter((t) => t.type === 'cloud-storage')).toMatchObject([
+        { workspaceRef: workspace },
+      ])
     } finally {
       act(() => useTabStore.setState(previous))
     }
@@ -503,7 +514,7 @@ describe('ActivityBar', () => {
       click(pin('结构设计'))
       expect(pin('结构设计').getAttribute('aria-pressed')).toBe('false')
       expect(button('全部').getAttribute('aria-pressed')).toBe('true')
-      expect(button('全部').querySelector('[role=status]')).not.toBeNull()
+      expect(button('全部').querySelector('[role=status]')).toBeNull()
       click(pin('结构设计'))
       expect(button('结构设计').getAttribute('aria-pressed')).toBe('true')
     } finally {
@@ -538,19 +549,10 @@ describe('ActivityBar', () => {
     await retry.run()
     expect(setSection).toHaveBeenCalledTimes(2)
   })
-  it('does not present a read failure as an empty waiting list', async () => {
-    vi.spyOn(window.cclinkStudio.workTask, 'list').mockResolvedValueOnce({
-      success: false,
-      error: '读取中断',
-    })
+  it('does not scan historical files to count pending operations', async () => {
+    const list = vi.spyOn(window.cclinkStudio.historyFiles, 'list')
     await act(async () => root.render(<ActivityBar />))
-    expect(button('全部').querySelector('.cap-error')).not.toBeNull()
-    click(button('全部'))
-    const retry = document.querySelector<HTMLButtonElement>('.cap-alerts button')!
-    expect(retry.textContent).toBe('重试')
-    await act(async () => retry.click())
-    expect(button('全部').querySelector('.cap-error')).toBeNull()
-    expect(document.querySelector('.cap-alerts')?.textContent).toContain('电路板')
+    expect(list).not.toHaveBeenCalled()
   })
   it('keeps the project homepage and modes when a custom app is live', async () => {
     const { settingsSnapshot } = useWorkspaceStore.getState()
@@ -600,6 +602,7 @@ describe('ActivityBar', () => {
         '浏览器',
         '前端',
         '后端',
+        '云盘',
         '写作',
         '视频创作',
         '结构设计',
@@ -643,18 +646,15 @@ describe('ActivityBar', () => {
         '浏览器',
         '前端',
         '后端',
+        '云盘',
         '写作',
         '视频创作',
         '结构设计',
       ],
     )
     expect(button('交办').querySelector('[role=status]')).toBeNull()
-    expect(button('结构设计').querySelector('[role=status]')?.getAttribute('aria-label')).toContain(
-      '1 件等你确认',
-    )
-    expect(button('全部').querySelector('[role=status]')?.getAttribute('aria-label')).toContain(
-      '1 件等你确认',
-    )
+    expect(button('结构设计').querySelector('[role=status]')).toBeNull()
+    expect(button('全部').querySelector('[role=status]')).toBeNull()
     click(button('结构设计'))
     expect(selector().textContent).toBe('结构设计')
     expect(document.querySelector('.activity-popup')).toBeNull()
@@ -682,9 +682,7 @@ describe('ActivityBar', () => {
     expect(container.querySelector('button[aria-label="写作"]')).toBeNull()
     expect(useUIStore.getState().activePanel).toBe('writing')
     expect(button('全部').getAttribute('aria-pressed')).toBe('true')
-    expect(button('全部').querySelector('[role=status]')?.getAttribute('aria-label')).toContain(
-      '2 件等你确认',
-    )
+    expect(button('全部').querySelector('[role=status]')).toBeNull()
     click(popupButton('结构设计'))
     expect(useUIStore.getState().activePanel).toBe('product-shape')
     expect(useUIStore.getState().hiddenWorkModes).toEqual(['writing', 'product-shape'])
@@ -692,7 +690,7 @@ describe('ActivityBar', () => {
     click(button('全部'))
     click(document.querySelector<HTMLButtonElement>('.cap-directory footer button')!)
     const grid = document.querySelector('.cap-directory section')!
-    expect(grid.querySelectorAll('button[data-capability]')).toHaveLength(8)
+    expect(grid.querySelectorAll('button[data-capability]')).toHaveLength(9)
     for (const id of [
       'default',
       'files',
@@ -701,6 +699,7 @@ describe('ActivityBar', () => {
       'browser',
       'frontend-hosting',
       'backend-hosting',
+      'cloud-storage',
       'writing',
     ])
       expect(grid.querySelector(`button[data-capability="${id}"]`)).toBeTruthy()
@@ -723,9 +722,7 @@ describe('ActivityBar', () => {
       })
       await act(async () => root.render(<ActivityBar />))
       openList()
-      expect(
-        button('结构设计').querySelector('[role=status]')?.getAttribute('aria-label'),
-      ).toContain('1 件等你确认')
+      expect(button('结构设计').querySelector('[role=status]')).toBeNull()
       click(button('全部'))
       expect(popupButton('定时任务')).toBeTruthy()
       expect(popupButton('硬件生产')).toBeTruthy()

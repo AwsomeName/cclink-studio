@@ -1,5 +1,5 @@
 import { useUIStore } from '../../stores'
-import { openWorkTaskTab } from '../task-tabs/task-actions'
+import { openProjectDocument } from '../task-tabs/task-actions'
 import { useProjectAffairs } from './use-project-affairs'
 import { useTabStore } from '../../stores/tab-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
@@ -42,9 +42,9 @@ export function ProjectAffairSidebar() {
               }
               disabled={!!item.error}
               title={item.error ?? item.path}
-              onClick={() => openWorkTaskTab(item.path, item.title)}
+              onClick={() => openProjectDocument(item.path, item.title)}
             >
-              <span className="handoff-tree-kind">{item.kind === 'work' ? '◎' : '◈'}</span>
+              <span className="handoff-tree-kind">◈</span>
               <span className="handoff-tree-name">{item.title}</span>
             </button>
             <small className="handoff-tree-state" style={{ paddingLeft: 30 }}>
@@ -74,10 +74,10 @@ export function ProjectAffairSidebar() {
 function newProjectAffair() {
   useUIStore.getState().showPanel('handoffs')
   useTabStore.getState().openTab({
-    type: 'work-task',
+    type: 'project-document',
     title: '新建交办',
     icon: '◈',
-    workTaskDraft: { kind: 'affair', resources: [] },
+    affairDraft: { kind: 'affair' },
     forceNew: true,
   })
 }

@@ -18,7 +18,7 @@ export function needsQuotaReview(o?: import('./types').AgentSendOptions) {
     !o?.interactiveLocalMessage ||
     !!(
       (o.externalInput && !(o.onlyImageAttachments && o.images?.length)) ||
-      o.workTaskPolicy ||
+      o.affairDiscussion ||
       o.scheduledTaskPolicy ||
       o.articlePublishingPolicy ||
       o.imageResearchPolicy ||

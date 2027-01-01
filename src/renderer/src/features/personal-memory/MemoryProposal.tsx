@@ -113,32 +113,66 @@ function Candidate({
   const p = review.proposal!
   const [text, body] = useState(p.text)
   const [title, name] = useState(p.text.split('\n')[0].slice(0, 60))
-  const [folder, move] = useState(review.folders[0])
+  const [base, rebase] = useState(review)
+  const [folderId, move] = useState(review.folders[0].id)
+  const folder = base.folders.find((f) => f.id === folderId)
+  const [busy, submitting] = useState(false)
   const [local, limit] = useState(true)
   const [error, notify] = useState('')
   async function submit(yes: boolean) {
-    const reply = await window.cclinkStudio.personalApp.memory({
-      op: 'decide',
-      conversation,
-      run,
-      ticket: p.ticket,
-      revision: review.revision,
-      draft: yes
-        ? {
-            title,
-            text,
-            folder: folder.id,
-            enabled: true,
-            inject: false,
-            workspace: local ? review.workspace : null,
-            agent: null,
-          }
-        : null,
-    })
-    if ('error' in reply) notify(reply.error)
-    else {
-      if (yes) refreshMemoryPendingBadge()
-      done()
+    if (busy || (yes && !folder)) return
+    submitting(true)
+    notify('')
+    const api = window.cclinkStudio.personalApp
+    const decide = (revision: number) =>
+      api.memory({
+        op: 'decide',
+        conversation,
+        run,
+        ticket: p.ticket,
+        revision,
+        draft: yes
+          ? {
+              title,
+              text,
+              folder: folderId,
+              enabled: true,
+              inject: false,
+              workspace: local ? base.workspace : null,
+              agent: null,
+            }
+          : null,
+      })
+    try {
+      let reply = await decide(base.revision)
+      if (yes && 'error' in reply && reply.error.includes('记忆已变化')) {
+        const result = await api.memory({ op: 'review', run, conversation })
+        if (
+          !('review' in result) ||
+          result.review.proposal?.ticket !== p.ticket ||
+          result.review.workspace !== base.workspace
+        ) {
+          notify('提议已失效，请核对项目并重新提议。')
+          return
+        }
+        const latest = result.review
+        rebase(latest)
+        const target = latest.folders.find((f) => f.id === folderId)
+        if (!target || JSON.stringify(target) !== JSON.stringify(folder)) {
+          notify('文件夹已变化，已保留输入。请核对文件夹和范围后再次确认。')
+          return
+        }
+        reply = await decide(latest.revision)
+      }
+      if ('error' in reply) notify(reply.error)
+      else {
+        if (yes) refreshMemoryPendingBadge()
+        done()
+      }
+    } catch {
+      notify('记忆服务暂时不可用，请重试')
+    } finally {
+      submitting(false)
     }
   }
   return (
@@ -152,12 +186,13 @@ function Candidate({
       />
       <textarea aria-label="提议内容" value={text} onChange={(e) => body(e.target.value)} />
       <div className="pm-row">
-        <select
-          aria-label="归入文件夹"
-          value={folder.id}
-          onChange={(e) => move(review.folders.find((f) => f.id === e.target.value)!)}
-        >
-          {review.folders.map((f) => (
+        <select aria-label="归入文件夹" value={folderId} onChange={(e) => move(e.target.value)}>
+          {!folder && (
+            <option value={folderId} disabled>
+              请选择文件夹
+            </option>
+          )}
+          {base.folders.map((f) => (
             <option key={f.id} value={f.id}>
               {f.name}
             </option>
@@ -172,12 +207,19 @@ function Candidate({
           <option value="all">所有本地项目</option>
         </select>
       </div>
-      <small>{scope(folder)} · 不自动注入</small>
+      {folder && <small>{scope(folder)} · 不自动注入</small>}
       {error && <p role="alert">{error}</p>}
       <div className="pm-row">
-        <button onClick={() => void submit(false)}>拒绝</button>
-        {!folder.search && <small>保存后该文件夹目前不可搜</small>}
-        <button className="primary" onClick={() => void submit(true)}>
+        <button disabled={busy} onClick={() => void submit(false)}>
+          拒绝
+        </button>
+        {folder && !folder.search && (
+          <small>
+            保存后该文件夹不可搜。请选择可搜文件夹，或在「记忆」的文件夹设置开启「允许 Agent
+            搜索」。
+          </small>
+        )}
+        <button className="primary" disabled={busy || !folder} onClick={() => void submit(true)}>
           确认保存
         </button>
       </div>

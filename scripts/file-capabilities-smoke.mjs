@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os'
 import assert from 'node:assert/strict'
 import { makeHome } from './diary-acceptance-lib.mjs'
 import { selectCapability } from './sidebar-entry-lib.mjs'
-const shots = resolve(process.argv[2])
+const shots = resolve(process.argv[2] || '.cache/agent-artifacts/file-capabilities')
 const live = process.argv.includes('--agent')
 const root = await realpath(await mkdtemp(join(tmpdir(), 'studio-file-abilities-')))
 console.log('isolated root', root)

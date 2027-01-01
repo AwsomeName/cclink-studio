@@ -96,7 +96,7 @@ export class StudioNotifications {
     const { conversationId: id, runId, status } = run
     if (status !== 'failed' && status !== 'succeeded') return
     if (
-      /^(?:owner-|scheduled-task:|work-task:|web-affair:|article-publishing:|internal[:-])/.test(
+      /^(?:owner-|scheduled-task:|history:|web-affair:|article-publishing:|internal[:-])/.test(
         id,
       ) ||
       !this.remember(this.settled, JSON.stringify([run.workspaceKey, id, runId]))

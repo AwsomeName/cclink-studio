@@ -1,0 +1,44 @@
+.modal-task,
+.modal-jobs {
+  overflow-wrap: anywhere;
+}
+.modal-task .modal-file {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+}
+.modal-task textarea {
+  background: var(--bg-input);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 6px 8px;
+  resize: vertical;
+  font: inherit;
+}
+.modal-task .hosts-notice {
+  margin-top: 0;
+}
+.modal-task strong {
+  color: var(--accent);
+}
+.modal-detail {
+  margin-top: 12px;
+  border-top: 1px solid var(--border-color);
+}
+.modal-jobs .hosts-link[aria-pressed='true'] {
+  font-weight: 600;
+  text-decoration: underline;
+}
+.modal-jobs pre,
+.modal-task pre {
+  white-space: pre-wrap;
+  max-height: 180px;
+  overflow: auto;
+  background: var(--bg-workbench);
+  padding: 8px 10px;
+  margin: 6px 0 0;
+  border-radius: var(--radius-md);
+  font-size: 12px;
+}

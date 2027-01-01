@@ -25,6 +25,7 @@ import {
 const hit = (name: string) => ({ title: name, url: 'https://example.com/' + name, snippet: '' })
 const query = vi.fn()
 const getStatus = vi.fn()
+const cancelQuery = vi.fn(async (_id: number) => {})
 const mcpDirectory = vi.fn()
 
 function deferred<T>() {
@@ -40,11 +41,12 @@ const settled = (source: 'web' | 'github' | 'arxiv' | 'mcp') =>
 beforeEach(() => {
   workspace.ref = { kind: 'local', path: '/a' }
   useSearchStore.setState({ open: false, scenes: {} })
+  cancelQuery.mockClear()
   query.mockReset().mockResolvedValue({ success: true, data: [hit('one')] })
   getStatus.mockReset().mockResolvedValue({ success: true, data: { state: 'ready' } })
   mcpDirectory.mockReset().mockResolvedValue({ items: [], total: 0 })
   vi.stubGlobal('window', {
-    cclinkStudio: { webSearch: { query, getStatus }, agent: { mcpDirectory } },
+    cclinkStudio: { webSearch: { query, getStatus, cancelQuery }, agent: { mcpDirectory } },
   })
 })
 afterEach(() => {
@@ -134,6 +136,22 @@ describe('联网搜索触发规则', () => {
     expect(getScene().online).toEqual({})
   })
 
+  it('改词会取消已发出的全局搜索，阻止旧词顺延，关闭浮层保留请求', async () => {
+    const response = deferred<unknown>()
+    query.mockReturnValueOnce(response.promise)
+    editQuery('old')
+    toggleSource('web')
+    submitSearch()
+    await vi.waitFor(() => expect(query).toHaveBeenCalledOnce())
+    updateSearch({ open: false })
+    expect(cancelQuery).not.toHaveBeenCalled()
+    editQuery('new')
+    expect(cancelQuery).toHaveBeenCalledExactlyOnceWith(query.mock.calls[0][0].requestId)
+    response.resolve({ success: false, error: '已取消' })
+    await response.promise
+    expect(getScene().online.web).toBeUndefined()
+  })
+
   it('切换服务商时清除旧结果，编辑中不发送新词', async () => {
     editQuery('ESP32')
     toggleSource('web')
@@ -146,7 +164,12 @@ describe('联网搜索触发规则', () => {
     expect(query).toHaveBeenCalledTimes(1)
     submitSearch()
     await settled('web')
-    expect(query).toHaveBeenLastCalledWith({ source: 'web', query: 'ESP32', provider: 'exa' })
+    expect(query).toHaveBeenLastCalledWith({
+      source: 'web',
+      query: 'ESP32',
+      provider: 'exa',
+      requestId: expect.any(Number),
+    })
   })
 
   it('单组重试不影响其他来源', async () => {
@@ -188,6 +211,7 @@ describe('联网搜索触发规则', () => {
       source: 'web',
       query: 'ESP32',
       provider: 'tavily',
+      requestId: expect.any(Number),
     })
   })
 

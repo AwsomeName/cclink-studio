@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useSettingsStore } from '../../stores/settings-store'
 import type { WebSearchMonthUsage, WebSearchStatus } from '@shared/web-search/web-search-types'
 
 export const countingNote =
@@ -43,6 +44,9 @@ export function useWebSearchStatus(live = true) {
       if (id === request.current) setFailed(true)
     }
   }, [])
+  // Refresh in place on declarative sync, including our own save. Remounting loses drafts and feedback.
+  const revision = useSettingsStore((s) => s.fileSyncCounters['web-search.json'] ?? 0)
+  const cooling = status?.providers?.some((row) => row.cooldown) ?? false
   useEffect(() => {
     void refresh()
     // Local IPC only. Keep the active month current across other callers and midnight.
@@ -50,13 +54,13 @@ export function useWebSearchStatus(live = true) {
       if (!document.hidden) void refresh()
     }
     if (live) window.addEventListener('focus', update)
-    const timer = live ? window.setInterval(update, 30000) : undefined
+    const timer = live ? window.setInterval(update, cooling ? 1000 : 30000) : undefined
     return () => {
       request.current++
       window.clearInterval(timer)
       window.removeEventListener('focus', update)
     }
-  }, [refresh, live])
+  }, [refresh, live, cooling, revision])
   return { status, failed, refresh }
 }
 

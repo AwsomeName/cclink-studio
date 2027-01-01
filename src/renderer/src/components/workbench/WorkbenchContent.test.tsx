@@ -16,7 +16,7 @@ import {
 vi.mock('../../features/remote-desktop/RemoteDesktopTab', () => ({
   RemoteDesktopTab: () => null,
 }))
-vi.mock('../../features/work-task/WorkTaskView', () => ({ WorkTaskView: () => null }))
+vi.mock('../../features/history/ProjectDocumentView', () => ({ ProjectDocumentView: () => null }))
 vi.mock('../../features/company-workspace/CompanyWorkbench', () => ({
   CompanyWorkbench: () => null,
 }))

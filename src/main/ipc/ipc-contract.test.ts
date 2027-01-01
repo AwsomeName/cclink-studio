@@ -1,3 +1,4 @@
+import { cloudStorageIpc, cloudStorageIpcEvents } from '../../shared/ipc/cloud-storage'
 import { localCaptureIpc } from '../../shared/ipc/local-capture'
 import { workbenchWindowIpc } from '../../shared/ipc/workbench-window'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
@@ -65,6 +66,89 @@ import {
 import { ipcEventFlowInventory } from './ipc-event-flow-inventory'
 
 describe('IPC invoke contracts', () => {
+  it('bounds Drive IPC inputs and invalidations', () => {
+    const status = { action: 'status' }
+    const bind = {
+      action: 'bind',
+      workspacePath: '/project',
+      revision: 1,
+      connectionId: 'default',
+      folderId: 'folder',
+      requestId: crypto.randomUUID(),
+    }
+    expect(cloudStorageIpc.command.foreground).toBe('local-root')
+    expect(cloudStorageIpc.command.parseArgs([bind])).toEqual([bind])
+    for (const extra of [
+      { unbind: true },
+      { rootId: '../root' },
+      { create: 'also' },
+      { credentialRef: 'key' },
+      { confirmationGranted: true },
+    ])
+      expect(() => cloudStorageIpc.command.parseArgs([{ ...bind, ...extra }])).toThrow()
+    const download = {
+      action: 'download',
+      workspacePath: '/project',
+      connectionId: 'default',
+      revision: 2,
+      requestId: crypto.randomUUID(),
+      fileId: 'object',
+      version: '312',
+      destination: 'weights',
+    }
+    expect(cloudStorageIpc.command.parseArgs([download])).toEqual([download])
+    for (const extra of [
+      { version: undefined },
+      { fileTargets: ['/'] },
+      { endpoint: 'https://example.test' },
+      { credentialRef: 'key' },
+      { offset: 2 },
+    ])
+      expect(() => cloudStorageIpc.command.parseArgs([{ ...download, ...extra }])).toThrow()
+    const upload = {
+      ...bind,
+      action: 'upload',
+      filePath: '/workspace/file',
+      sourceStamp: 'checked',
+    }
+    expect(cloudStorageIpc.command.parseArgs([upload])).toEqual([upload])
+    for (const extra of [
+      { credentialRef: 'id' },
+      { uri: 'https://example.test' },
+      { fileTargets: ['/'] },
+      { endpoint: 'http://localhost' },
+      { permissionMode: 'full' },
+    ])
+      expect(() => cloudStorageIpc.command.parseArgs([{ ...upload, ...extra }])).toThrow()
+    expect(() =>
+      cloudStorageIpc.command.parseArgs([
+        { ...upload, action: 'control', taskId: crypto.randomUUID(), operation: 'resume' },
+      ]),
+    ).toThrow()
+    expect(cloudStorageIpc.query.parseArgs([status])).toEqual([status])
+    for (const args of [
+      [status, 1],
+      [{ ...status, workspacePath: '/tmp' }],
+      [{ action: 'list', folderId: 23 }],
+      [{ ...status, permissionMode: 'full' }],
+    ])
+      expect(() => cloudStorageIpc.query.parseArgs(args)).toThrow()
+    expect(() =>
+      cloudStorageIpc.connection.parseArgs([
+        {
+          action: 'authorize',
+          alias: 'a',
+          rootName: 'r',
+          connectionId: 'default',
+          revision: 0,
+          endpoint: 'https://example.com',
+        },
+      ]),
+    ).toThrow()
+    expect(
+      ipcEventFlowInventory.some((item) => item.channel === cloudStorageIpcEvents.changed),
+    ).toBe(true)
+  })
   it('产品轮次只读预览与本人应用分离，拒绝伪造影响范围、路径及无版本确认', () => {
     const request = {
       workspacePath: '/workspace',

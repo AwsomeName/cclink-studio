@@ -1,3 +1,5 @@
+> 已退役 · 本稿中的旧任务流程仅作历史参考，现行文件能力见 ADR 0110。
+
 # Studio 左侧栏真实截图参考记录（reference.md）
 
 基于当前目录真实应用截图 [studio.png](./studio.png) 观察整理。

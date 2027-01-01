@@ -23,7 +23,10 @@ export class PersonalMemory {
   constructor(
     file: string,
     private spaces: WorkspaceStateService,
-    private host: Hosts & { agentBridge: AgentBridge | null },
+    private host: Hosts & {
+      agentBridge: AgentBridge | null
+      localIdentityService?: { readonly currentOwnerKey: string | null } | null
+    },
     private notify: () => void = () => {},
   ) {
     this.store = new MemoryStore(file)
@@ -48,16 +51,19 @@ export class PersonalMemory {
     this.sync.sync()
     this.notify()
   }
+  private get ownerKey() {
+    return this.host.localIdentityService?.currentOwnerKey ?? null
+  }
   private workspaces() {
     return this.spaces
-      .listLocalWorkspaces()
+      .listLocalWorkspaces(this.ownerKey)
       .flatMap((w) => (w.projectId ? [{ id: w.projectId, path: w.workspacePath }] : []))
   }
   private async identity(root: string) {
-    const id = this.spaces.listLocalWorkspaces().find((w) => w.workspacePath === root)?.projectId
-    check(id, '请在已登记的本地项目中使用个人记忆')
-    await this.spaces.verifyLocalIdentity(root, id)
-    return id
+    const owner = this.ownerKey
+    const ref = await this.spaces.registeredWorkIdentity(root, owner)
+    check(owner === this.ownerKey, '本机项目身份已变化')
+    return ref.projectId
   }
   private async personalRepositories(): Promise<PersonalRepositories> {
     const diary = await this.host.gitWorkspaceService?.memoryRepository().catch(() => null)
@@ -89,6 +95,12 @@ export class PersonalMemory {
         if (!proposal && !uses.length && input.op === 'review') return { empty: true }
         const workspace = await this.identity(root)
         check(current() && (!proposal || proposal.workspace === workspace), '来源项目已变化')
+        const verifyProposal = () =>
+          check(
+            current() && this.agent.review(input.conversation, input.run, root) === proposal,
+            '提议已失效',
+          )
+        if (proposal) verifyProposal()
         if (input.op === 'review') {
           return {
             review: {
@@ -116,15 +128,13 @@ export class PersonalMemory {
             '请在记忆管理中调整项目范围',
           )
           await this.store.update((data) => {
-            check(
-              current() && this.agent.review(input.conversation, input.run, root) === proposal,
-              '提议已失效',
-            )
+            verifyProposal()
             editLibrary(data, input, proposal.source + ' · ' + input.conversation.slice(0, 200))
-          })
+          }, verifyProposal)
           this.changed()
         }
-        this.agent.dismiss(input.conversation)
+        if (this.agent.review(input.conversation, input.run, root) === proposal)
+          this.agent.dismiss(input.conversation)
         return { empty: true }
       }
       check(current(), '记忆视图已关闭')

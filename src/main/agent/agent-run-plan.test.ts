@@ -42,7 +42,7 @@ const noResources = { mountedResourceIds: [], activeBrowser: null } as never
 
 interface Facts {
   scopeKind: 'all' | 'browser'
-  hasWorkTask: boolean
+  hasDiscussion: boolean
   hasBrowserTask: boolean
   runtime: Parameters<typeof planPersonalMemory>[1]['runtime']
   enabled: boolean | undefined
@@ -64,7 +64,7 @@ function capabilities(
   }
   const facts: Facts = {
     scopeKind: 'all',
-    hasWorkTask: false,
+    hasDiscussion: false,
     hasBrowserTask: false,
     runtime: { kind: 'codex' },
     enabled: undefined,
@@ -80,7 +80,7 @@ function capabilities(
   })
   const preparedFacts = {
     getScopeKind: () => facts.scopeKind,
-    hasWorkTask: facts.hasWorkTask,
+    hasDiscussion: facts.hasDiscussion,
     hasBrowserTask: facts.hasBrowserTask,
   }
   const ordinaryLocalTools = usesOrdinaryLocalTools(id, context)
@@ -99,7 +99,7 @@ function capabilities(
       ...facts,
       workspaceKey: context.workspaceRef?.kind === 'local' ? ROOT : null,
     }),
-    review: reviewContextFor(id, context, facts.hasWorkTask),
+    review: reviewContextFor(id, context, facts.hasDiscussion),
     attachment: attached.browserAttachment,
     images: hasOnlyImageAttachments(id, context, noResources),
     interactive: isInteractiveRequest(context),
@@ -133,10 +133,10 @@ describe('agent run plan truth table', () => {
     ['图片研究策略', CHAT, { imageResearchPolicy: policy }, {}, 'review images interactive'],
     ['产品会话', 'article-publishing-1', {}, {}, 'attachment interactive'],
     [
-      '短工作（调用方不传权限档）',
+      '交办讨论（调用方不传权限档）',
       CHAT,
       {},
-      { hasWorkTask: true, mode: undefined },
+      { hasDiscussion: true, mode: undefined },
       'chat local images interactive',
     ],
     [
@@ -179,7 +179,7 @@ describe('agent run plan truth table', () => {
   it('没有 context 时不开放任何能力', () => {
     const facts = {
       getScopeKind: () => 'all' as const,
-      hasWorkTask: false,
+      hasDiscussion: false,
       hasBrowserTask: false,
       runtime: { kind: 'codex' as const },
     }
@@ -214,7 +214,7 @@ describe('agent run plan truth table', () => {
       planPersonalMemory(mutableContext, {
         ordinaryLocalTools,
         getScopeKind,
-        hasWorkTask: false,
+        hasDiscussion: false,
         hasBrowserTask: false,
         runtime: { kind: 'codex' },
         sendOptions: { forceVisibleBrowser: false },
@@ -226,7 +226,7 @@ describe('agent run plan truth table', () => {
     expect(
       syncAddressPath('owner-desk-bot', mutableContext, {
         getScopeKind,
-        hasWorkTask: false,
+        hasDiscussion: false,
         hasBrowserTask: false,
       }),
     ).toBeUndefined()
@@ -243,7 +243,7 @@ describe('allowedTools boundary', () => {
     }
     const facts = {
       getScopeKind: () => 'all' as const,
-      hasWorkTask: false,
+      hasDiscussion: false,
       hasBrowserTask: false,
     }
     expect(planTerminalMounts(CHAT, { ...context, resources: [terminal] }, facts)).toBeUndefined()
@@ -305,7 +305,7 @@ describe('browser send options', () => {
 describe('mount projection', () => {
   const facts = {
     getScopeKind: () => 'all' as const,
-    hasWorkTask: false,
+    hasDiscussion: false,
   }
   const pdf = (path?: string, workspaceKey?: string): AgentSendResource => ({
     id: 'file',
@@ -348,8 +348,8 @@ describe('message context and continuity', () => {
     [CHAT, undefined, true, true],
     ['owner-desk-bot', undefined, false, true],
     ['article-publishing-1', undefined, false, true],
-  ])('%s automatic=%s workTask=%s => %s', (id, automaticRuntime, workTask, expected) => {
-    expect(usesAutomaticMessageContext(id, { automaticRuntime }, workTask)).toBe(expected)
+  ])('%s automatic=%s discussion=%s => %s', (id, automaticRuntime, discussion, expected) => {
+    expect(usesAutomaticMessageContext(id, { automaticRuntime }, discussion)).toBe(expected)
   })
 
   it('Bot 会话和记忆重置后不回放 renderer 历史', () => {

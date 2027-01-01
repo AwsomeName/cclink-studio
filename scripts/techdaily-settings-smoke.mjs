@@ -6,11 +6,14 @@
 //   DIARY_BUILD=.cache/techdaily-build node scripts/techdaily-settings-smoke.mjs
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { makeRoot, makeHome, firstUse } from './diary-acceptance-lib.mjs'
+import { makeHome, firstUse } from './diary-acceptance-lib.mjs'
+import { tmpdir } from 'node:os'
 
-const shots = resolve('docs/design/techdaily-2026-11-25/acceptance')
+const root = await mkdtemp(join(tmpdir(), 'cclink-techdaily-settings-'))
+console.log('TechDaily smoke profile', root)
+const shots = resolve(root, 'shots')
 await mkdir(shots, { recursive: true })
 const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date())
 const [y, m, d] = today.split('-')
@@ -59,21 +62,28 @@ const server = createServer((req, res) => {
 await new Promise((r) => server.listen(0, '127.0.0.1', r))
 const base = `http://127.0.0.1:${server.address().port}`
 
-const root = await makeRoot('.cclink-techdaily-settings-')
-const s = await makeHome(root, 'settings')
+const s = await makeHome(root, 'settings', {
+  background: true,
+  browserAutomationMode: 'legacy-cdp',
+})
+const launch = () => s.launch({ HOME: s.home, CODEX_HOME: join(root, 'codex') })
 const step = (name) => console.log('PASS ' + name)
 try {
-  let page = await s.launch()
+  let page = await launch()
   const space = await firstUse(s)
   await page.getByRole('button', { name: '项目设置', exact: true }).first().click()
   const section = page.getByLabel('科技日报设置')
+  await section.locator(':scope > summary').click()
   await section.getByText('还没有设置文件', { exact: false }).waitFor()
   await section.getByText('共 54 个搜索词', { exact: false }).waitFor()
   assert(await section.getByLabel('使用 DeepSeek 联网搜索').isChecked())
-  await section.getByText('✗ 联网搜索未启用', { exact: false }).waitFor()
+  await section.getByText(/自动和手动生成均仅使用 DeepSeek/).waitFor()
+  await section.getByText('✗ 联网搜索未启用', { exact: false }).first().waitFor()
   await section.scrollIntoViewIfNeeded()
   await page.screenshot({ path: join(shots, 'T1-settings-deepseek.png') })
-  step('section shows Argus word list (9 domains, 54 queries) and DeepSeek not enabled')
+  step(
+    'section shows Argus word list (9 domains, 54 queries) and DeepSeek selected until explicit change',
+  )
 
   // SearXNG: wrong credential first, then the right one.
   await section.getByLabel('使用 SearXNG 远程服务').check()
@@ -113,7 +123,7 @@ try {
   step('address on this machine (userData), password only in the credential file')
 
   await section.getByLabel('开启科技日报').check()
-  await section.getByLabel('一次最多搜索次数').fill('3')
+  await section.getByLabel('单轮上游请求预算').fill('3')
   await section.getByRole('button', { name: '保存科技日报设置' }).click()
   await section.getByText('已保存到 科技日报/设置.yaml', { exact: false }).waitFor()
   const yamlPath = join(space, '科技日报', '设置.yaml')
@@ -149,14 +159,15 @@ try {
   await section.getByRole('button', { name: '重新读取' }).click()
   await section.getByLabel('使用 SearXNG 远程服务').waitFor()
   await s.close()
-  page = await s.launch()
+  page = await launch()
   await page.getByRole('button', { name: '项目设置', exact: true }).first().click()
   const again = page.getByLabel('科技日报设置')
+  await again.locator(':scope > summary').click()
   assert(await again.getByLabel('使用 SearXNG 远程服务').isChecked())
   assert.equal(await again.getByLabel('SearXNG 服务地址').inputValue(), base)
   await again.getByText('连接成功：5 条结果', { exact: false }).waitFor()
   assert(await again.getByLabel('开启科技日报').isChecked())
-  assert.equal(await again.getByLabel('一次最多搜索次数').inputValue(), '3')
+  assert.equal(await again.getByLabel('单轮上游请求预算').inputValue(), '3')
   assert((await readFile(yamlPath, 'utf8')).includes('news.example.cn'))
   step('restart: provider, address, last test and options restored; hand edit kept')
   await s.close()
@@ -165,4 +176,6 @@ try {
   await s.fail(error)
 } finally {
   server.close()
+  await s.close()
+  await rm(root, { recursive: true })
 }

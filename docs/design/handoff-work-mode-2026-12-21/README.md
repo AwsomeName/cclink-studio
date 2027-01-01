@@ -1,3 +1,5 @@
+> 已退役 · 本稿中的旧任务流程仅作历史参考，现行文件能力见 ADR 0110。
+
 # 交办保留左栏顶部，按工作模式联动三栏
 
 2026-12-21 · 已确认方案 B。[Studio 实机截图（样例项目）](workbench/studio.png) · [ADR 0079](../../decisions/0079-handoff-workbench.md) · [第二版工作台原型](workbench/index.html) · [A 菜单截图](workbench/mode.png) · [B 左栏顶部截图](workbench/top.png)

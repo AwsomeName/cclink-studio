@@ -3,7 +3,7 @@ import * as React from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { remoteAgentComposerKey } from '@shared/cclink-runtime'
-import { remoteWorkspaceRef, workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
+import { remoteWorkspaceRef, workspaceRefKey, type ProjectRef } from '@shared/workspace-ref'
 import { useConversationFileOpener } from '../../features/agent-conversations/use-conversation-file-opener'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useTabStore } from '../../stores/tab-store'
@@ -16,12 +16,12 @@ const renderFile = vi.fn()
 let host: HTMLDivElement
 let root: ReturnType<typeof createRoot>
 
-function Reply({ owner, source }: { owner: RemoteWorkspaceRef; source: string }) {
+function Reply({ owner, source }: { owner: ProjectRef; source: string }) {
   return (
     <ConversationMarkdown
       source={source}
       workspaceKey={
-        owner.transport === 'cclink'
+        owner.kind === 'remote' && owner.transport === 'cclink'
           ? remoteAgentComposerKey(owner, 'session')
           : workspaceRefKey(owner)
       }
@@ -45,6 +45,33 @@ afterEach(async () => {
   useToastStore.getState().dismiss()
   vi.unstubAllGlobals()
   expect(renderFile).not.toHaveBeenCalled()
+})
+
+it('opens a linked local reply as one external HTML preview without switching projects', async () => {
+  const owner = { kind: 'local', path: '/我的空间' } as const
+  useWorkspaceStore.getState().commitActiveWorkspace(owner)
+  const file = '技术研究/交互图解.html'
+  const path = '/notes/' + file
+  const resolveLocalFile = vi.fn(async () => ({ path, workspacePath: '/notes', size: 20 }))
+  Object.assign(window.cclinkStudio.fs, { resolveLocalFile })
+  const source = `[图解](研发日记/${file}) [越界](${path})`
+  await React.act(async () => root.render(<Reply owner={owner} source={source} />))
+  const [link, outside] = host.querySelectorAll<HTMLElement>('.conversation-markdown-file-link')
+  await React.act(async () => outside.click())
+  expect(resolveLocalFile).not.toHaveBeenCalled()
+  expect(useToastStore.getState().message).toContain('不在当前工作空间内')
+  for (let i = 0; i < 2; i++) await React.act(async () => link.click())
+  expect(resolveLocalFile).toHaveBeenCalledWith('/我的空间/研发日记/' + file, 'identity')
+  expect(useWorkspaceStore.getState().activeWorkspaceRef).toEqual(owner)
+  expect(useTabStore.getState().tabs).toMatchObject([
+    {
+      type: 'browser',
+      filePath: path,
+      localExternal: true,
+      matchedLocalRoot: '/notes',
+      workspaceRef: owner,
+    },
+  ])
 })
 
 it.each(['cclink', 'codexhost'] as const)(

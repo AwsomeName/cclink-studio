@@ -28,7 +28,7 @@ describe('personal-diary-navigation & ActivityBar diary order', () => {
         listProjectAffairs: async () => ({ success: true, data: [] }),
         onChanged: () => () => undefined,
       },
-      workTask: {
+      historyFiles: {
         list: async () => ({ success: false as const, error: 'not-configured' }),
         onChanged: () => () => undefined,
       },

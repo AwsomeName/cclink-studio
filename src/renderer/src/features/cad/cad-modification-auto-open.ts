@@ -80,7 +80,7 @@ function findCadResult(value: unknown, depth = 0): CadModificationResultEnvelope
     record.success === true &&
     typeof record.outputPath === 'string'
   ) {
-    // 零件修改短工作 edits a part in place; the short work's own 3D view shows it.
+    // 结构设计 edits a part in place; the design's 3D view shows it.
     if (record.inPlace === true) return null
     return record as unknown as CadModificationResultEnvelope
   }

@@ -32,7 +32,7 @@ CCLink Studio 是 CCLink 唯一的 GPL-3.0-only 桌面 App。它不是“开源�
 - [ADR 0096](decisions/0096-global-bot-fixed-workspace.md) 定义统一的 Bot 督导内核。
   当前只开放项目 Bot，从顶栏右侧进入。`BotSupervisorRuntime` 按项目隔离状态，执行会话由宿主签发和核验。
 - [ADR 0097](decisions/0097-project-affairs.md) 定义独立的项目交办。项目中的 `交办/` 工单由
-  `WorkTaskService` 与 `ProjectAffairHarness` 管理。交办入口可以独立使用，Bot 通过 `BotAffairBridge`
+  `ProjectAffairFiles` 与 `ProjectAffairHarness` 管理。交办入口可以独立使用，Bot 通过 `BotAffairBridge`
   复用同一执行链路。遇到旧员工日志目录时跳过，原文件保留。
 - 两个入口均沿用主进程的工具授权、资源归属与任务范围校验。
 
@@ -251,7 +251,7 @@ CCLink Studio 免费、免登录保留这些本地能力：
   Bot 可跨项目读写、联网和执行命令，Studio 发起的远程轮次自动应答审批和提问，详见 ADR 0062。
 - Agent 产品边界由 Studio 统一拥有，不开放任意 Agent 可执行文件或外部 Agent Registry。例外只有固定
   档案 agy：用于普通本地会话的算力位（ADR 0092）、Bot 的纯文本步骤（ADR 0030）和会话内委派（ADR 0047）。
-- Bot 与交办、五种短工作和定时任务（ADR 0035、0038–0056，另见 [0102 提案](decisions/0102-scheduled-tasks.md)）。
+- Bot 与交办、文件能力和定时任务（ADR 0110、0038–0056，另见 [0102 提案](decisions/0102-scheduled-tasks.md)）。
 - KiCad 原理图与电路板编辑，KiCad 只作后台引擎（ADR 0054）；Altium、Gerber 等只读预览。
 - 我的空间、我的公司、项目管理、主机与设置五个固定能力空间（ADR 0024、0094），以及项目首页与项目日志、项目同步、科技日报、语音输入与本地朗读。
 - Markdown 自动配图；`ImageGenerationService` 统一调度 Meshy 与即梦 Provider，
@@ -451,9 +451,10 @@ CCLink remote feature domain (optional and degradable)
 | Usage              | `UsageLedgerService` 的追加事件                             | 会话费用与 credits 的只读投影        | `{userData}/usage-events.jsonl`；统计失败不得阻断能力调用              |
 | WebResource        | `WebResourceService` 的全局账号、矩阵和 Profile 引用        | 全局侧栏与工作空间 Browser Tab 投影  | `{userData}/web-resources/`；v2→v3 原子迁移和备份恢复                  |
 | WebAffair          | `WebAffairService` 的流程版本、Attempt、等待和证据          | 事务列表、流程图与节点详情只读投影   | `{userData}/web-affairs/web-affairs.json`；v1 迁移、原子备份恢复       |
-| 短工作 | 任务文件服务（ADR 0035） | 工作模式页面与任务列表 | 项目内 `.work.md` |
+| 文件能力 | 各业务服务与普通会话授权（[ADR 0110](decisions/0110-file-based-capabilities.md)） | 统一能力目录、工作台与绑定会话 | 文稿、视频工程、板子目录的检查报告、零件目录的 `design.json` |
+| 历史记录 | `HistoryReader` 只读解析，本机索引只读查询 | 历史 Markdown 原文、原会话、关联 WebAffair | 原文件逐字节保留。转换结构设计须核验来源、装配、版本与试装 |
 | 定时任务 | 主进程 `ScheduledTaskService` | 定时任务侧栏与标签 | 项目任务定义、本机启停和运行账本。历史 `.longterm.md` 仅供用户查看或预填 |
-| Bot / 交办 | `BotSupervisorRuntime`、`WorkTaskService` | 督导面板、交办侧栏与工单页 | 督导按作用域隔离，交办文件在所属项目（ADR 0096、0097） |
+| Bot / 交办 | `BotSupervisorRuntime`、`ProjectAffairHarness` | 督导面板、交办侧栏与工单页 | 督导按作用域隔离，交办文件在所属项目（ADR 0096、0097） |
 | CodexHost 会话     | CodexHost；Studio 不写终态                                  | CodexHost 会话快照                   | 连接与会话索引在 `{userData}/codexhost/`                               |
 | Studio 设置        | `SettingsService` 及各领域主进程服务                        | 设置三栏 UI 与 `settings-store` 投影 | `~/CCLink Studio/设置` 声明式文件双向热同步；密钥与账本留 `{userData}` |
 

@@ -1,3 +1,5 @@
+import { WebSearchToolModule } from '../../mcp/modules/web-search'
+import { WebSearchService, DEFAULT_WEB_SEARCH_SETTINGS } from '../../web-search/web-search-service'
 import { workspaceDirectoryIdentity } from '../../workspace/workspace-output'
 import { localBackendModule } from '../../mcp/modules/local-backend'
 import { LocalBackendService } from '../../local-backends/service'
@@ -137,8 +139,11 @@ describe('McpToolHost tool session context', () => {
         expect(added.isError).toBeFalsy()
         const receipt = JSON.parse(added.content[0].text)
         expect(receipt).toMatchObject({ saved: true, searchable: false, scope: 'all' })
-        const update = { ...direct, id: receipt.id, version: receipt.version }
-        expect((await call(ordinary, 'save', update)).isError).toBe(true)
+        const update = { ...direct, title: '跨项目', id: receipt.id, version: receipt.version }
+        expect((await call(ordinary, 'save', update)).isError).toBeFalsy()
+        expect((await store.read()).entries[0]).toMatchObject({ title: update.title, version: 2 })
+        const another = await next('other', '/work/other')
+        expect((await call(another, 'save', { ...update, version: 2 })).isError).toBe(true)
         for (const restricted of ['strict', 'auto'] as const) {
           mode = restricted
           const limited = await next('business-' + restricted, '/work/business')
@@ -150,16 +155,44 @@ describe('McpToolHost tool session context', () => {
         expect((await call(resumed, 'library')).isError).toBeFalsy()
         host.setModuleEnabled('personal-memory', false)
         expect(names(resumed)).toEqual([])
+        const turn = {
+          run: 'off',
+          root: '/work/business',
+          conversation: 'chat',
+          agent: agentBackend,
+        }
+        const disabled = await memory.prepare(turn, 'chat', '记住，禁止保存')
+        expect(disabled).toMatchObject({ reset: true, prompt: '' })
+        expect(memory.review('chat', 'off', turn.root)).toBeUndefined()
+        expect((await memory.prepare({ ...turn, root }, 'chat', '整理')).prompt).toBe('')
+        await memory.confirmReset('chat')
         expect(
           (
             await call(resumed, 'delete', {
-              revision: 3,
+              revision: 4,
               id: (await store.read()).entries[0].id,
               kind: 'note',
             })
           ).isError,
         ).toBe(true)
-        expect((await store.read()).revision).toBe(3)
+        expect((await store.read()).revision).toBe(4)
+        await store.update((s) => {
+          s.folders[0].search = true
+          s.entries[0].inject = true
+        })
+        expect((await memory.prepare(turn, 'chat', '记住，禁止保存')).prompt).toBe('')
+        host.setModuleEnabled('personal-memory', true)
+        expect((await memory.prepare(turn, 'chat', '记住，重新启用')).prompt).toContain(direct.text)
+        expect(memory.review('chat', 'off', turn.root)?.text).toBe('重新启用')
+        await memory.confirmSent('chat', 'off')
+        host.setModuleEnabled('personal-memory', false)
+        const off = await memory.prepare(turn, 'chat', '记住，禁止保存')
+        expect(off).toMatchObject({ reset: true, prompt: '' })
+        expect(memory.review('chat', 'off', turn.root)).toBeUndefined()
+        host.setModuleEnabled('personal-memory', true)
+        expect((await memory.prepare(turn, 'chat', '')).reset).toBe(true)
+        await memory.confirmReset('chat')
+        expect((await memory.prepare(turn, 'chat', '')).reset).toBe(false)
       } finally {
         await host?.stop()
         host = null
@@ -533,6 +566,70 @@ describe('McpToolHost tool session context', () => {
     })
     const strictList = await callMcp(port, strictToken, 'tools/list', {})
     expect(strictList.result.tools.map((t: { name: string }) => t.name)).toEqual(tools)
+  })
+
+  it('keeps web search behind the host turn, live backend switch and visible-browser scope in every mode', async () => {
+    const fetchImpl = vi.fn(async () =>
+      Response.json({ results: [{ url: 'https://example.org/' }], content: 'body' }),
+    )
+    const service = new WebSearchService({
+      statePath: 'unused',
+      resolveAgentKey: () => 'test-only',
+      resolveOwnKey: () => null,
+      fetch: fetchImpl,
+    })
+    await service.saveSettings({ ...DEFAULT_WEB_SEARCH_SETTINGS, enabled: true })
+    let mode: 'full' | 'auto' | 'strict' = 'full'
+    const requestConfirmation = vi.fn(async () => false)
+    host = new McpToolHost({
+      getMode: () => mode,
+      needsConfirmation: () => false,
+      requestConfirmation,
+    })
+    host.registerModule(new WebSearchToolModule(service))
+    const port = await host.start()
+    let turnIndex = 0
+    const turn = (forceVisibleBrowser = false) =>
+      host!.createToolSession({
+        agentBackend: 'codex',
+        agentRunId: 'search-' + ++turnIndex,
+        conversationId: 'search',
+        forceVisibleBrowser,
+        trustedWorkspace: { kind: 'local', rootPath: '/workspace', workspaceKey: '/workspace' },
+      })
+    const invoke = async (token: string, name: string) =>
+      (
+        await callMcp(port, token, 'tools/call', {
+          name,
+          arguments: name === 'web_search' ? { query: 'query' } : { url: 'https://example.org/' },
+        })
+      ).result
+    let latest = ''
+    for (const next of ['full', 'auto', 'strict', 'full'] as const) {
+      mode = next
+      latest = turn()
+      expect(host.getToolSessionTools(latest).map((t) => t.name)).toEqual([
+        'web_search',
+        'web_fetch',
+      ])
+      for (const name of ['web_search', 'web_fetch']) {
+        const result = await invoke(latest, name)
+        expect(result.isError).toBeFalsy()
+        expect(JSON.parse(result.content[0].text).success).toBe(true)
+      }
+    }
+    expect(requestConfirmation).not.toHaveBeenCalled()
+    const hidden = turn(true)
+    expect(host.getToolSessionTools(hidden)).toHaveLength(0)
+    expect((await invoke(hidden, 'web_search')).isError).toBe(true)
+    await service.saveSettings({
+      ...DEFAULT_WEB_SEARCH_SETTINGS,
+      enabled: true,
+      backends: { codex: false, claudeCode: false, owner: false },
+    })
+    expect((await invoke(latest, 'web_fetch')).isError).toBe(true)
+    expect(host.getToolSessionTools(turn())).toHaveLength(0)
+    expect(fetchImpl).toHaveBeenCalledTimes(8)
   })
 
   it('hides a module per session: neither listed nor callable when isVisible is false', async () => {

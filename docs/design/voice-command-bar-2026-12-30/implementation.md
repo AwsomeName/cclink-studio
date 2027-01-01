@@ -1,3 +1,5 @@
+> 已退役 · 本稿中的旧任务流程仅作历史参考，现行文件能力见 ADR 0110。
+
 # 浮动语音控制栏 · 分批施工单（交 Codex）
 
 > 依据 [README.md](./README.md)、[cross-project.md](./cross-project.md) 和 [studio-control.md](./studio-control.md)。

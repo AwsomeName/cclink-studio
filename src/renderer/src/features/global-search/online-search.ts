@@ -11,6 +11,7 @@ import {
 } from './search-model'
 import {
   currentSceneKey,
+  useSearchStore,
   getScene,
   nextRequestId,
   patchFilter,
@@ -96,7 +97,7 @@ export async function runSource(source: OnlineSource, more?: DirectoryProvider):
   let outcome: Outcome
   try {
     outcome = isWebSource(source)
-      ? await queryWeb(source, query, scene.provider, current)
+      ? await queryWeb(source, query, scene.provider, current, id)
       : { pages: await queryDirectory(source, query, pages, more) }
   } catch (cause) {
     outcome = { error: message(cause) || '搜索失败，请重试' }
@@ -115,6 +116,7 @@ async function queryWeb(
   query: string,
   provider: SearchProviderId | undefined,
   current: () => boolean,
+  requestId: number,
 ): Promise<Outcome> {
   const api = window.cclinkStudio.webSearch
   if (source === 'web') {
@@ -124,14 +126,25 @@ async function queryWeb(
     if (status?.success && ['disabled', 'missing-key'].includes(status.data.state))
       return { error: status.data.reason || '尚未配置联网搜索服务', needsSetup: true }
   }
-  const result = await api.query({
-    source,
-    query,
-    ...(source === 'web' && provider ? { provider } : {}),
-  })
-  return result.success
-    ? { hits: webHits(result.data) }
-    : { error: result.error || '搜索失败，请重试' }
+  // Invalidating the scene must also stop queued sends and provider fallback.
+  const unsubscribe =
+    source === 'web'
+      ? useSearchStore.subscribe(() => {
+          if (current()) return
+          unsubscribe?.()
+          void api.cancelQuery(requestId).catch(() => undefined)
+        })
+      : undefined
+  try {
+    const result = await api.query(
+      source === 'web' ? { source, query, provider, requestId } : { source, query },
+    )
+    return result.success
+      ? { hits: webHits(result.data) }
+      : { error: result.error || '搜索失败，请重试' }
+  } finally {
+    unsubscribe?.()
+  }
 }
 
 /** 外部返回的地址只接受网页，并按地址去重。 */

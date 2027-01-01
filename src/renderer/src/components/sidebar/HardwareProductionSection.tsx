@@ -1,16 +1,14 @@
-import { plainMessage } from '@shared/message-parts'
 import { captureWorkbenchIntent } from '../../utils/workbench-intent'
 import { getTabTypeForFile } from '../../utils/model-files'
 import { isGerberFileExtension } from '../../utils/hardware-files'
 import { useEffect, useState } from 'react'
 import type {
   FpcShapeContext,
-  HardwareRiskLevel,
   HardwareArtifactType,
   HardwareReportConclusion,
 } from '@shared/ipc/hardware'
 import type { WorkspaceRef } from '../../../../shared/workspace-ref'
-import { useAgentStore, useFsStore, useHardwareStore, useTabStore } from '../../stores'
+import { useAgentStore, useHardwareStore, useTabStore } from '../../stores'
 import { createConversationRunController } from '../../features/agent-conversations/conversation-run-controller'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
@@ -48,17 +46,6 @@ function conclusionLabel(conclusion: HardwareReportConclusion): string {
       return '可报价，需复核'
     case 'blocked':
       return '阻塞'
-  }
-}
-
-function riskLabel(level: HardwareRiskLevel): string {
-  switch (level) {
-    case 'blocking':
-      return '阻塞'
-    case 'warning':
-      return '风险'
-    case 'info':
-      return '提示'
   }
 }
 
@@ -139,8 +126,6 @@ export function HardwareProductionSection({
   const openTab = useTabStore((s) => s.openTab)
   const createConversation = useAgentStore((s) => s.createConversation)
   const renameConversation = useAgentStore((s) => s.renameConversation)
-  const setInput = useAgentStore((s) => s.setInput)
-  const refreshDir = useFsStore((s) => s.refreshDir)
   const summary = useHardwareStore((s) => s.summary)
   const report = useHardwareStore((s) => s.report)
   const loading = useHardwareStore((s) => s.loading)
@@ -149,9 +134,7 @@ export function HardwareProductionSection({
   const savingReport = useHardwareStore((s) => s.savingReport)
   const error = useHardwareStore((s) => s.error)
   const scanWorkspace = useHardwareStore((s) => s.scanWorkspace)
-  const inspectProductionPackage = useHardwareStore((s) => s.inspectProductionPackage)
   const prepareFpcShapeContext = useHardwareStore((s) => s.prepareFpcShapeContext)
-  const writeProductionReportMarkdown = useHardwareStore((s) => s.writeProductionReportMarkdown)
   const clear = useHardwareStore((s) => s.clear)
   const showContextMenu = useContextMenuStore((s) => s.show)
   const workspaceKey = workspaceRefKey(workspaceRef)
@@ -177,66 +160,6 @@ export function HardwareProductionSection({
   const outlineLayerCount = report?.gerber?.layerHints.outline.length ?? 0
   const copperLayerCount = report?.gerber?.layerHints.copper.length ?? 0
   const drillLayerCount = report?.gerber?.layerHints.drill.length ?? 0
-
-  const writeReport = async (): Promise<string | null | undefined> => {
-    const intent = captureWorkbenchIntent(workspaceRef)
-    const result = await writeProductionReportMarkdown(workspacePath)
-    if (!intent.current()) return undefined
-    if (!result) return null
-    await refreshDir(workspacePath).catch(() => undefined)
-    if (!intent.current()) return undefined
-    openTab({
-      type: 'editor',
-      title: result.filePath.split('/').pop() ?? '硬件检查报告.md',
-      icon: '📝',
-      filePath: result.filePath,
-    })
-    return result.filePath
-  }
-
-  const openHardwareCheckSession = async (): Promise<void> => {
-    const intent = captureWorkbenchIntent(workspaceRef)
-    const reportFilePath = await writeReport()
-    if (reportFilePath === undefined || !intent.workspaceCurrent()) return
-    const conversationId = createConversation({
-      surface: 'workbench-tab',
-      runtime: {
-        location: 'local',
-        transport: 'local',
-        backend: 'cclink-studio-agent',
-        workspaceRef,
-      },
-      activate: true,
-    })
-    renameConversation(conversationId, '硬件生产检查')
-    setInput(
-      plainMessage(
-        [
-          '请基于当前硬件项目做生产前检查。',
-          `工作空间：${workspacePath}`,
-          reportFilePath ? `已有检查报告：${reportFilePath}` : '请先调用硬件检查工具生成报告。',
-          '重点检查 Gerber、BOM、坐标文件、源工程缺失、位号不一致和嘉立创打样风险。',
-          '不要自动下单、付款或修改电路板；所有高风险动作必须先让我确认。',
-        ].join('\n'),
-      ),
-      conversationId,
-    )
-    openTab({
-      type: 'conversation',
-      title: '硬件生产检查',
-      icon: '🤖',
-      conversation: {
-        surface: 'workbench-tab',
-        runtime: {
-          location: 'local',
-          transport: 'local',
-          backend: 'cclink-studio-agent',
-          workspaceRef,
-        },
-        sessionId: conversationId,
-      },
-    })
-  }
 
   const openFpcShapeSession = async (): Promise<void> => {
     const intent = captureWorkbenchIntent(workspaceRef)
@@ -318,7 +241,7 @@ export function HardwareProductionSection({
         onClick={() => setExpanded((value) => !value)}
       >
         {expanded ? <IconChevronDown size={10} /> : <IconChevronRight size={10} />}
-        硬件生产
+        生产资料
       </button>
 
       {!expanded && (
@@ -397,19 +320,6 @@ export function HardwareProductionSection({
             </div>
           )}
 
-          {(report?.risks ?? summary?.risks ?? []).slice(0, 4).map((risk) => (
-            <div
-              key={`${risk.level}:${risk.title}:${risk.detail}`}
-              className={`hardware-risk ${risk.level}`}
-            >
-              <div className="hardware-risk-title">
-                {riskLabel(risk.level)} · {risk.title}
-              </div>
-              <div className="hardware-risk-detail">{risk.detail}</div>
-              <div className="hardware-risk-next">{risk.nextAction}</div>
-            </div>
-          ))}
-
           {error && <div className="project-panel-empty">{error}</div>}
 
           <div className="project-panel-quick-actions">
@@ -422,27 +332,9 @@ export function HardwareProductionSection({
               <IconRefresh size={14} />
               扫描
             </button>
-            <button
-              className="project-panel-quick-action"
-              onClick={() => void inspectProductionPackage(workspacePath)}
-              disabled={loading || inspecting || savingReport || !hasHardwareSignals}
-              title="检查 Gerber / BOM / 坐标"
-            >
-              <IconFile size={14} />
-              {inspecting ? '检查中' : '检查'}
-            </button>
           </div>
 
           <div className="project-panel-quick-actions project-panel-quick-actions-single">
-            <button
-              className="project-panel-quick-action"
-              onClick={() => void writeReport()}
-              disabled={loading || inspecting || savingReport || !hasHardwareSignals}
-              title="保存并打开硬件检查报告"
-            >
-              <IconFile size={14} />
-              {savingReport ? '保存中' : '报告'}
-            </button>
             <button
               className="project-panel-quick-action"
               onClick={() => void openFpcShapeSession()}
@@ -465,15 +357,6 @@ export function HardwareProductionSection({
               title="查看 Gerber 层和原始内容"
             >
               <IconFile size={14} />层
-            </button>
-            <button
-              className="project-panel-quick-action"
-              onClick={() => void openHardwareCheckSession()}
-              disabled={loading || inspecting || savingReport || !hasHardwareSignals}
-              title="创建硬件生产检查会话"
-            >
-              <IconMonitor size={14} />
-              会话
             </button>
           </div>
         </>

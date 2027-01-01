@@ -36,6 +36,15 @@ afterEach(() => {
 })
 
 describe('Studio 设置位置', () => {
+  it('routes both cloud connection labels to Drive without falling back to model keys', () => {
+    for (const query of ['Google Drive', '其他服务连接', '素材与云服务'])
+      expect(searchSettings(query)).toContainEqual(
+        expect.objectContaining({ service: 'google-drive' }),
+      )
+    expect(
+      renderToStaticMarkup(<SettingsPage initialSection="connections:google-drive" />),
+    ).toContain('连接 Google Drive')
+  })
   it('locates night mode from browser settings and search', () => {
     expect(renderToStaticMarkup(<SettingsPage initialSection="browser" />)).toContain('网页夜览')
     expect(searchSettings('夜间模式')[0]).toMatchObject({

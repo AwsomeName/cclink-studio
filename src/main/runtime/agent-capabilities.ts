@@ -9,6 +9,16 @@ import { sanitizeCapabilityReason } from './capability-registry'
 const MODULE_CATALOG: Record<string, { label: string; description: string }> = {
   browser: { label: '浏览器自动化', description: '读取和操作内嵌浏览器、页面、下载与网络请求。' },
   editor: { label: '编辑器与文件', description: '读取目录和文档，并写入、追加、插入或保存内容。' },
+  'modal-compute': { label: 'Modal GPU', description: '按项目和工作区估算、运行并回收短任务。' },
+  'cloud-storage': {
+    label: 'Google Drive 云盘',
+    description:
+      '查询 Google Drive 连接、容量与文件，绑定项目目录、核对 Colab 路径、上传、按需下载文件、控制传输，核验后移入本机废纸篓或单独回收云端文件。',
+  },
+  'colab-compute': {
+    label: 'Google Colab GPU',
+    description: '查询 CU、管理云端实例并运行工作空间脚本。',
+  },
   local_backend: {
     label: '本地后端',
     description: '识别和管理随项目运行的本地 Node 服务，查询状态及脱敏日志。',
@@ -77,11 +87,13 @@ const CAPABILITY_LABELS: Record<AgentCapabilityStatus['name'], string> = {
   cad: 'CAD',
   cclink: 'CCLink',
   'scheduled-task': 'Scheduled Tasks',
+  'cloud-storage': 'Google Drive 云盘',
   mcp: 'MCP',
 }
 
 const CAPABILITY_ORDER: AgentCapabilityStatus['name'][] = [
   'agent-backend',
+  'cloud-storage',
   'mcp',
   'editor',
   'scheduled-task',

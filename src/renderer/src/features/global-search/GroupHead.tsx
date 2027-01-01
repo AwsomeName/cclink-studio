@@ -1,9 +1,7 @@
-import { useEffect, useState, type ReactNode } from 'react'
-import {
-  SEARCH_NAMES,
-  type SearchProviderId,
-  type SearchProviderStatus,
-} from '@shared/web-search/web-search-types'
+import type { ReactNode } from 'react'
+import { useWebSearchStatus } from '../../components/settings/use-web-search-usage'
+import { planSearch } from '@shared/web-search/search-plan'
+import { SEARCH_NAMES, type SearchProviderId } from '@shared/web-search/web-search-types'
 
 export interface GroupStatus {
   text: string
@@ -87,36 +85,33 @@ export function ProviderMenu({
   choose: (provider?: SearchProviderId) => void
   settings: () => void
 }) {
-  const [providers, setProviders] = useState<SearchProviderStatus[]>()
-  const [error, setError] = useState('')
-  useEffect(() => {
-    let active = true
-    window.cclinkStudio.webSearch.getStatus().then(
-      (result) => {
-        if (!active) return
-        if (result.success)
-          setProviders(result.data.providers.filter((item) => item.enabled && item.verifiedAt))
-        else setError(result.error)
-      },
-      () => {
-        if (active) setError('无法读取搜索服务')
-      },
-    )
-    return () => {
-      active = false
-    }
-  }, [])
+  const { status, failed } = useWebSearchStatus()
+  const providers =
+    status && !failed
+      ? status.policy.order.flatMap((id) =>
+          status.providers.filter((item) => item.id === id && item.enabled && item.verifiedAt),
+        )
+      : undefined
+  const route =
+    status && !failed
+      ? planSearch(status.policy, status.providers, {}, { serial: true })
+      : undefined
+  const detail =
+    status?.state === 'ready' && route
+      ? route.providers.map((id) => SEARCH_NAMES[id]).join(' → ') || route.skipped.join('，')
+      : status?.reason
   return (
     <>
       <button type="button" aria-pressed={!value} onClick={() => choose()}>
-        自动选择
+        自动选择{detail && !failed ? ' · ' + detail : ''}
       </button>
-      {providers?.map(({ id }) => (
+      {providers?.map(({ id, cooldown }) => (
         <button type="button" key={id} aria-pressed={value === id} onClick={() => choose(id)}>
           {SEARCH_NAMES[id]}
+          {cooldown && cooldown.until > Date.now() && `（${cooldown.status} 冷却中）`}
         </button>
       ))}
-      {!providers && <span>{error || '正在读取服务…'}</span>}
+      {!providers && <span>{failed ? '无法读取搜索服务' : '正在读取服务…'}</span>}
       <button type="button" onClick={settings}>
         搜索服务设置
       </button>

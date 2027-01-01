@@ -452,7 +452,7 @@ describe('未挂载时按项目站点解析 Agent 登录', () => {
       { scheduledTaskPolicy: {} },
       { articlePublishingPolicy: {} },
       { imageResearchPolicy: {} },
-      { workTaskPolicy: {} },
+      { affairDiscussion: {} },
     ])
       expect(interactiveBrowserWorkspace({ ...context, ...extra } as never)).toBeUndefined()
   })

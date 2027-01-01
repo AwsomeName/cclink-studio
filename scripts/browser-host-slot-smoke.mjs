@@ -120,22 +120,22 @@ try {
   assert((await zoomOf(browserTabId)).factor >= 0.99, '全屏时缩放不是 100%（外溢页应拒绝适宽）')
   step('1 普通浏览器 Tab：外溢页保持 100%', full)
 
-  // 2. A short work hosts the same page in its slot.
-  const taskPath = await page.evaluate(async () => {
-    const created = await window.cclinkStudio.workTask.create({
+  // Put the test slot on a separate project document.
+  const taskPath = await page.evaluate(async (root) => {
+    const created = await window.cclinkStudio.projectAffair.createProjectAffair({
+      root,
       title: '槽位测试',
-      goal: '测试',
-      mode: 'writing',
-      resources: [{ path: '说明.md', access: 'write' }],
+      goal: '检查页面缩放',
+      acceptance: '保持 100%',
     })
-    if (!created.success) throw new Error(created.error)
-    const { openWorkTaskTab } = await import('/src/features/task-tabs/task-actions.ts')
-    openWorkTaskTab(created.data.path, '槽位测试')
+    if (!created.success) throw Error(created.error)
+    const { openProjectDocument } = await import('/src/features/task-tabs/task-actions.ts')
+    openProjectDocument(created.data.path, '槽位测试')
     return created.data.path
-  })
-  await page.locator('.work-task-view .work-task-top-body').waitFor({ timeout: 15_000 })
+  }, workspace)
+  await page.locator('.project-affair').waitFor({ timeout: 15_000 })
   const slotRect = await page.evaluate(async (browserTabId) => {
-    const host = document.querySelector('.work-task-view .work-task-top-body')
+    const host = document.querySelector('.project-affair')
     const element = document.createElement('div')
     element.id = 'slot-under-test'
     element.style.cssText = 'position:absolute;inset:0;background:transparent'
@@ -165,7 +165,7 @@ try {
   assert((await zoomOf(browserTabId)).factor >= 0.99, '槽位里缩放不是 100%')
   assert(inSlot.loads === full.loads, '移进槽位时网页被重新加载了')
   await shot('2-in-slot')
-  step('2 短工作里显示同一网页：尺寸与槽位一致，100%，未重新加载', { slotRect, inSlot })
+  step('2 交办页里显示同一网页：尺寸与槽位一致，100%，未重新加载', { slotRect, inSlot })
 
   // 3. The strip opens: only the height changes, zoom does not.
   await page.evaluate(() => {
@@ -188,11 +188,11 @@ try {
   assert(near(backFull.width, full.width), `回到浏览器 Tab 宽度 ${backFull.width} ≠ ${full.width}`)
   await page.evaluate(async () => {
     const { useTabStore } = await import('/src/stores/tab-store.ts')
-    const task = useTabStore.getState().tabs.find((tab) => tab.type === 'work-task')
+    const task = useTabStore.getState().tabs.find((tab) => tab.type === 'project-document')
     useTabStore.getState().activateTab(task.id)
   })
-  await page.locator('.work-task-view').waitFor({ timeout: 10_000 })
-  step('4 在浏览器 Tab 与短工作之间切换，同一网页不重载', { backFull })
+  await page.locator('.project-affair').waitFor({ timeout: 10_000 })
+  step('4 在浏览器 Tab 与交办页之间切换，同一网页不重载', { backFull })
   assert((await measure(web)).loads === full.loads, '切换时网页被重新加载了')
 
   // 5. Verify a real in-workspace file became active, then check the projection.

@@ -55,6 +55,7 @@ export const memoryDraft = z.strictObject({
 export const personalEntry = memoryDraft.extend({
   id,
   version,
+  contentVersion: version.optional(),
   accessVersion: version.optional(),
   createdAt: version,
   updatedAt: version,
@@ -142,6 +143,7 @@ const knowledgeCopy = z
       .string()
       .regex(/^[a-zA-Z0-9_-]{1,128}$/)
       .optional(),
+    warning: z.boolean().optional(),
     status: z.enum(['intent', 'queued', 'running', 'completed', 'error', 'removing']),
     at: version,
   })
@@ -210,6 +212,10 @@ export function knowledgeView(data: Library) {
     blockedMonth,
     permissionDenied,
     writeBlockedMonth,
+    ...(copies.some((c) => c.warning && versions.get(c.id) === c.version)
+      ? { warning: 'Cloudflare 返回上传警告，元数据可能未被索引，请核对实例字段和过滤设置。' }
+      : {}),
+    pendingIds: [...new Set([...pending, ...remove].map((e) => e.id))],
     indexed: indexed.size,
     processing: pending.length - failed,
     failed,
@@ -246,6 +252,9 @@ export const library = z.strictObject({
   cloudflare: memoryTarget,
   deploy: deployment.optional(),
   uses: z.array(memoryUse).max(500),
+  exposures: z.record(z.string(), z.array(z.object({ id, version }))).optional(),
+  pendingResets: z.record(z.string(), z.literal(true)).optional(),
+  managementSessions: z.record(z.string(), z.literal(true)).optional(),
   sessions: z.record(z.string(), z.array(z.object({ id, version }))).default({}),
 })
 const revision = { revision: version }
@@ -338,7 +347,16 @@ export type PersonalRepositories = {
   changingPersonalRepository?: string
   personalUnavailable?: boolean
 }
-export type MemoryView = Omit<Library, 'sessions' | 'installation' | 'retained' | 'knowledge'> &
+export type MemoryView = Omit<
+  Library,
+  | 'exposures'
+  | 'pendingResets'
+  | 'managementSessions'
+  | 'sessions'
+  | 'installation'
+  | 'retained'
+  | 'knowledge'
+> &
   PersonalRepositories & {
     knowledge: ReturnType<typeof knowledgeView>
     repository?: string
@@ -475,8 +493,8 @@ export function pendingMemory(data: MemoryView) {
     }),
   )
   const cleanup = data.pendingCleanup?.length ?? 0
-  const k = data.knowledge
-  return { entries, cleanup, count: entries.size + cleanup + k.processing + k.failed + k.removing }
+  for (const id of data.knowledge.pendingIds) entries.add(id)
+  return { entries, cleanup, count: entries.size + cleanup }
 }
 export function githubVerified(
   data: Pick<Library, 'github' | 'cloudflare' | 'entries' | 'folders'> & PersonalRepositories,

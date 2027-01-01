@@ -1,0 +1,87 @@
+.colab-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+  gap: 10px;
+}
+.colab-metrics strong {
+  display: block;
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.colab-metrics small,
+.colab-instance small {
+  color: var(--text-secondary);
+}
+.colab-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  margin-block: 8px;
+}
+.colab-instance {
+  border-top: 1px solid var(--border-color);
+  padding-top: 10px;
+  overflow-wrap: anywhere;
+}
+.colab-instance > div {
+  flex: 1;
+  min-width: 110px;
+}
+.colab-instance time,
+.colab-badge {
+  font-variant-numeric: tabular-nums;
+}
+.colab-row select {
+  color: var(--text-primary);
+  background: var(--bg-input);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 4px;
+}
+.colab-audit {
+  overflow: auto;
+}
+.colab-audit table {
+  border-collapse: collapse;
+  text-align: left;
+  width: 100%;
+  font-size: 12px;
+}
+.colab-audit :is(th, td) {
+  padding: 8px 6px;
+  border-bottom: 1px solid var(--border-color);
+}
+.colab-script {
+  overflow-wrap: anywhere;
+  min-width: 8em;
+}
+.colab-audit th {
+  color: var(--text-secondary);
+}
+.status-bar .colab-badge {
+  border: none;
+  border-radius: 12px;
+  cursor: pointer;
+  background: #ffbe62;
+  color: #371c03;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 15px;
+}
+.hosts-card.colab-pop {
+  position: fixed;
+  bottom: calc(var(--statusbar-height) + 6px);
+  margin: 0;
+  z-index: 2000;
+  width: min(400px, 95vw);
+  box-sizing: border-box;
+  max-height: 70vh;
+  overflow: auto;
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+  box-shadow: 0 8px 28px #0004;
+  font-size: 13px;
+}

@@ -183,7 +183,7 @@ export function terminalReadModule(runtime: {
       !c.ownerExecutionId &&
       !c.scheduledTaskPolicy &&
       !c.articlePublishingPolicy &&
-      !c.workTaskPolicy &&
+      !c.affairDiscussion &&
       !c.imageResearchPolicy
     )
   }

@@ -49,6 +49,25 @@ describe('bootstrapOptionalMainServices', () => {
     expect(runtime.terminalExecutionEventUnsubscribe).toEqual(expect.any(Function))
   })
 
+  it('routes Colab host launch, activity and exit to the same optional service', async () => {
+    const runtime = createReadyRuntime()
+    const terminal = vi.fn()
+    const touch = vi.fn()
+    const tick = vi.fn()
+    runtime.colab = { terminal, touch, tick } as never
+    await bootstrapOptionalMainServices(runtime, createBootstrappers([]))
+    const [launch, input, exit] = mocks.registerTerminalIpc.mock.calls[0].slice(-3)
+    await launch('colab:ep')
+    input('colab:ep')
+    input('colab:ep', 'output')
+    exit('other-host')
+    expect(tick).not.toHaveBeenCalled()
+    exit('colab:ep')
+    expect(terminal).toHaveBeenCalledWith('colab:ep')
+    expect(touch.mock.calls).toEqual([['colab:ep'], ['colab:ep', 'output']])
+    expect(tick).toHaveBeenCalledOnce()
+  })
+
   it('cleans partial terminal state and still registers degraded IPC handlers', async () => {
     const runtime = createReadyRuntime()
     const starts: string[] = []
@@ -79,6 +98,8 @@ describe('bootstrapOptionalMainServices', () => {
       undefined,
       runtime.mainWindow?.webContents,
       undefined,
+      expect.any(Function),
+      expect.any(Function),
       expect.any(Function),
     )
   })

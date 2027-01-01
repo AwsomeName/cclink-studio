@@ -94,7 +94,10 @@ try {
     },
   })
   const readTask = () =>
-    page.evaluate(async (p) => (await window.cclinkStudio.workTask.read({ path: p })).data, path)
+    page.evaluate(
+      async (p) => (await window.cclinkStudio.cad.designStep({ kind: 'readDesign', path: p })).data,
+      path,
+    )
   const task = await readTask()
   const dir = join(
     project,

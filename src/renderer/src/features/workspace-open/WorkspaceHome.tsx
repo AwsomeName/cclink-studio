@@ -1,4 +1,5 @@
 import { PersonalAppHome } from '../personal-app/PersonalAppHome'
+import { DriveSummary } from '../cloud-storage/DriveSummary'
 import { StudioHome } from './StudioHome'
 import { CompanyWorkbench } from '../company-workspace/CompanyWorkbench'
 import { PersonalDiaryHome } from '../space-views/PersonalDiaryHome'
@@ -74,18 +75,21 @@ export function WorkspaceHome(): React.ReactElement {
       </div>
     )
   return (
-    <StudioHome
-      key={key + ':' + generation}
-      workspace={ref}
-      name={snapshot?.settings.name ?? refName}
-      settingsError={
-        ref.kind === 'local' && snapshot?.workspacePath === ref.path
-          ? snapshot.status === 'unavailable'
-            ? '无法读取项目设置，请检查配置文件。'
-            : snapshot.error
-          : undefined
-      }
-      electronics={snapshot?.settings.type === 'electronics'}
-    />
+    <div className="project-home-shell">
+      {ref.kind === 'local' && <DriveSummary key={key + ':' + generation} root={ref.path} />}
+      <StudioHome
+        key={key + ':' + generation}
+        workspace={ref}
+        name={snapshot?.settings.name ?? refName}
+        settingsError={
+          ref.kind === 'local' && snapshot?.workspacePath === ref.path
+            ? snapshot.status === 'unavailable'
+              ? '无法读取项目设置，请检查配置文件。'
+              : snapshot.error
+            : undefined
+        }
+        electronics={snapshot?.settings.type === 'electronics'}
+      />
+    </div>
   )
 }

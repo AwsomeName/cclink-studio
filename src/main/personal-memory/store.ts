@@ -147,6 +147,10 @@ export function saveNote(data: Library, draft: Draft, source: string, id?: strin
     ...draft,
     id: prior?.id ?? randomUUID(),
     version: (prior?.version ?? 0) + 1,
+    contentVersion:
+      prior && prior.text === draft.text && prior.title === draft.title
+        ? (prior.contentVersion ?? prior.version)
+        : (prior?.version ?? 0) + 1,
     source: prior?.source ?? source,
     createdAt: prior?.createdAt ?? now,
     updatedAt: now,

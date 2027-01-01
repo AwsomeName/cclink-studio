@@ -1,3 +1,5 @@
+import { colabEndpoint } from '@shared/colab-compute'
+import { confirmColabClose } from '../features/hosts/colab-view'
 import { ownsEditorDraft } from './owns-editor-draft'
 import { captureActiveWorkspaceTarget, isWorkspaceTargetCurrent } from '../stores/workspace-store'
 import { useCustomNavigation } from '../features/personal-app/custom-navigation'
@@ -23,6 +25,7 @@ import type { TabCloseReason } from '../features/tab-recovery/recently-closed-mo
 interface CloseOptions {
   /** 该 Tab 会记入“最近关闭”：保留未保存登录环境，直到记录被恢复或清空。 */
   retainDraft?: boolean
+  confirmedEndpoints?: Set<string>
 }
 
 function getEditorFileKey(tab: Tab): string {
@@ -309,8 +312,14 @@ async function chooseLocalTerminalClose(sessionId: string): Promise<'end' | 'kee
   return response === 0 ? 'end' : response === 1 ? 'keep' : 'cancel'
 }
 
-async function closeTerminalView(tab: ClosingTab): Promise<boolean> {
+const closingColab = new Set<string>()
+async function closeTerminalView(tab: ClosingTab, options: CloseOptions): Promise<boolean> {
   const terminal = tab.terminal
+  const endpoint = colabEndpoint(terminal?.runtime.hostId)
+  if (endpoint && !options.confirmedEndpoints?.has(endpoint)) {
+    if (!(await confirmColabClose(endpoint, tab.current))) return false
+    options.confirmedEndpoints?.add(endpoint)
+  }
   if (
     terminal?.runtime.location === 'remote' &&
     terminal.sessionId &&
@@ -375,9 +384,11 @@ async function closeTerminalView(tab: ClosingTab): Promise<boolean> {
   if (
     terminal?.runtime.location === 'local' &&
     terminal.sessionId &&
-    terminalHasActiveProcess(tab)
+    terminalHasActiveProcess(
+      endpoint ? (useTabStore.getState().tabs.find((t) => t.id === tab.id) ?? tab) : tab,
+    )
   ) {
-    const choice = await chooseLocalTerminalClose(terminal.sessionId)
+    const choice = endpoint ? 'end' : await chooseLocalTerminalClose(terminal.sessionId)
     if (!tab.current()) return false
     if (choice === 'cancel') return false
     if (choice === 'end') {
@@ -487,7 +498,8 @@ async function closeOneTab(tabId: string, options: CloseOptions): Promise<boolea
           item.id === tabId &&
           item.type === initial.type &&
           item.filePath === initial.filePath &&
-          item.terminal?.sessionId === initial.terminal?.sessionId,
+          item.terminal?.sessionId === initial.terminal?.sessionId &&
+          item.terminal?.runtime.hostId === initial.terminal?.runtime.hostId,
       )
   const tab: ClosingTab = {
     ...initial,
@@ -504,7 +516,15 @@ async function closeOneTab(tabId: string, options: CloseOptions): Promise<boolea
   }
 
   if (tab.type === 'terminal') {
-    return closeTerminalView(tab)
+    const endpoint = colabEndpoint(tab.terminal?.runtime.hostId)
+    if (!endpoint) return closeTerminalView(tab, options)
+    if (closingColab.has(endpoint)) return false
+    closingColab.add(endpoint)
+    try {
+      return await closeTerminalView(tab, options)
+    } finally {
+      closingColab.delete(endpoint)
+    }
   }
 
   if (tab.type === 'promotion' && tab.writing && tab.dirty) {
@@ -607,12 +627,13 @@ export async function closeTabsWithDraftPolicy(
 ): Promise<boolean> {
   const target = captureActiveWorkspaceTarget()
   const capture = captureTabsBeforeClose(tabIds, reason)
+  const confirmedEndpoints = new Set<string>()
   let completed = true
   try {
     for (const tabId of tabIds) {
       if (
         !isWorkspaceTargetCurrent(target) ||
-        !(await closeOneTab(tabId, { retainDraft: capture.entries.has(tabId) }))
+        !(await closeOneTab(tabId, { retainDraft: capture.entries.has(tabId), confirmedEndpoints }))
       ) {
         completed = false
         break

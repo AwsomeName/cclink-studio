@@ -55,11 +55,11 @@ it('opens native orders and drafts, follows project changes and isolates remote 
     const button = (selector: string) => container.querySelector<HTMLButtonElement>(selector)!
     act(() => button('[data-project-affair] button').click())
     expect(openTab).toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'work-task', filePath: path }),
+      expect.objectContaining({ type: 'project-document', filePath: path }),
     )
     act(() => button('[aria-label="交办一件新事"]').click())
     expect(openTab).toHaveBeenCalledWith(
-      expect.objectContaining({ workTaskDraft: { kind: 'affair', resources: [] } }),
+      expect.objectContaining({ affairDraft: { kind: 'affair' } }),
     )
     activity = '执行中'
     await act(async () => listeners.forEach((listener) => listener('/elsewhere')))

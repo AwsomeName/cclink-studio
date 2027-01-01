@@ -79,14 +79,12 @@ describe('AgyToolModule', () => {
     expect(
       module.isVisible({
         agentBackend: 'codex',
-        workTaskPolicy: {
-          origin: 'work-task',
+        affairDiscussion: {
+          origin: 'affair-discussion',
           taskId: 'w1',
           title: 'Short work',
           taskPath: '/proj/task.md',
           workspaceRoot: '/proj',
-          writablePaths: ['/proj/out.md'],
-          writableLabels: ['out.md'],
         },
       }),
     ).toBe(false)

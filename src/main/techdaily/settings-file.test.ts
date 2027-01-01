@@ -55,6 +55,12 @@ describe('default settings', () => {
     })
   })
 
+  it('retains DeepSeek for automatic runs before the first explicit save', async () => {
+    expect((await readTechDailySettings(root)).settings.search_provider).toBe('deepseek')
+    await writeTechDailyOptions(root, { ...options, search_provider: 'web_search' }, null)
+    expect((await readTechDailySettings(root)).settings.search_provider).toBe('web_search')
+  })
+
   it('accepts a pasted Argus queries.yaml (no Studio keys)', () => {
     const argus = `freshness_days: 3
 domains:
@@ -69,7 +75,11 @@ taste:
   preferences: |
     - 只要产品
 `
-    expect(parseTechDailySettings(argus)).toMatchObject({ enabled: true, daily_call_limit: 80 })
+    expect(parseTechDailySettings(argus)).toMatchObject({
+      search_provider: 'deepseek',
+      enabled: true,
+      daily_call_limit: 80,
+    })
   })
 
   it('reports the YAML line and schema path', () => {

@@ -63,7 +63,7 @@ export function RollupSources({
   return (
     <div className="ru-sources">
       {r.error && <p role="alert">{r.error}</p>}
-      <p>整理时只读取当前正文、生成规则和各项目汇报。</p>
+      <p>综合编写使用当前正文、生成规则、所连汇总来源的产品和项目档案、研发计划及汇报。</p>
       <div className="ru-settings">
         <section>
           <b>整理引擎（纯文本）</b>
@@ -158,7 +158,7 @@ export function RollupSources({
             {current.target && (
               <div>
                 正文定位 · {current.target}{' '}
-                <button onClick={() => jump('report/' + current.projectId)}>在正文中定位 ›</button>
+                <button onClick={() => jump(current.target!)}>在正文中定位 ›</button>
               </div>
             )}
           </article>

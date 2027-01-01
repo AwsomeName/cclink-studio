@@ -7,8 +7,8 @@ export interface BindingInput {
 }
 export type PreparedRun =
   | {
-      kind: 'work-task'
-      policy: NonNullable<ToolExecutionContext['workTaskPolicy']>
+      kind: 'affair-discussion'
+      policy: NonNullable<ToolExecutionContext['affairDiscussion']>
       contextText: string
     }
   | {

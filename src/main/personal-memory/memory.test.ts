@@ -95,6 +95,7 @@ it('scopes search and injection to a verified run, revokes on edit and never res
   expect((await store.read()).entries).toHaveLength(3)
   expect(result.prompt).toContain('周报先写结论')
   expect(result.prompt).not.toContain('仅搜索')
+  await agent.confirmSent('c', 'r')
   expect((await store.read()).uses.some((e) => e.mode === '预算省略')).toBe(true)
   expect(await agent.execute('personal_memory_search', { query: '周报' }, ctx)).toMatchObject({
     results: expect.arrayContaining([expect.objectContaining({ via: 'local' })]),
@@ -104,6 +105,7 @@ it('scopes search and injection to a verified run, revokes on edit and never res
   expect(agent.isVisible({ ...ctx, ownerExecutionId: 'bot' })).toBe(false)
   const other = await agent.prepare({ ...turn, root: 'B' }, 'c', '周报')
   expect(other.reset).toBe(true)
+  await agent.confirmReset('c')
   expect(other.prompt).not.toContain('周报')
   expect(
     await agent.execute(
@@ -119,7 +121,7 @@ it('scopes search and injection to a verified run, revokes on edit and never res
     await store.update((s) =>
       editLibrary(s, { op: 'folder', revision: s.revision, folder: { ...s.folders[0], search } }),
     )
-  expect((await agent.prepare(turn, 'c', '')).prompt).toBe('')
+  expect((await agent.prepare(turn, 'c', '')).prompt).toContain('personal_memory_search')
   agent.end('c', 'r')
   await expect(agent.execute('personal_memory_search', { query: '周报' }, ctx)).rejects.toThrow()
 })
@@ -267,17 +269,21 @@ it('uses the shared Git engine, verifies a dedicated branch, handles a lost rece
 it('only enables management for the verified fixed binding and notifies the UI after durable writes', async () => {
   const workspacePath = join(root, '记忆')
   const identity = { workspacePath, projectId: 'management' }
-  const verifyLocalIdentity = vi.fn(async () => {})
+  const registeredWorkIdentity = vi.fn(async (_path: string, owner: string) => {
+    if (owner !== 'local-owner') throw Error('unregistered')
+    return identity
+  })
   const notify = vi.fn()
   const memory = new PersonalMemory(
     file,
     {
       getFixedSpaces: () => ({ memory: identity }),
-      verifyLocalIdentity,
-      listLocalWorkspaces: () => [identity],
+      registeredWorkIdentity,
+      listLocalWorkspaces: (owner: string) => (owner === 'local-owner' ? [identity] : []),
     } as never,
     {
       gitWorkspaceService: null,
+      localIdentityService: { currentOwnerKey: 'local-owner' },
       agentBridge: { getRunStatus: () => ({ status: 'running' }) } as never,
     },
     notify,
@@ -307,11 +313,12 @@ it('only enables management for the verified fixed binding and notifies the UI a
       { revision: 1, name: '临时', search: false },
       c,
     )
-    expect(verifyLocalIdentity).toHaveBeenCalledWith(workspacePath, 'management')
+    expect(registeredWorkIdentity).toHaveBeenCalledWith(workspacePath, 'local-owner')
     expect(notify).toHaveBeenCalledOnce()
     expect(sync).toHaveBeenCalledOnce()
     const response = await memory.handle({ op: 'list' }, workspacePath, () => true)
     if (!('view' in response)) throw Error('未获取记忆库')
+    expect(response.view.workspaces).toEqual([{ id: identity.projectId, path: workspacePath }])
     expect(response.view.folders[1]).toMatchObject({
       name: '临时',
       search: false,
@@ -1409,6 +1416,7 @@ async function injected() {
     () => true,
   )
   await agent.prepare(ordinary, 'session', '')
+  await agent.confirmSent('session', 'run')
   return agent
 }
 it('preserves unavailable sessions until a confirmed revocation, then resets once', async () => {
@@ -1431,24 +1439,30 @@ it('preserves unavailable sessions until a confirmed revocation, then resets onc
   }
   good.entries[0].enabled = false
   await writeFile(file, JSON.stringify(good))
-  for (const reset of [true, false])
+  for (const [attempt, reset] of [true, true, false].entries()) {
     expect((await agent.prepare(ordinary, 'session', '')).reset).toBe(reset)
+    if (attempt === 1) await agent.confirmReset('session')
+  }
 })
 it('recomputes after a concurrent revision without resetting on edits', async () => {
   const agent = await injected()
-  const update = store.update.bind(store)
-  vi.spyOn(store, 'update').mockImplementationOnce(async (edit) => {
-    await update((s) => {
+  const read = store.read.bind(store)
+  vi.spyOn(store, 'read').mockImplementationOnce(async () => {
+    const snapshot = await read()
+    await store.update((s) => {
       saveNote(s, { ...draft(s.folders[0].id, '改写'), inject: true }, '手写', s.entries[0].id)
       s.revision++
     })
-    return update(edit)
+    return snapshot
   })
   const result = await agent.prepare(ordinary, 'session', '')
   expect(result.reset).toBe(false)
   expect(result.prompt).toContain('以下记忆已更新，旧版作废')
   expect(result.prompt?.match(/改写/g)).toHaveLength(1)
   expect(Object.values((await store.read()).sessions)[0]).toHaveLength(1)
+  agent.end('session', 'run')
+  expect((await agent.prepare(ordinary, 'session', '')).prompt).toContain('旧版作废')
+  await agent.confirmSent('session', 'run')
   expect((await agent.prepare(ordinary, 'session', '')).prompt).not.toContain('旧版作废')
 })
 it('keeps oversized revisions pending and consumes management receipts only once', async () => {
@@ -1470,8 +1484,10 @@ it('keeps oversized revisions pending and consumes management receipts only once
     () => true,
     { matches: () => true, workspaces: () => [], changed: () => {} },
   )
-  for (const reset of [true, false])
+  for (const [attempt, reset] of [true, true, false].entries()) {
     expect((await admin.prepare(ordinary, 'session', '')).reset).toBe(reset)
+    if (attempt === 1) await admin.confirmReset('session')
+  }
 })
 it.each(['disable', 'move', 'toggle', 'agent', 'workspace', 'delete'])(
   'revokes once on %s',
@@ -1499,8 +1515,10 @@ it.each(['disable', 'move', 'toggle', 'agent', 'workspace', 'delete'])(
           e.id,
         )
     })
-    for (const reset of [true, false])
+    for (const [attempt, reset] of [true, true, false].entries()) {
       expect((await agent.prepare(ordinary, 'session', '')).reset).toBe(reset)
+      if (attempt === 1) await agent.confirmReset('session')
+    }
   },
 )
 it('normalizes drafts and refreshes both folder names without changing note versions', async () => {
@@ -1524,4 +1542,28 @@ it('normalizes drafts and refreshes both folder names without changing note vers
   editLibrary(s, { op: 'folder', revision: s.revision, folder: { ...f, name: '新名称' } })
   expect(e.version).toBe(1)
   for (const t of targets) expect(remaining(s, t).send[0]?.folder).toBe('新名称')
+})
+
+it('does not resend text on inject off and cannot clear a revocation by searching again', async () => {
+  const agent = await injected()
+  await store.update((s) => saveNote(s, draft(s.folders[0].id), '手写', s.entries[0].id))
+  const next = await agent.prepare(ordinary, 'session', '')
+  expect(next.reset).toBe(false)
+  expect(next.prompt).not.toContain('周报')
+  for (const search of [false, true])
+    await store.update((s) =>
+      editLibrary(s, { op: 'folder', revision: s.revision, folder: { ...s.folders[0], search } }),
+    )
+  await agent.execute(
+    'personal_memory_search',
+    { query: '周报' },
+    {
+      conversationId: 'session',
+      agentRunId: 'run',
+      trustedWorkspace: { kind: 'local', rootPath: 'A', workspaceKey: 'A' },
+    },
+  )
+  expect((await agent.prepare(ordinary, 'session', '')).reset).toBe(true)
+  await agent.confirmReset('session')
+  expect((await agent.prepare(ordinary, 'session', '')).reset).toBe(false)
 })

@@ -79,6 +79,42 @@
   margin: 0;
 }
 
+.ws-guidance {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 9%, var(--bg-sidebar));
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.ws-guidance span {
+  flex: 1 1 240px;
+}
+.ws-tier {
+  margin-left: 6px;
+  font-size: 10.5px;
+  padding: 2px 5px;
+  border-radius: 4px;
+  color: color-mix(in srgb, var(--accent) 65%, var(--text-primary));
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.ws-tier[data-tier='免费优先'] {
+  color: color-mix(in srgb, var(--status-success, #73c991) 65%, var(--text-primary));
+}
+.ws-tier:is([data-tier='按量付费'], [data-tier='账户计费']),
+.ws-cooling {
+  color: color-mix(in srgb, var(--status-warning, #cca700) 60%, var(--text-primary));
+}
+.ws-cooling {
+  display: block;
+  font-size: 10.5px;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
 /* 搜索服务表格 */
 .ws-order,
 .ws-actions,
@@ -148,7 +184,7 @@
 
 .ws-rows table {
   width: 100%;
-  min-width: 640px;
+  min-width: 864px;
   table-layout: fixed;
   border-spacing: 0;
   border-collapse: separate;
@@ -162,11 +198,11 @@
 }
 
 .ws-name-col {
-  width: 108px;
+  width: 168px;
 }
 
 .ws-state-col {
-  width: 86px;
+  width: 122px;
 }
 
 .ws-count-col {

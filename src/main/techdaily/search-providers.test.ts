@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { deepSeekProvider, searxngProvider, searxngSearchUrl } from './search-providers'
+import { studioProvider, searxngProvider, searxngSearchUrl } from './search-providers'
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
@@ -87,10 +87,19 @@ describe('DeepSeek provider', () => {
     const search = vi.fn(async () => [
       { title: 'T', url: 'https://a.com', snippet: '', summary: 'S', date: '2026-11-24' },
     ])
-    const items = await deepSeekProvider({ search }).search('LLM release', 'en', 15)
+    const items = await studioProvider({ search }, 'deepseek', vi.fn()).search(
+      'LLM release',
+      'en',
+      15,
+    )
     expect(search).toHaveBeenCalledWith(
       { query: 'LLM release', count: 15 },
-      { source: 'techdaily', signal: undefined },
+      {
+        source: 'techdaily',
+        signal: undefined,
+        choice: { strategy: 'single', providers: ['deepseek'] },
+        consumeRequest: expect.any(Function),
+      },
     )
     expect(items[0]).toEqual({
       title: 'T',

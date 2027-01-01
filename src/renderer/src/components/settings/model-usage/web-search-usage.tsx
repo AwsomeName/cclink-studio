@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import {
+  DEFAULT_SEARCH_ORDER,
   SEARCH_IDS,
   SEARCH_NAMES,
   WEB_SEARCH_PRICE_PER_CALL_USD,
@@ -18,6 +19,7 @@ export function WebSearchUsageSection({
   onOpenSettings: () => void
 }): React.ReactElement | null {
   const { status, failed, refresh } = useWebSearchStatus()
+  const [cross, setCross] = useState(true)
   const [selected, setMonth] = useState<string>()
   const month = selected ?? status?.usage.month
   const { data, failed: historyFailed, retry } = useWebSearchUsage(status, month)
@@ -146,24 +148,70 @@ export function WebSearchUsageSection({
             )}
             {sources.length > 0 && (
               <>
-                <p className="mu-note">下表按调用来源汇总。</p>
+                <div className="mu-actions ws-usage-switch">
+                  <button type="button" aria-pressed={cross} onClick={() => setCross(true)}>
+                    交叉明细
+                  </button>
+                  <button type="button" aria-pressed={!cross} onClick={() => setCross(false)}>
+                    仅按来源汇总
+                  </button>
+                </div>
+                <p className="mu-note">
+                  来源统计按实际发出的请求计次，包含 DeepSeek 未计费的失败与空结果。
+                  {cross && '各列为搜索 / 读取次数，历史未分渠道的记录单列。'}
+                </p>
                 <div className="mu-table-wrap">
-                  <table>
+                  <table aria-label="联网搜索来源用量">
                     <thead>
                       <tr>
                         <th>来源</th>
+                        {cross && (
+                          <>
+                            {DEFAULT_SEARCH_ORDER.map((id) => (
+                              <th key={id} className={id === 'deepseek' ? 'ws-paid' : undefined}>
+                                {SEARCH_NAMES[id]}
+                                {id === 'deepseek' ? ' · 按量付费' : ''}
+                              </th>
+                            ))}
+                            <th>历史未分渠道</th>
+                          </>
+                        )}
                         <th>搜索</th>
                         <th>读取</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {sources.map(([source, row]) => (
-                        <tr key={source}>
-                          <td>{WEB_SEARCH_SOURCE_LABELS[source] ?? source}</td>
-                          <td>{row.search}</td>
-                          <td>{row.fetch}</td>
-                        </tr>
-                      ))}
+                      {sources.map(([source, row]) => {
+                        const pairs = usage.bySourceAndProvider?.[source]
+                        const unknown = (kind: 'search' | 'fetch') =>
+                          Math.max(
+                            0,
+                            row[kind] -
+                              SEARCH_IDS.reduce((sum, id) => sum + (pairs?.[id]?.[kind] ?? 0), 0),
+                          )
+                        return (
+                          <tr key={source}>
+                            <td>{WEB_SEARCH_SOURCE_LABELS[source] ?? source}</td>
+                            {cross && (
+                              <>
+                                {DEFAULT_SEARCH_ORDER.map((id) => (
+                                  <td
+                                    key={id}
+                                    className={id === 'deepseek' ? 'ws-paid' : undefined}
+                                  >
+                                    {pairs?.[id] ? `${pairs[id].search} / ${pairs[id].fetch}` : '—'}
+                                  </td>
+                                ))}
+                                <td>
+                                  {unknown('search')} / {unknown('fetch')}
+                                </td>
+                              </>
+                            )}
+                            <td>{row.search}</td>
+                            <td>{row.fetch}</td>
+                          </tr>
+                        )
+                      })}
                     </tbody>
                   </table>
                 </div>

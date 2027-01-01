@@ -1,7 +1,9 @@
+import { ProjectHistoryNotice } from '../../features/writing/WritingSidebar'
 import { WritingEntry, WritingSession } from '../../features/writing/WritingSession'
 import { CompanyProductPage } from '../../features/company-workspace/CompanyProduct'
 import { CodexHostAgentPanel } from '../../features/codexhost-workspace/CodexHostAgentPanel'
 import { backendPlatforms } from '@shared/backend-hosting'
+import { CloudStoragePage } from '../../features/cloud-storage/CloudStoragePage'
 import { CloudPage } from '../../features/cloud-services/CloudPage'
 import { closeTabWithDraftPolicy } from '../../utils/close-tab'
 import { openLocalFile } from '../../features/local-browse/open-local-path'
@@ -16,7 +18,9 @@ import { StudioHome } from '../../features/workspace-open/StudioHome'
 import { ProjectProgressView } from '../../features/workspace-open/ProjectProgressView'
 import { RemoteDesktopPageBar } from '../../features/remote-desktop/desktop-controls'
 import { CapabilityMain } from '../../features/custom-capability/CapabilityMain'
-import { WorkTaskView } from '../../features/work-task/WorkTaskView'
+import { DesignView } from '../../features/cad/product-design/DesignView'
+import { BoardView } from '../../features/hardware/BoardView'
+import { ProjectDocumentView } from '../../features/history/ProjectDocumentView'
 import { CompanyWorkbench } from '../../features/company-workspace/CompanyWorkbench'
 import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
 import { AddBackend } from '../../features/hosting/AddBackend'
@@ -191,6 +195,9 @@ export function WorkbenchContent({
       data-workbench-content-tab={activeTab?.id}
       ref={contentRef}
     >
+      {activeWorkspaceRef.kind === 'local' && !spacePath && (
+        <ProjectHistoryNotice root={activeWorkspaceRef.path} key={activeWorkspaceRef.path} />
+      )}
       <ErrorBoundary
         fallback={(error, retry) => (
           <PanelErrorFallback error={error} retry={retry} title="Tab 内容" />
@@ -370,6 +377,16 @@ export function WorkbenchContent({
                 <WorkspaceSettingsForm />
               </main>
             )}
+            {activeTab.type === 'cloud-storage' &&
+              activeWorkspaceRef.kind === 'local' &&
+              activeTab.workspaceRef?.kind === 'local' &&
+              activeTab.workspaceRef.path === activeWorkspaceRef.path && (
+                <CloudStoragePage
+                  key={activeTab.id + ':' + workspaceGeneration}
+                  root={activeWorkspaceRef.path}
+                  tab={activeTab}
+                />
+              )}
             {activeTab.type === 'app-development' &&
               activeWorkspaceRef.kind === 'local' &&
               activeTab.workspaceRef?.kind === 'local' &&
@@ -501,7 +518,29 @@ export function WorkbenchContent({
             {activeTab.type === 'custom-capability' && activeWorkspaceRef.kind !== 'global' && (
               <CapabilityMain key={activeTab.id} tab={activeTab} />
             )}
-            {activeTab.type === 'work-task' && <WorkTaskView key={activeTab.id} tab={activeTab} />}
+            {activeTab.type === 'product-design' &&
+              activeTab.workspaceRef?.kind === 'local' &&
+              activeTab.filePath && (
+                <DesignView
+                  key={activeTab.id}
+                  tab={activeTab}
+                  root={activeTab.workspaceRef.path}
+                  dir={activeTab.filePath}
+                />
+              )}
+            {activeTab.type === 'production-board' &&
+              activeTab.workspaceRef?.kind === 'local' &&
+              activeTab.filePath && (
+                <BoardView
+                  key={activeTab.id}
+                  tab={activeTab}
+                  root={activeTab.workspaceRef.path}
+                  dir={activeTab.filePath}
+                />
+              )}
+            {activeTab.type === 'project-document' && (
+              <ProjectDocumentView key={activeTab.id} tab={activeTab} />
+            )}
             {activeTab.type === 'part' && (
               <PartView
                 key={activeTab.id}

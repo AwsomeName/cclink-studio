@@ -1,3 +1,6 @@
+import { driveServer } from '../cloud-storage/transfer.test-support'
+import { fixture as driveFixture } from '../cloud-storage/fixture.test-support'
+import { cloudStorageModule } from '../mcp/modules/cloud-storage'
 import { HardwareToolModule } from '../mcp/modules/hardware'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -162,6 +165,43 @@ describe.each([
         rpc('tools/call', { name, arguments: args }),
     }
   }
+  it('issues Drive reads to a managed worker and rechecks strict on retry', async () => {
+    const f = await driveFixture()
+    try {
+      const server = driveServer()
+      host.registerModule(cloudStorageModule(() => f.service))
+      const worker = await turn('full')
+      expect(await worker.list()).toContain('drive_list')
+      expect((await worker.call('drive_list', {})).content[0].text).toContain('clip')
+      await writeFile(join(root, 'out.mp4'), 'bot')
+      const transport = await worker.call('drive_upload', {
+        filePath: 'out.mp4',
+        folderId: 'external',
+        requestId: randomUUID(),
+      })
+      expect(transport.isError, transport.content[0].text).not.toBe(true)
+      const { taskId } = JSON.parse(transport.content[0].text)
+      await vi.waitFor(() => expect(f.service.queue.lookup(taskId).state).toBe('done'))
+      expect([...server.data.values()][0].toString()).toBe('bot')
+      const fileId = f.service.queue.lookup(taskId).fileId
+      const result = await worker.call('drive_download', {
+        fileId,
+        destination: 'weights',
+        requestId: randomUUID(),
+      })
+      expect(result.isError, result.content[0].text).not.toBe(true)
+      const download = JSON.parse(result.content[0].text)
+      await vi.waitFor(() => expect(f.service.queue.lookup(download.taskId).state).toBe('done'))
+      expect(await readFile(join(root, 'weights', 'out.mp4'), 'utf8')).toBe('bot')
+      expect(prompt).not.toHaveBeenCalled()
+      const retry = await turn('strict')
+      expect((await retry.call('drive_status', {})).isError).toBe(true)
+      expect(prompt).toHaveBeenCalledOnce()
+    } finally {
+      vi.unstubAllGlobals()
+      await f.close()
+    }
+  })
   it('full lists and executes reads, writes and a local command', async () => {
     const { call, list } = await turn('full')
     expect(await list()).toEqual(['editor_read', 'editor_write', 'owner_command'])

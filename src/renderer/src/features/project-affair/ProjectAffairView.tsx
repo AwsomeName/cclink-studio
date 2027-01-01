@@ -6,14 +6,12 @@ import type { ProjectAffairSnapshot } from '@shared/project-affair/project-affai
 import { useTabStore, useWorkspaceStore, useUIStore } from '../../stores'
 import type { Tab } from '../../types'
 import { captureWorkbenchIntent } from '../../utils/workbench-intent'
-import { openWorkTaskTab, showWorkTaskConversation } from '../task-tabs/task-actions'
+import { openProjectDocument, showAffairDiscussion } from '../task-tabs/task-actions'
 import './project-affair.css'
 
-type Draft = NonNullable<Tab['workTaskDraft']>['affair']
+type Draft = NonNullable<Tab['affairDraft']>['affair']
 function draftFor(tab: Tab, affair: Draft) {
-  useTabStore
-    .getState()
-    .setWorkTaskDraft(tab.id, affair ? { resources: [], kind: 'affair', affair } : undefined)
+  useTabStore.getState().setAffairDraft(tab.id, affair ? { kind: 'affair', affair } : undefined)
 }
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
@@ -24,7 +22,7 @@ export function NewProjectAffairForm({
   tab: Tab
   abilityOptions: (disabled: boolean) => React.ReactNode
 }) {
-  const draft = tab.workTaskDraft?.affair
+  const draft = tab.affairDraft?.affair
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const ref = useWorkspaceStore((s) => s.activeWorkspaceRef)
@@ -44,7 +42,7 @@ export function NewProjectAffairForm({
       if (!intent.workspaceCurrent()) return
       const active = intent.current()
       useTabStore.getState().closeTab(tab.id)
-      if (active) openWorkTaskTab(result.data.path, result.data.title)
+      if (active) openProjectDocument(result.data.path, result.data.title)
     } catch (e) {
       setError(message(e))
     } finally {
@@ -53,7 +51,7 @@ export function NewProjectAffairForm({
   }
   return (
     <form
-      className="work-task-form"
+      className="history-form"
       onSubmit={(e) => {
         e.preventDefault()
         void create()
@@ -64,7 +62,7 @@ export function NewProjectAffairForm({
       <p className="muted">
         保存在当前项目的「交办」目录。创建后可在右栏讨论方案。要推进调研，请将原文放入该交办的「证据」目录并确认方案。
       </p>
-      <label className="work-task-field">
+      <label className="history-field">
         <span>标题</span>
         <input
           required
@@ -74,7 +72,7 @@ export function NewProjectAffairForm({
           placeholder="例如，镜片透过率对比"
         />
       </label>
-      <label className="work-task-field">
+      <label className="history-field">
         <span>要做什么</span>
         <textarea
           required
@@ -85,7 +83,7 @@ export function NewProjectAffairForm({
           placeholder="写下目标、资料来源和期望的产出"
         />
       </label>
-      <label className="work-task-field">
+      <label className="history-field">
         <span>验收清单（每行一项）</span>
         <textarea
           rows={4}
@@ -95,7 +93,7 @@ export function NewProjectAffairForm({
           placeholder="可以稍后在方案里补充"
         />
       </label>
-      <label className="work-task-field">
+      <label className="history-field">
         <span>隔离改代码 · 允许修改的文件（调研请留空）</span>
         <textarea
           rows={2}
@@ -107,11 +105,11 @@ export function NewProjectAffairForm({
         <small>基于 HEAD 检出，运行 package.json 的 typecheck 和 test。审阅后由你确认合入。</small>
       </label>
       {error && (
-        <p role="alert" className="work-task-error">
+        <p role="alert" className="history-error">
           {error}
         </p>
       )}
-      <div className="work-task-form-actions">
+      <div className="history-form-actions">
         <button
           className="primary"
           disabled={busy || ref.kind !== 'local' || !draft?.title?.trim() || !draft.goal?.trim()}
@@ -132,7 +130,7 @@ export function ProjectAffairView({ tab, path }: { tab: Tab; path: string }) {
   const ref = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const root = ref.kind === 'local' ? ref.path : null
   const generation = useRef(0)
-  const draft = tab.workTaskDraft?.affair?.plan
+  const draft = tab.affairDraft?.affair?.plan
   const conflict = !!draft && !!task && (draft.id !== task.id || draft.hash !== task.hash)
   const refresh = async () => {
     const id = ++generation.current
@@ -149,7 +147,7 @@ export function ProjectAffairView({ tab, path }: { tab: Tab; path: string }) {
   }
   const discuss = async (title: string) => {
     try {
-      await showWorkTaskConversation(path, title, {
+      await showAffairDiscussion(path, title, {
         create: true,
         current: () => useTabStore.getState().activeTabId === tab.id,
       })
@@ -186,7 +184,7 @@ export function ProjectAffairView({ tab, path }: { tab: Tab; path: string }) {
       if (result.data.plan !== draft.text || result.data.id !== draft.id)
         throw Error('保存期间文件再次变化，请核对')
       if (
-        useTabStore.getState().tabs.find((t) => t.id === tab.id)?.workTaskDraft?.affair?.plan ===
+        useTabStore.getState().tabs.find((t) => t.id === tab.id)?.affairDraft?.affair?.plan ===
         draft
       )
         draftFor(tab, undefined)
@@ -218,7 +216,7 @@ export function ProjectAffairView({ tab, path }: { tab: Tab; path: string }) {
         </button>
       </header>
       {error && (
-        <p role="alert" className="work-task-error">
+        <p role="alert" className="history-error">
           {error}
         </p>
       )}

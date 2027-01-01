@@ -8,7 +8,7 @@ export const assemblyInstance = z.strictObject({
   adopted: z
     .strictObject({
       name: z.string().min(1).max(512),
-      version: z.number().int().min(2).max(999998),
+      version: z.number().int().min(1).max(999998),
     })
     .optional(),
   solid: z.number().int().min(0).max(31),

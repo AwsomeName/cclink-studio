@@ -5,22 +5,20 @@ export function projectAffairDiscussion(
   taskId: string,
   root: string,
   directoryIdentity: string,
-): Extract<PreparedRun, { kind: 'work-task' }> {
+): Extract<PreparedRun, { kind: 'affair-discussion' }> {
   // Discussion is not an execution receipt. Read the saved plan afresh on every turn;
   // neither a model response nor editing a checkbox can complete the affair.
 
   if (snapshot.id !== taskId) throw Error('交办已被替换，请重新打开')
   return {
-    kind: 'work-task',
+    kind: 'affair-discussion',
     policy: {
-      origin: 'work-task',
+      origin: 'affair-discussion',
       taskId,
       title: snapshot.title,
       taskPath: snapshot.path,
       workspaceRoot: root,
       directoryIdentity,
-      writablePaths: [],
-      writableLabels: [],
     },
     contextText: [
       '当前为交办方案讨论。根据用户本轮消息回答，只讨论和建议，不执行、写入或对外操作。',

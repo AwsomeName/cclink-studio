@@ -215,7 +215,7 @@ export class CadScriptService {
   }
 
   /**
-   * 零件修改短工作（W4, ADR 0035）: replaces the part's files in its own directory. Git keeps the
+   * 结构设计: replaces the part's files in its own directory. Git keeps the
    * old shape, so no version folder is created. New files are staged next to the old ones first;
    * the old ones are replaced only after everything was built and the sources are unchanged.
    */
@@ -351,7 +351,7 @@ export class CadScriptService {
         measurements: revision.measurements,
         base: revision.base,
         logs: result.logs,
-        note: '零件目录已原地更新，旧外形在 Git 里。尺寸由 OpenCascade 从实体实测；请用户在短工作上方对比新旧外形后确认。',
+        note: '零件目录已原地更新，请保留原件和既有版本。尺寸由 OpenCascade 从实体实测；请用户在结构设计中核验几何后再采纳。',
       }
     } catch (error) {
       if (swapping)

@@ -176,7 +176,7 @@ interface PickerCapability {
   remainingUses: number
 }
 
-type FileAccessIntent = 'read' | 'write' | 'workspace-browse'
+type FileAccessIntent = 'read' | 'write' | 'workspace-browse' | 'local-open'
 
 /**
  * 文件系统操作服务
@@ -501,6 +501,13 @@ export class FileService {
     }
     if (trustedRoot && !pickerCapability && !fullAccess) {
       const canonicalRoot = await realpath(trustedRoot)
+      // ADR 0082: opening one ordinary file uses the same checked physical path as Finder.
+      // Never return the mutable alias or grant access to its parent for reads or writes.
+      if (intent === 'local-open' && checked && !isPathWithin(canonicalRoot, checked)) {
+        if (!(await lstat(resolved)).isFile())
+          throw Error('请选择普通文件，不能直接打开指向项目外的文件链接或目录')
+        return checked
+      }
       if (
         !isPathWithin(canonicalRoot, canonical) &&
         !(await this.hasLinkedDirectoryAccess(trustedRoot, resolved, canonical))
@@ -530,9 +537,9 @@ export class FileService {
     return (await this.localFileIdentity(path)).path
   }
 
-  private async localFileIdentity(path: string) {
+  private async localFileIdentity(path: string, intent: 'read' | 'local-open' = 'read') {
     if (!isAbsolute(path)) throw Error('请提供本机绝对路径')
-    const canonical = await this.validatePath(path, 'read', true)
+    const canonical = await this.validatePath(path, intent, true)
     const info = await stat(canonical)
     if (!info.isFile()) {
       if (isMacPackagePath(canonical)) throw Error(packageOpenError)
@@ -545,7 +552,10 @@ export class FileService {
     const rendererId = this.accessContexts.getStore()?.rendererId
     if (rendererId === undefined) throw Error('仅工作台可打开本机文件')
     try {
-      const { path, size } = await this.localFileIdentity(requested)
+      const { path, size } = await this.localFileIdentity(
+        requested,
+        mode === 'attachment' ? 'read' : 'local-open',
+      )
       const workspacePath = this.findKnownWorkspaceRoot(rendererId, path, true)
       if (mode === 'identity') return { path, size, workspacePath }
       if (
@@ -823,7 +833,7 @@ export class FileService {
           return intent === 'workspace-browse' && isPathWithin(capability.path, targetPath)
         }
         if (capability.path !== targetPath) return false
-        return capability.kind === 'file-write' || intent === 'read'
+        return capability.kind === 'file-write' || intent === 'read' || intent === 'local-open'
       }) ?? null
     )
   }
@@ -858,6 +868,11 @@ export class FileService {
     return new TextDecoder('utf-8', { fatal: true }).decode(buffer)
   }
 
+  async assertReadableDirectory(path: string) {
+    const safe = await this.validatePath(path, 'read')
+    if (!(await lstat(safe)).isDirectory()) throw Error('目标不是目录')
+    return safe
+  }
   async assertReadableFile(filePath: string): Promise<string> {
     const safe = await this.validatePath(filePath, 'read')
     const before = await stat(safe)
@@ -2219,7 +2234,25 @@ export class FileService {
     return { trashedPaths, failedPaths }
   }
 
-  async trashPath(input: { workspacePath: string; targetPath: string }) {
+  async trashPath(
+    input: { workspacePath: string; targetPath: string },
+    claimMachineTarget?: () => void,
+  ) {
+    // Only main-process callers can supply a function. Renderer calls keep the workspace boundary.
+    if (claimMachineTarget) {
+      const targetPath = input.targetPath
+      if (
+        !this.assertMachineBrowsable ||
+        (await this.assertMachineBrowsable(targetPath)) !== targetPath ||
+        targetPath === parse(targetPath).root ||
+        targetPath === resolve(input.workspacePath)
+      )
+        throw Error('本机目标不安全或路径已变化')
+      await assertAgentTarget(targetPath, true)
+      claimMachineTarget()
+      await shell.trashItem(targetPath)
+      return { trashedPath: targetPath }
+    }
     const { targetPath } = await this.validateWorkspaceTarget(
       input.workspacePath,
       input.targetPath,

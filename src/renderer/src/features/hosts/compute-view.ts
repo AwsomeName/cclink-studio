@@ -1,0 +1,60 @@
+import { create } from 'zustand'
+
+/** Main owns polling, persistence and task recovery. Ignore reads that predate a newer response. */
+export function createComputeView<Input extends { action: string }, Snapshot>(
+  service: string,
+  api: () =>
+    | {
+        request(
+          input: Input,
+        ): Promise<
+          { ok: true; snapshot: Snapshot } | { ok: false; snapshot: Snapshot; error: string }
+        >
+      }
+    | undefined,
+) {
+  const useView = create<{ snapshot?: Snapshot; unavailable?: string }>(() => ({}))
+  let sequence = 0
+  let applied = 0
+  let lastAction = 0
+  async function request(input: Input) {
+    const id = ++sequence
+    // Notifications can race the action that produced them. Its final reply supersedes
+    // intermediate reads, while a target change invalidates both kinds of requests.
+    function accept() {
+      if (input.action === 'snapshot') {
+        if (id <= applied) return false
+        applied = id
+      } else {
+        if (id <= lastAction) return false
+        lastAction = id
+        applied = sequence
+      }
+      return true
+    }
+    try {
+      const client = api()
+      if (!client) throw Error(service + ' 服务不可用')
+      const result = await client.request(input)
+      if (accept()) {
+        useView.setState({ snapshot: result.snapshot, unavailable: undefined })
+      }
+      return result
+    } catch (error) {
+      if (accept()) {
+        useView.setState({ unavailable: error instanceof Error ? error.message : String(error) })
+      }
+      throw error
+    }
+  }
+  async function run(input: Input) {
+    const result = await request(input)
+    if (!result.ok) throw Error(result.error)
+    return result.snapshot
+  }
+  function clear() {
+    lastAction = applied = ++sequence
+    useView.setState({ snapshot: undefined, unavailable: undefined })
+  }
+  return { useView, request, run, clear }
+}

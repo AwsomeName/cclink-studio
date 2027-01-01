@@ -336,7 +336,6 @@ export function SettingsPage({
   const remoteHostsSyncRev = fileSyncCounters['remote-and-hosts.json'] ?? 0
   const dataCloudSyncRev = fileSyncCounters['data-and-cloud.json'] ?? 0
   const modelsSyncRev = fileSyncCounters['models-and-providers.json'] ?? 0
-  const webSearchSyncRev = fileSyncCounters['web-search.json'] ?? 0
   const loading = useSettingsStore((state) => state.loading)
   const error = useSettingsStore((state) => state.error)
   const loadSettings = useSettingsStore((state) => state.loadSettings)
@@ -457,11 +456,10 @@ export function SettingsPage({
     if (mcpSyncRev > 0) void refreshMcp().catch(() => undefined)
   }, [mcpSyncRev])
 
-  const providerFileRevision = modelsSyncRev + webSearchSyncRev
   useEffect(() => {
-    if (providerFileRevision === 0 || connectionDirty || connectionsBusy) return
-    setProviderSyncRev(providerFileRevision)
-  }, [providerFileRevision, connectionDirty, connectionsBusy])
+    if (modelsSyncRev === 0 || connectionDirty || connectionsBusy) return
+    setProviderSyncRev(modelsSyncRev)
+  }, [modelsSyncRev, connectionDirty, connectionsBusy])
 
   const connectionsFileRevision = modelsSyncRev + dataCloudSyncRev
   useEffect(() => {

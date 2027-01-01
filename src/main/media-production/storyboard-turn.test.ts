@@ -85,3 +85,31 @@ it('does not render if an empty cue list is made explicit on an unchanged clip',
   await turns.finish('unchanged')
   expect(start).not.toHaveBeenCalled()
 })
+
+it('excludes a manual subtitle edit between two Agent saves from the Agent comparison', async () => {
+  const start = vi.fn(async (_p: MediaProject, _review: unknown) => {})
+  const turns = new StoryTurns(start)
+  const before = version(1)
+  const a = structuredClone(before)
+  a.scenes[0].narration = '新旁白'
+  const b = structuredClone(a)
+  b.scenes[0].subtitle = '手动输入'
+  const c = structuredClone(b)
+  c.scenes[0].visualDescription = '新画面'
+  turns.begin(id, 'mixed')
+  turns.saved(before, a, id)
+  turns.saved(a, b)
+  turns.saved(b, c, id)
+  await turns.finish('mixed')
+  expect(start).toHaveBeenCalledTimes(1)
+  expect(start.mock.calls[0][0]).toBe(c)
+  expect(start.mock.calls[0][1]).toMatchObject({
+    manual: true,
+    changes: [
+      {
+        sceneId: 's',
+        parts: [expect.stringContaining('新旁白'), expect.stringContaining('新画面')],
+      },
+    ],
+  })
+})

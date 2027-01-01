@@ -1,17 +1,15 @@
+import { ProductDesignService } from '../cad/product-design/product-design-service'
 import { registerProductDesignIpc } from '../cad/product-design/product-design-ipc'
 import { registerProjectAffairIpc } from '../project-affair/project-affair-ipc'
-import { listShortWork, projectCatalog } from '../work-task/project-catalog'
 import type { ProjectAffairHarness } from '../project-affair/project-affair-harness'
 import type { FileService } from '../fs/file-service'
-import type { GitWorkspaceService } from '../git/git-workspace-service'
 import { type TrustedRendererGuard } from '../ipc/trusted-renderer-guard'
-import type { PublishingTaskFollower } from '../work-task/publishing-task-follower'
-import type { WorkTaskService } from '../work-task/work-task-service'
-import type { WorkTaskAgentBinding } from '../work-task/work-task-agent-binding'
+import type { HistoryReader } from '../history/history-reader'
+import type { ProjectAffairBinding } from '../project-affair/project-affair-binding'
 
-import { notifyWorkTask, registerWorkTaskIpc } from '../work-task/work-task-ipc'
-import type { WorkTaskResult } from '../../shared/ipc/work-task'
-async function run<T>(operation: () => Promise<T>): Promise<WorkTaskResult<T>> {
+import { notifyHistory, registerHistoryIpc } from '../history/history-ipc'
+import type { HistoryResult } from '../../shared/ipc/history'
+async function run<T>(operation: () => Promise<T>): Promise<HistoryResult<T>> {
   try {
     return { success: true, data: await operation() }
   } catch (error) {
@@ -23,32 +21,27 @@ export function registerTaskIpc(options: {
   affairs: ProjectAffairHarness
   notifyAffair: (root: string) => void
   notify?: (root: string) => void
-  service: WorkTaskService
+  service: HistoryReader
   fileService: FileService
-  git: () => GitWorkspaceService | null
-  binding: WorkTaskAgentBinding
-  publishing: PublishingTaskFollower
+  binding: ProjectAffairBinding
+  getAffair: (id: string) => import('../../shared/web-affairs/web-affair-types').WebAffair | null
   getMainWindow: () => Electron.BrowserWindow | null
   guard: TrustedRendererGuard
 }): () => Promise<void> {
   let stopped = false
-  const { service, fileService, guard, binding } = options
+  const { fileService, guard, binding } = options
   const notify = (root: string): void => {
     if (stopped) return
     if (options.notify) options.notify(root)
-    else notifyWorkTask(options.getMainWindow(), root)
+    else notifyHistory(options.getMainWindow(), root)
   }
   const affairs = options.affairs
-  const reconcile = async (path: string, root: string) => {
-    const snapshot = await service.read(path, root)
-    return binding.reconcile(snapshot, root)
-  }
   const inWorkspace = <T>(
     event: Electron.IpcMainInvokeEvent,
     operation: (root: string) => Promise<T>,
     changes = true,
     onChange = notify,
-  ): Promise<WorkTaskResult<T>> =>
+  ): Promise<HistoryResult<T>> =>
     run(() =>
       fileService.withAccess({ rendererId: event.sender.id }, async () => {
         if (stopped) throw Error('能力服务已停止')
@@ -71,26 +64,13 @@ export function registerTaskIpc(options: {
     affairs,
     files: binding.affairFiles,
     binding,
-    catalog: (root, native, warn) =>
-      projectCatalog(
-        fileService,
-        root,
-        native,
-        (paths) => listShortWork(service, root, reconcile, warn, paths),
-        warn,
-      ),
   })
 
-  registerProductDesignIpc(guard, fileService, service, inWorkspace)
-  registerWorkTaskIpc({ ...options, inWorkspace, reconcile })
-  // Subscribe only after every handler registered, so registration failures leave no listeners.
-  const offBinding = binding.onChanged(notify)
+  registerProductDesignIpc(guard, fileService, new ProductDesignService(fileService), inWorkspace)
+  registerHistoryIpc({ ...options, inWorkspace })
   let stopping: Promise<void> | undefined
   return () => {
-    if (stopping) return stopping
     stopped = true
-    offBinding()
-    stopping = Promise.all([affairs.stop(), options.publishing.stop()]).then(() => {})
-    return stopping
+    return (stopping ??= affairs.stop())
   }
 }

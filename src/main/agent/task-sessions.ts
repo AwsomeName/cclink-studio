@@ -2,7 +2,10 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { isProjectAffairPath } from '../../shared/project-affair/project-affair'
-import { workTaskKey } from '../agent-core/tools/work-task-write-policy'
+import { resolve } from 'node:path'
+export function sessionKey(root: string, path: string, id: string) {
+  return JSON.stringify([resolve(root), resolve(path), id])
+}
 
 export interface SessionEntry {
   directoryIdentity?: string
@@ -23,7 +26,7 @@ export interface SessionFile {
   tasks: Record<string, SessionEntry>
 }
 
-async function readSessions(file: string, backup = false): Promise<SessionFile> {
+async function readSessions(file: string): Promise<SessionFile> {
   const raw = await readFile(file, 'utf8').catch((error) => {
     if (error.code === 'ENOENT') return null
     throw error
@@ -53,7 +56,7 @@ async function readSessions(file: string, backup = false): Promise<SessionFile> 
       (item.current && !item.conversationIds.includes(item.current))
     )
       throw Error('能力任务索引归属异常')
-    const scoped = workTaskKey(item.root, item.taskPath, id)
+    const scoped = sessionKey(item.root, item.taskPath, id)
     if (
       parsed.version === 2 &&
       (key !== scoped ||
@@ -69,12 +72,6 @@ async function readSessions(file: string, backup = false): Promise<SessionFile> 
       taskId: id,
       baseline: parsed.version === 1 ? id : item.baseline,
     }
-  }
-  if (parsed.version === 1 && backup) {
-    // Keep the exact v1 file. Only that recorded root/path may claim its legacy baseline.
-    await writeFile(file + '.v1.bak', raw, { flag: 'wx', mode: 0o600 }).catch(async (error) => {
-      if (error.code !== 'EEXIST' || (await readFile(file + '.v1.bak', 'utf8')) !== raw) throw error
-    })
   }
   if (parsed.imported === true) data.imported = true
   return data
@@ -98,7 +95,6 @@ function owners(data: SessionFile, id: string) {
 // Keep one queue for both indexes so competing binds cannot claim the same conversation.
 export class TaskSessions {
   private writing: Promise<void> = Promise.resolve()
-  private readonly legacyRows: SessionFile['tasks'] = {}
   private work?: SessionFile
   private affairs?: SessionFile
   private readonly affairPath: string
@@ -140,11 +136,10 @@ export class TaskSessions {
 
   private async loadWork() {
     if (this.work) return this.work
-    const data = await readSessions(this.workPath, true)
+    const data = await readSessions(this.workPath)
     // Legacy entries are input to migration only. They must never claim a conversation again.
     for (const [key, entry] of Object.entries(data.tasks))
       if (isProjectAffairPath(entry.taskPath)) {
-        this.legacyRows[key] = entry
         delete data.tasks[key]
       }
     this.work = data
@@ -175,11 +170,9 @@ export class TaskSessions {
         next,
         async (id) => owners(useAffairs ? await this.loadWork() : affairs, id).length > 0,
       )
-      if (JSON.stringify(original) !== JSON.stringify(next)) {
-        if (useAffairs) await save(this.affairPath, next)
-        else await save(this.workPath, { ...next, tasks: { ...this.legacyRows, ...next.tasks } })
-        if (useAffairs) this.affairs = next.imported ? next : undefined
-        else this.work = next
+      if (useAffairs && JSON.stringify(original) !== JSON.stringify(next)) {
+        await save(this.affairPath, next)
+        this.affairs = next.imported ? next : undefined
       }
       return value
     })

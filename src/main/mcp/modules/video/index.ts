@@ -22,9 +22,8 @@ import type {
 } from '../../../agent-core/tools/types'
 
 /**
- * AI 视频短工作（W5b, ADR 0035）: the Agent changes a video project's storyboard only through this
+ * 视频创作: the Agent changes a video project's storyboard only through this
  * tool, so every change goes through MediaProjectService (revision check, asset copy into 素材/).
- * In a short work the write policy limits `projectDir` to the task's writable project folder.
  */
 export const VIDEO_UPDATE_STORYBOARD_TOOL = 'video_update_storyboard'
 

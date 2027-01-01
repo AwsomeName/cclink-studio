@@ -79,8 +79,8 @@ describe('SearchProviderTable', () => {
     await renderTable()
     expect(host.querySelector('.ws-months')).toBeNull()
     const cells = Array.from(host.querySelectorAll('tbody td.ws-num'))
-    expect(cells.map((c) => c.textContent)).toEqual(['3,010', '—', '—', '—', '—'])
-    expect(cells[0].getAttribute('title')).toContain('搜索 3,000 次 · 读取 10 次')
+    expect(cells.map((c) => c.textContent)).toEqual(['—', '—', '—', '—', '3,010'])
+    expect(cells[4].getAttribute('title')).toContain('搜索 3,000 次 · 读取 10 次')
 
     const footer = () => host.querySelector('tfoot')!.textContent
     expect(footer()).toContain('剩 1,990 次')
@@ -156,6 +156,8 @@ describe('WebSearchConnectionForm', () => {
     // 1. 置顶告警条与“调高上限”快捷聚焦
     expect(host.querySelector('.ws-top-alert')?.textContent).toContain('本月已达 3000 次上限')
     expect(host.textContent).not.toContain('问 Agent')
+    expect(host.textContent).toContain('0 家可用')
+    expect(host.querySelector('.ws-route-preview')?.textContent).toContain('暂停调用')
 
     const jumpBtn = Array.from(host.querySelectorAll('button')).find(
       (b) => b.textContent?.trim() === '调高上限',
@@ -226,7 +228,9 @@ describe('WebSearchConnectionForm', () => {
       '仅用服务「Tavily」尚未验证或已停用',
     )
 
-    const pop = host.querySelector('.ws-pop') as HTMLDivElement & { hidePopover?: () => void }
+    const pop = host.querySelector(
+      '[aria-label="DeepSeek 更多操作"] + .ws-pop',
+    ) as HTMLDivElement & { hidePopover?: () => void }
     const hideSpy = vi.fn()
     pop.hidePopover = hideSpy
     const unlinkBtn = Array.from(pop.querySelectorAll<HTMLButtonElement>('button')).find(
@@ -321,7 +325,7 @@ describe('WebSearchConnectionForm', () => {
     expect(onDirtyChange).not.toHaveBeenCalledWith(true)
 
     // Popover 原生 toggle closed 事件触发 onAccountMenuClose
-    const pop = host.querySelector('.ws-pop')!
+    const pop = host.querySelector('[aria-label="DeepSeek 更多操作"] + .ws-pop')!
     const toggleEv = new Event('toggle')
     Object.defineProperty(toggleEv, 'newState', { value: 'closed' })
     await act(async () => {
@@ -329,4 +333,66 @@ describe('WebSearchConnectionForm', () => {
     })
     expect(onAccountMenuClose).toHaveBeenCalledTimes(1)
   })
+})
+
+it('keeps free ordering as a draft and avoids replacing a You.com key without confirmation', async () => {
+  const snapshot: WebSearchStatus = {
+    ...baseStatus,
+    state: 'ready',
+    enabled: true,
+    policy: { ...DEFAULT_POLICY, order: [...SEARCH_IDS], single: 'deepseek' },
+    providers: baseStatus.providers.map((r) => ({
+      ...r,
+      enabled: true,
+      configured: true,
+      verifiedAt: 'ok',
+      cooldown: r.id === 'exa' ? { status: 429, until: Date.now() + 60000 } : undefined,
+    })),
+  }
+  await act(async () =>
+    root.render(
+      <WebSearchConnectionForm
+        status={snapshot}
+        accountPicker={null}
+        accountActions={null}
+        searchFailed={false}
+        managed
+        onChanged={noop}
+        onBusyChange={noop}
+        onDirtyChange={noop}
+      />,
+    ),
+  )
+  const button = (name: string) =>
+    Array.from(host.querySelectorAll('button')).find((b) => b.textContent === name)!
+  expect(Array.from(host.querySelectorAll('.ws-tier'), (el) => el.textContent)).toEqual([
+    '按量付费',
+    '账户计费',
+    '含免费额度',
+    '含免费额度',
+    '含免费额度',
+  ])
+  expect(host.querySelector('.ws-route-preview')!.textContent).toContain('跳过 · Exa HTTP 429')
+  vi.mocked(window.cclinkStudio.webSearch.provider).mockResolvedValueOnce({
+    success: false,
+    error: '已取消切换连接',
+  })
+  const select = host.querySelector<HTMLSelectElement>('[aria-label="You.com 连接方式"]')!
+  await act(async () => {
+    select.value = 'free'
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await act(async () => button('验证并替换').click())
+  expect(host.textContent).toContain('已取消切换连接')
+  expect(window.cclinkStudio.webSearch.provider).toHaveBeenCalledWith(
+    expect.objectContaining({ action: 'verify', id: 'you', keyless: true }),
+  )
+  await act(async () => button('一键应用免费优先排序').click())
+  expect(host.querySelector('tbody .ws-channel')?.textContent).toContain('You.com')
+  expect(window.cclinkStudio.webSearch.saveSettings).not.toHaveBeenCalled()
+  await act(async () => button('保存全局设置').click())
+  expect(window.cclinkStudio.webSearch.saveSettings).toHaveBeenCalledWith(
+    expect.objectContaining({ policy: { ...DEFAULT_POLICY, single: 'deepseek' } }),
+  )
+  expect(window.cclinkStudio.webSearch.provider).toHaveBeenCalledOnce()
 })

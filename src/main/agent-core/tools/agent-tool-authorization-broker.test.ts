@@ -26,6 +26,55 @@ function createBroker(
 }
 
 describe('AgentToolAuthorizationBroker', () => {
+  it.each<PermissionMode>(['auto', 'strict', 'full'])(
+    'keeps discussion read-only in %s without restricting ordinary file conversations',
+    async (mode) => {
+      const { broker, requestConfirmation } = createBroker({ mode })
+      const discussion = {
+        ...context,
+        permissionMode: mode,
+        affairDiscussion: {
+          origin: 'affair-discussion' as const,
+          taskId: 'id',
+          title: '方案',
+          taskPath: '/workspace/a/交办/方案/事务.md',
+          workspaceRoot: '/workspace/a',
+        },
+      }
+      for (const toolName of ['Bash', 'Write', 'Codex 文件修改']) {
+        const result = await broker.authorizeSdkTool({
+          toolName,
+          params: { command: 'pwd', file_path: '/workspace/a/file.md' },
+          context: discussion,
+        })
+        expect(result.behavior).toBe('deny')
+      }
+      for (const toolName of [
+        'editor_write',
+        'video_update_storyboard',
+        'cad_run_script',
+        'browser_click',
+      ]) {
+        const result = await broker.authorizeInternalTool({
+          toolName,
+          params: {},
+          context: discussion,
+          executionPolicy: { requireConfirmation: true },
+          annotations: { readOnlyHint: false, destructiveHint: true },
+        })
+        expect(result.behavior).toBe('deny')
+      }
+      expect(requestConfirmation).not.toHaveBeenCalled()
+      if (mode === 'full') {
+        const result = await broker.authorizeSdkTool({
+          toolName: 'Bash',
+          params: { command: 'pwd' },
+          context: { ...context, permissionMode: mode, agentBackend: 'codex' },
+        })
+        expect(result.behavior).toBe('allow')
+      }
+    },
+  )
   const sync =
     "/bin/zsh -lc 'git remote get-url origin; git status -sb; git rev-parse --git-path cclink-release.lock; git fetch origin --tags && git rev-list --left-right --count HEAD...origin/main && git log --left-right --oneline HEAD...origin/main | head -6'"
   const remote = (command: string) => ({

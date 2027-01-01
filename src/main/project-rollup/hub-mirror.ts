@@ -8,6 +8,7 @@ import { GitBackupError } from '../git-backup/git-backup-error'
 import { installedGh } from '../workspace/project-hub-cli'
 import { MAX_FILE, MAX_IMAGE, REGISTRY } from '../workspace/project-hub'
 import { writeAtomic } from '../workspace/hub-journal-markdown'
+import { profilePath } from './rollup-synthesis'
 import { privateDir } from './rollup-store'
 
 export interface ReportFile {
@@ -16,6 +17,8 @@ export interface ReportFile {
   read: () => Promise<Buffer>
 }
 export interface Snapshot {
+  profiles?: ReportFile[]
+  revision?: string
   files: ReportFile[]
   branches: RollupBranch[]
   archive: ArchiveState
@@ -188,7 +191,18 @@ export class HubMirror {
     const { projects } = hubRegistry.parse(JSON.parse(await git.readPolicyBlob(dir, registry.blob)))
     const registered = new Set(projects.map((p) => p.id))
     const overlay: Entry[] = []
-    const current = new Map((await list(base, 'reports')).map((e) => [e.path, e.blob]))
+    result.revision = base
+    result.profiles = (await list(base, 'products', 'projects'))
+      .filter((e) => profilePath(e.path))
+      .map((e) => ({
+        ...e,
+        read: async () => {
+          if (e.mode !== '100644' || e.size > MAX_FILE) throw Error('Hub 档案不可安全读取')
+          return git.readPolicyBytes(dir, e.blob)
+        },
+      }))
+    const archived = await list(base, 'reports')
+    const current = new Map(archived.map((e) => [e.path, e.blob]))
     const refs = await run('for-each-ref', '--format=%(objectname) %(refname)', prefix)
     for (const line of refs.split('\n').filter(Boolean)) {
       const [head, ref] = line.split(' ')
@@ -238,13 +252,30 @@ export class HubMirror {
         for (const item of tree) {
           if ((!changed || changed.has(item.path)) && current.get(item.path) !== item.blob)
             overlay.push(item)
-          result.files.push({ ...item, read: () => git.readPolicyBytes(dir, item.blob) })
+          if (!changed || changed.has(item.path) || !current.has(item.path))
+            result.files.push({ ...item, read: () => git.readPolicyBytes(dir, item.blob) })
         }
         result.branches.push({ projectId, result: 'accepted' })
       } catch {
         signal.throwIfAborted()
         result.branches.push({ projectId, result: 'rejected', reason })
       }
+    }
+    // A rebuilt or missing branch must not erase the last valid report in main.
+    const paths = new Set(result.files.map((f) => f.path))
+    for (const item of archived) {
+      const [, projectId, name] = /^reports\/([^/]+)\/(.+)$/.exec(item.path) ?? []
+      if (
+        !registered.has(projectId) ||
+        paths.has(item.path) ||
+        item.mode !== '100644' ||
+        item.size > (name.startsWith('assets/') ? MAX_IMAGE : MAX_FILE)
+      )
+        continue
+      const branch = result.branches.find((b) => b.projectId === projectId)
+      if (branch?.result === 'rejected') continue
+      if (!branch) result.branches.push({ projectId, result: 'accepted' })
+      result.files.push({ ...item, read: () => git.readPolicyBytes(dir, item.blob) })
     }
     if (!archive || fetchWarning || !network) return result
     await archiving?.()

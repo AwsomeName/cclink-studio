@@ -6,7 +6,7 @@
 ## 开发方案
 
 1. 用真实本机 Codex 验证两个前提（`danger-full-access` + `untrusted` 仍请求审批；恢复旧会话时沙箱可放开也可收回）。
-2. 主进程在 `agent-ipc.ts` 的用户发送入口签发运行级授权，经 `AgentBridge` 进入 `ToolExecutionContext`；Bot、短工作等运行丢弃它。
+2. 主进程在 `agent-ipc.ts` 的用户发送入口签发运行级授权，经 `AgentBridge` 进入 `ToolExecutionContext`；Bot、交办讨论等运行丢弃它。
 3. `FileService` 消费授权：放开范围，禁止写 `userData`。
 4. Codex、Claude 两个后端消费授权：沙箱、边界核对、补丁、路径检查、提示词。
 5. 设置项 `personalSpaceFullAccess`（默认开）、权限菜单开关、诊断字段。

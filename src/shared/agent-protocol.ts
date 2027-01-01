@@ -197,6 +197,7 @@ export interface ToolConfirmationSummaryRow {
 }
 
 export type AgentCapabilityName =
+  | 'cloud-storage'
   | 'agent-backend'
   | 'browser'
   | 'editor'

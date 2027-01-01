@@ -142,10 +142,10 @@ export class TechDailyStore {
     )
   }
 
-  callsOn(day: string, provider: string): number {
+  callsOn(day: string): number {
     const row = this.db
-      .prepare('SELECT calls FROM search_calls WHERE day=? AND provider=?')
-      .get(day, provider) as { calls: number } | undefined
+      .prepare('SELECT SUM(calls) AS calls FROM search_calls WHERE day=?')
+      .get(day) as { calls: number } | undefined
     return row ? Number(row.calls) : 0
   }
 

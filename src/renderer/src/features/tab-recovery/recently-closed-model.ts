@@ -89,6 +89,7 @@ const TAB_TYPES = new Set<TabType>([
   'app-development',
   'frontend-hosting',
   'backend-hosting',
+  'cloud-storage',
   'workspace-frontend',
   'custom-capability',
   'browser',
@@ -117,7 +118,9 @@ const TAB_TYPES = new Set<TabType>([
   'media-production',
   'company-accounts',
   'company-workspace',
-  'work-task',
+  'product-design',
+  'production-board',
+  'project-document',
 ])
 
 function isSnapshotType(type: TabType): boolean {

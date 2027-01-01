@@ -141,6 +141,7 @@ it.each([true, false])(
       if (init.method === 'POST') {
         const next = JSON.parse(String(init.body))
         expect((await store.read()).knowledge.instance).toBe(next.id)
+        expect(next.public_endpoint_params).toEqual({ enabled: false })
         expect(next).not.toHaveProperty('source')
         if (!calls++) {
           body = next
@@ -158,12 +159,19 @@ it.each([true, false])(
     expect((await store.read()).knowledge.ready).toBe(match)
   },
 )
+function stubSync(handler: (url: string, init: RequestInit) => Promise<Response>) {
+  vi.stubGlobal('fetch', (url: string, init: RequestInit) =>
+    url.endsWith('/' + instance)
+      ? ok({ id: instance, public_endpoint_params: { enabled: false } })
+      : handler(url, init),
+  )
+}
 it('recovers a lost upload, polls across restart and deletes the old version only when indexed', async () => {
   const note = await setup()
   const key = knowledgeKey(note)
   const nextKey = knowledgeKey({ ...note, version: 2 })
   const calls: string[] = []
-  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+  stubSync(async (url: string, init: RequestInit) => {
     const suffix = url.split(instance)[1]
     calls.push(init.method + ' ' + suffix)
     if (init.method === 'POST') {
@@ -210,14 +218,14 @@ it('withdraws on in-flight revocation, persists removal failures and protects th
     }
     return fail(503, 0)
   })
-  vi.stubGlobal('fetch', send)
+  stubSync(send)
   const done = run()
   await sent.promise
   await revoke()
   reply.resolve(ok({ key: knowledgeKey(note), id: 'old', status: 'completed' }))
   await done
   await run()
-  expect(knowledgeView(await store.read()).removing).toBe(1)
+  expect(knowledgeView(await store.read())).toMatchObject({ removing: 1, pendingIds: [note.id] })
   expect((await store.read()).knowledge.copies[0].status).toBe('removing')
   await expect(
     sync.knowledge(
@@ -252,7 +260,7 @@ it('reconciles a 409 while the D1 job publishes the same entry independently', a
     d1.resolve()
   })
   try {
-    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    stubSync(async (url: string, init: RequestInit) => {
       if (init.method === 'POST') {
         uploading.resolve()
         await d1.promise
@@ -274,14 +282,14 @@ it('respects Retry-After and leaves a recoverable intent when stopped', async ()
   const send = vi.fn(
     async () => new Response(null, { status: 429, headers: { 'Retry-After': '120' } }),
   )
-  vi.stubGlobal('fetch', send)
+  stubSync(send)
   await run()
   await run()
   expect(send).toHaveBeenCalledTimes(1)
   await store.update((s) => {
     delete s.knowledge.retryAt
   })
-  vi.stubGlobal('fetch', async () => {
+  stubSync(async () => {
     sync.stop()
     return ok([{ key: knowledgeKey(note), id: 'stopped', status: 'completed' }])
   })
@@ -290,7 +298,7 @@ it('respects Retry-After and leaves a recoverable intent when stopped', async ()
 })
 it('retains an index error through unrelated D1 revision churn', async () => {
   const note = await setup()
-  vi.stubGlobal('fetch', async () => {
+  stubSync(async () => {
     await store.update((s) => {
       s.revision++
       s.cloudflare.error = 'D1'
@@ -299,6 +307,7 @@ it('retains an index error through unrelated D1 revision churn', async () => {
   })
   await run()
   expect(knowledgeView(await store.read())).toMatchObject({
+    pendingIds: [note.id],
     failed: 1,
     error: expect.stringContaining('失败'),
   })
@@ -306,11 +315,11 @@ it('retains an index error through unrelated D1 revision churn', async () => {
 })
 it('pauses uploads for exhausted storage but allows withdrawal', async () => {
   await setup()
-  vi.stubGlobal('fetch', async () => fail(507, 0))
+  stubSync(async () => fail(507, 0))
   await run()
   expect((await store.read()).knowledge.writeBlockedMonth).toBe(utcMonth())
   await revoke()
-  vi.stubGlobal('fetch', async () => ok([]))
+  stubSync(async () => ok([]))
   await run()
   expect((await store.read()).knowledge.copies).toHaveLength(0)
 })
@@ -329,7 +338,17 @@ const context = {
     fullLocalAccess: true as const,
   },
 }
-async function prepare() {
+async function prepare(indexed = true) {
+  if (indexed)
+    await store.update((s) => {
+      s.knowledge.copies = knowledgeProjection(s).map((e) => ({
+        id: e.id,
+        version: e.version,
+        key: knowledgeKey(e),
+        status: 'completed',
+        at: 1,
+      }))
+    })
   const agent = new MemoryAgent(
     store,
     async (root) => root,
@@ -465,6 +484,7 @@ it('updates only visible matching versions, preserves scope and notifies another
     s.entries[0].inject = true
   })
   await agent.prepare(other, 'other', '')
+  await agent.confirmSent('other', other.run)
   const hidden = await store.update((s) => {
     saveNote(s, { ...draft(note.folder, '隐私内容'), workspace: 'B' }, '手写')
     return s.entries[0]
@@ -507,4 +527,157 @@ it('updates only visible matching versions, preserves scope and notifies another
     ).rejects.toThrow()
   agent.onDisabled()
   await expect(save({ text: '拒绝' })).rejects.toThrow()
+  await store.read()
+})
+
+it.each([
+  { public_endpoint_params: { enabled: true } },
+  { public_endpoint: true },
+  { public_endpoint_enabled: true },
+])('blocks public recovery and uploads but allows withdrawal %j', async (fields) => {
+  vi.stubGlobal('fetch', async (_url: string, init: RequestInit) =>
+    init.method === 'POST'
+      ? fail(400, 7022)
+      : ok({
+          id: instance,
+          cache: false,
+          rewrite_query: false,
+          reranking: false,
+          index_method: { vector: true, keyword: true },
+          indexing_options: { keyword_tokenizer: 'trigram', file_summary: false, use_ocr: false },
+          custom_metadata: ['scope_workspace', 'scope_agent'].map((field_name) => ({
+            field_name,
+            data_type: 'text',
+          })),
+          ...fields,
+        }),
+  )
+  await expect(client.knowledge(instance).create()).rejects.toThrow('公开端点')
+  const e = await setup()
+  const send = vi.fn(async (url: string, init: RequestInit) => {
+    if (url.endsWith(instance)) return ok({ id: instance, ...fields })
+    if (init.method === 'DELETE') return new Response(null, { status: 204 })
+    return ok([{ id: 'existing', key: knowledgeKey(e) }])
+  })
+  vi.stubGlobal('fetch', send)
+  await run()
+  expect((await store.read()).knowledge.error).toContain('公开端点')
+  expect(send).toHaveBeenCalledOnce()
+  await revoke()
+  await run()
+  expect(send.mock.calls.at(-1)?.[1].method).toBe('DELETE')
+  expect((await store.read()).knowledge.copies).toEqual([])
+})
+it('retains upload warnings and tolerates partial chunks', async () => {
+  const e = await setup()
+  stubSync(async () =>
+    ok({
+      id: 'item',
+      key: knowledgeKey(e),
+      status: 'completed',
+      warnings: [{ code: 'custom_metadata_value_not_indexed' }],
+    }),
+  )
+  await run()
+  expect(knowledgeView(await store.read()).warning).toContain('上传警告')
+  const { search } = await prepare(false)
+  vi.stubGlobal('fetch', async () =>
+    ok({
+      chunks: [{}, null, { item: {} }, { item: { key: 5 } }, { item: { key: knowledgeKey(e) } }],
+    }),
+  )
+  expect(await search('其他')).toMatchObject({ cloud: 'ok', results: [{ via: 'cloud', id: e.id }] })
+})
+it('does not transmit or charge unindexed or sensitive queries', async () => {
+  const e = await setup()
+  const send = vi.fn()
+  vi.stubGlobal('fetch', send)
+  const { search } = await prepare(false)
+  expect(await search()).toMatchObject({ cloud: 'disabled', results: [{ id: e.id }] })
+  const indexed = await prepare()
+  expect(await indexed.search('token: abc')).toMatchObject({
+    cloud: 'disabled',
+    note: expect.stringContaining('敏感'),
+  })
+  expect(send).not.toHaveBeenCalled()
+  expect((await store.read()).knowledge.usage).toBeUndefined()
+})
+
+it('ranks Chinese titles and similar rewrites and supports deliberate separate saves', async () => {
+  const { agent, search } = await prepare(false)
+  const [extra, target] = await store.update((s) => {
+    s.folders[0].search = true
+    saveNote(s, { ...draft(s.folders[0].id, '周报先写结论'), title: '周报' }, '手写')
+    saveNote(s, draft(s.folders[0].id, '周报要先写结论'), '手写')
+    return s.entries
+  })
+  expect((await agent.prepare(turn, 'session', '')).prompt).toContain('personal_memory_search')
+  expect(await search('我的周报应该怎么写')).toMatchObject({
+    results: [{ id: target.id, folder: '未分类', scope: 'project' }, { id: extra.id }],
+  })
+  expect(await search(extra.id)).toMatchObject({ results: [{ id: extra.id }] })
+  const save = (params: Record<string, unknown>) =>
+    agent.execute('personal_memory_save', params, context)
+  const input = { text: '周报要先写结论', scope: 'all' }
+  expect(await save(input)).toMatchObject({
+    saved: false,
+    candidates: [{ id: extra.id }, { id: target.id }],
+  })
+  expect(await save({ ...input, forceNew: true })).toMatchObject({ saved: true, scope: 'all' })
+  expect(
+    await save({ id: target.id, version: 1, text: target.text, title: '周报格式' }),
+  ).toMatchObject({ version: 2 })
+  expect(await search(target.id)).toMatchObject({ results: [{ title: '周报格式' }] })
+})
+it('links a summarized save by ticket and restricts blind updates to the original project inbox', async () => {
+  const { agent } = await prepare(false)
+  const hidden = await store.update((s) => {
+    const inbox = s.folders[0]
+    s.folders.push(
+      { ...inbox, id: crypto.randomUUID(), search: true, name: '写作' },
+      { ...inbox, id: crypto.randomUUID(), name: '私人' },
+    )
+    saveNote(s, draft(s.folders[2].id, '私人'), 'Agent')
+    saveNote(s, { ...draft(inbox.id, '其他项目'), workspace: 'B' }, 'Agent')
+    saveNote(s, draft(inbox.id, '手写'), '手写')
+    return s.entries
+  })
+  const p = await agent.prepare(turn, 'session', '记住，周报需要把结论放前面')
+  const ticket = agent.review('session', 'run', 'A')!.ticket
+  expect(p.prompt).toContain(ticket)
+  expect(
+    await agent.execute('personal_memory_propose', { text: '先写结论' }, context),
+  ).toMatchObject({ ticket })
+  const save = (params: Record<string, unknown>) =>
+    agent.execute('personal_memory_save', params, context)
+  await expect(save({ ticket: crypto.randomUUID(), text: '错误' })).rejects.toThrow('失效')
+  expect(await save({ ticket, text: '周报先写结论' })).toMatchObject({
+    searchable: false,
+    searchableFolders: [{ name: '写作' }],
+    note: expect.stringContaining('允许 Agent 搜索'),
+  })
+  expect(agent.review('session', 'run', 'A')).toBeUndefined()
+  const { id, version } = (await store.read()).entries[0]
+  await agent.prepare(turn, 'session', '')
+  expect(await save({ id, version, title: '新标题', text: '先写结论' })).toMatchObject({
+    saved: true,
+    version: 2,
+  })
+  for (const id of [...hidden.map((e) => e.id), crypto.randomUUID()])
+    await expect(save({ id, version, text: '改写' })).rejects.toThrow('条目不可用')
+})
+
+it('rechecks folder authorization after the instance privacy request', async () => {
+  await setup()
+  const sent = vi.fn(async (url: string) => {
+    if (url.endsWith(instance)) {
+      await revoke()
+      return ok({ id: instance, public_endpoint_params: { enabled: false } })
+    }
+    return ok([])
+  })
+  vi.stubGlobal('fetch', sent)
+  await run()
+  expect(sent.mock.calls.some(([url]) => url.endsWith('/items'))).toBe(false)
+  expect((await store.read()).knowledge.copies).toEqual([])
 })

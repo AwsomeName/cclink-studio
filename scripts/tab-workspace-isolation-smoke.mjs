@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process'
 import {
   rename,
   readFile,
-  copyFile,
+  cp,
   mkdir,
   mkdtemp,
   writeFile,
@@ -15,7 +15,7 @@ import {
   realpath,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join, resolve, dirname, relative } from 'node:path'
 import { _electron } from 'playwright-core'
 import electronPath from 'electron'
 import { resolveConfig } from 'electron-vite'
@@ -300,27 +300,30 @@ try {
   console.log(
     'PASS A → B → A, stale activation, Git index/HEAD/bare ref, file write and move isolation',
   )
-  // Copy an actual .work.md including its frontmatter id. Use the production
-  // conversation entry without ever starting a model or a publishing run.
-  const taskA = await page.evaluate(async () => {
-    const created = await window.cclinkStudio.workTask.create({
+  // Same affair identity copied to three roots must have independent discussion sessions.
+  const taskA = await page.evaluate(async (root) => {
+    const result = await window.cclinkStudio.projectAffair.createProjectAffair({
+      root,
       title: '隔离验收',
-      mode: 'writing',
       goal: '保留草稿',
-      resources: [{ path: 'same.txt', access: 'write' }],
+      acceptance: '各项目独立',
     })
-    if (!created.success) throw Error(created.error)
-    return created.data.path
-  })
-  const taskB = join(big, 'copy.work.md')
-  await copyFile(taskA, taskB)
+    if (!result.success) throw Error(result.error)
+    return result.data.path
+  }, small)
+  const copyAffair = async (root) => {
+    const target = join(root, relative(small, taskA))
+    await mkdir(dirname(dirname(target)), { recursive: true })
+    await cp(dirname(taskA), dirname(target), { recursive: true })
+    return target
+  }
+  const taskB = await copyAffair(big)
   const taskChat = (path, draft) =>
     page.evaluate(
       async ({ path, draft }) => {
-        const { showWorkTaskConversation } =
-          await import('/src/features/task-tabs/task-actions.ts')
+        const { showAffairDiscussion } = await import('/src/features/task-tabs/task-actions.ts')
         const { useAgentStore } = await import('/src/stores/agent-store.ts')
-        const id = await showWorkTaskConversation(path, '隔离验收', { create: !!draft, draft })
+        const id = await showAffairDiscussion(path, '隔离验收', { create: !!draft, draft })
         if (!id) return null
         const state = useAgentStore.getState()
         const chat = state.conversations[id]
@@ -344,8 +347,7 @@ try {
   assert.notEqual(chatB.id, chatA.id)
   assert.equal(chatB.active, chatB.id)
   assert.equal(chatB.root, big)
-  const taskC = join(other, 'linked.work.md')
-  await copyFile(taskA, taskC)
+  const taskC = await copyAffair(other)
   await open(other)
   assert.equal(await taskChat(taskC), null)
   const chatC = await taskChat(taskC, 'linked only')
@@ -354,7 +356,7 @@ try {
   assert.equal(new Set([chatA.id, chatB.id, chatC.id]).size, 3)
   await open(small)
   assert.deepEqual(await taskChat(taskA), chatA)
-  console.log('PASS copied work file, independent bindings and drafts')
+  console.log('PASS copied project affair, independent bindings and drafts')
   const send = async (request) =>
     app.evaluate(({ BrowserWindow }, payload) => {
       const window = BrowserWindow.getAllWindows().find((w) =>
@@ -431,7 +433,7 @@ try {
       'editor',
       'file-preview',
       'browser',
-      'work-task',
+      'project-document',
       'hardware-gerber',
     ])
       assert.ok(

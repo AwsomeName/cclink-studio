@@ -395,7 +395,7 @@ try {
   await selectCapability(page, '文件')
   await page.locator('.activity-panel[data-panel="files"]').waitFor()
   await selectCapability(page, '结构设计')
-  await page.locator('.work-task-sidebar[aria-label="结构设计"]').waitFor()
+  await page.locator('.design-library').waitFor()
   const sidebar = page.locator('#workspace-sidebar')
   const initial = (await sidebar.boundingBox()).width
   for (const width of [160, 268, initial]) {
@@ -415,7 +415,7 @@ try {
       await nav.screenshot({ path: process.env.CUSTOM_GRID_SHOT, scale: 'css' })
   }
   await selectCapability(page, '写作')
-  await page.locator('.work-task-sidebar[aria-label="写作"]').waitFor()
+  await page.locator('.writing-sidebar').waitFor()
   await all.click()
   const popup = page.locator('.activity-popup')
   await popup.getByRole('button', { name: '移出常用：写作' }).click()

@@ -3,15 +3,15 @@ import { mkdtemp, readFile, realpath, rm, writeFile, stat, rename } from 'node:f
 import { join, dirname } from 'node:path'
 import { tmpdir } from 'node:os'
 import { FileService } from '../fs/file-service'
-import { WorkTaskService } from '../work-task/work-task-service'
-import { WorkTaskAgentBinding } from '../work-task/work-task-agent-binding'
+import { HistoryReader } from '../history/history-reader'
+import { ProjectAffairBinding } from '../project-affair/project-affair-binding'
 import type { ProjectAffairSnapshot } from '../../shared/project-affair/project-affair'
 
 const profile = vi.hoisted(() => ({ path: '' }))
 vi.mock('electron', () => ({ app: { getPath: () => profile.path }, shell: {} }))
-let root: string, legacy: string, destination: string, service: WorkTaskService, files: FileService
+let root: string, legacy: string, destination: string, service: HistoryReader, files: FileService
 let a: ProjectAffairSnapshot, b: ProjectAffairSnapshot
-const restart = () => new WorkTaskAgentBinding({ files, service, storePath: legacy })
+const restart = () => new ProjectAffairBinding({ files, service, storePath: legacy })
 function record(task: ProjectAffairSnapshot, current: string) {
   const { path: taskPath, id: taskId } = task
   return {
@@ -30,7 +30,7 @@ beforeEach(async () => {
   legacy = join(root, 'work-task-sessions.json')
   destination = join(root, 'project-affair-sessions.json')
   files = new FileService({ getActiveWorkspace: () => root })
-  service = new WorkTaskService(files)
+  service = new HistoryReader(files)
   const binding = restart()
   const create = (title: string) =>
     binding.withRoot(root, () =>
@@ -71,15 +71,18 @@ it('imports only affairs, preserves all conversation ids and never replays a sta
   expect(await next.hasConversation('chat-old')).toBe(true)
   expect(await readFile(destination, 'utf8')).toBe(saved)
   expect(await readFile(legacy, 'utf8')).toBe(raw)
-  // Looking up the short task itself may pin its directory identity in the old store.
   expect(await next.hasConversation('work')).toBe(true)
+  await expect(
+    next.prepareRun({ conversationId: 'work', workspacePath: root, runId: 'r' }),
+  ).rejects.toThrow('仅供查看')
+  expect(await readFile(legacy, 'utf8')).toBe(raw)
   await writeFile(legacy, '{broken')
   const recovered = restart()
   expect(await recovered.getSession(renamed)).toBe('new')
   expect(
     (await recovered.prepareRun({ conversationId: 'chat-old', workspacePath: root, runId: 'r' }))
-      ?.policy.writablePaths,
-  ).toEqual([])
+      ?.policy.origin,
+  ).toEqual('affair-discussion')
 })
 
 it('keeps partial imports through invalid legacy data and resumes without overwriting newer sessions', async () => {
@@ -109,17 +112,14 @@ it('recovers from interruption before atomic rename and reads v1 without upgradi
 
 it('serializes competing claims across both files, including when no legacy file exists', async () => {
   const binding = restart()
-  const short = await binding.withRoot(root, () =>
-    service.create({ root, mode: 'board-check', title: '写作', goal: '目标', resources: [] }),
-  )
   const results = await Promise.allSettled([
     binding.bindSession(a, root, 'same'),
-    binding.bindSession(short, root, 'same'),
+    binding.bindSession(b, root, 'same'),
   ])
   expect(results.map((r) => r.status)).toEqual(['fulfilled', 'rejected'])
   await expect(stat(legacy)).rejects.toMatchObject({ code: 'ENOENT' })
-  await binding.bindSession(short, root, 'different')
-  expect(await restart().getSession(short)).toBe('different')
+  await binding.bindSession(b, root, 'different')
+  expect(await restart().getSession(b)).toBe('different')
   expect(await restart().getSession(a)).toBe('same')
 })
 

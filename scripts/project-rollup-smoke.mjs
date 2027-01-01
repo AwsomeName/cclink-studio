@@ -32,7 +32,9 @@ else if(process.argv[2]==='acp')require('node:readline').createInterface({input:
  if(method==='session/prompt'){
  const prompt=params.prompt.find(x=>x.type==='text').text
  const data=JSON.parse(prompt.trim().split('\\n').at(-1))
- const text=JSON.stringify(data.markdown?{markdown:data.markdown+'\\n\\n## 重排样例\\n'}:/看不出方向/.test(data.body)?{entries:[{target:null,group:null,title:'待定方向',text:'方向未定'}]}:{entries:[{target:data.items[0].key,text:'隔离样本验证进展',plan:'继续实测'},{target:null,group:data.groups[0],title:'新增样例',text:'新事项进展',plan:'安排装配'}]})
+ const image=data.reports[0].images[0]
+ const markdown=data.markdown.split('## 重排样例')[0].trim()+'\\n\\n## 重排样例\\n\\n| 事项 | 进展记录 | 计划 |\\n| --- | --- | --- |\\n| 新增样例 | 隔离样本验证进展 ![图]('+image+') | 安排装配 |'+(data.reports[0].body.includes('更新后的汇报')?'\\n\\n重排样例补充':'')
+ const text=JSON.stringify(data.candidate?{issues:[]}:{markdown,sources:[{projectId:'device',targets:['新增样例']}],review:[]})
  setTimeout(()=>{
  send({method:'session/update',params:{sessionId:'test',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text}}}})
  send({id,result:{stopReason:'end_turn'}})
@@ -122,19 +124,24 @@ else if(process.argv[2]==='acp')require('node:readline').createInterface({input:
   await shot('1-before')
   const before = await readFile(path, 'utf8')
   assert.ok(before.includes('手写计划') && !before.includes('隔离样本验证进展'))
-  // One click writes, even though the document was edited by hand today.
+  // Protect a manual draft, compare the full version, then apply.
   await button('更新汇总 · 1 份新汇报').click()
-  await button('取消').waitFor()
-  await status('个项目写入')
+  await button('确认替换正文').waitFor()
+  assert.equal(await readFile(path, 'utf8'), before)
+  await button('确认替换正文').click()
+  await status('已更新全文')
   const written = await readFile(path, 'utf8')
-  assert.match(written, /隔离样本验证进展（report\/device）/)
-  assert.match(written, /\| 新增样例 \| .*新事项进展.*\| 安排装配（来源：device） \|/)
+  assert.match(written, /隔离样本验证进展/)
+  assert.doesNotMatch(written, /report\/device/)
   assert.match(written, /手写计划/)
   assert.match(written, /\.\.\/\.\.\/assets\/[a-f0-9]{64}\.png/)
   assert.ok(!written.includes('待归类'))
   await doc().locator('.tiptap table img').first().waitFor()
   await button('查看改动').click()
-  await page.locator('.ru-changes').getByText('新增样例').waitFor()
+  await page
+    .locator('.ru-changes')
+    .getByText(/新增样例/)
+    .waitFor()
   await page.waitForTimeout(2700)
   assert.ok(
     await doc()
@@ -145,9 +152,6 @@ else if(process.argv[2]==='acp')require('node:readline').createInterface({input:
       }),
   )
   await shot('2-changes')
-  await button('加入计划').click()
-  await button('已加入计划').waitFor()
-  assert.match(await readFile(path, 'utf8'), /手写计划<br>继续实测/)
   // Undo survives a restart and keeps what was typed after the update.
   await session.close()
   page = await start()
@@ -160,9 +164,13 @@ else if(process.argv[2]==='acp')require('node:readline').createInterface({input:
   const undone = await readFile(path, 'utf8')
   assert.equal(undone.replace('（更新后补写）', ''), before)
   assert.notEqual(undone, before)
-  await doc().locator('.tiptap').getByText('新增样例').waitFor({ state: 'detached' })
+  await doc()
+    .locator('.tiptap')
+    .getByText(/新增样例/)
+    .waitFor({ state: 'detached' })
   await button('更新汇总 · 1 份新汇报').click()
-  await status('个项目写入')
+  await button('确认替换正文').click()
+  await status('已更新全文')
   // Unchanged blob: explicit replay still runs, and only confirmation replaces the write.
   const replay = async () => {
     await button('更多').click()
@@ -178,16 +186,8 @@ else if(process.argv[2]==='acp')require('node:readline').createInterface({input:
   await button('确认写入').click()
   await status('已重新汇总')
   assert.equal((await readFile(path, 'utf8')).split('隔离样本验证进展').length, 2)
-  // A report nobody can place asks for a group once.
-  await writeFile(join(dir, date + '.md'), '看不出方向')
-  await button('更新汇总').click()
-  const pick = page.locator('.ru-undecided:visible')
-  await pick.waitFor()
-  await shot('3-group')
-  await pick.getByLabel('分组', { exact: true }).selectOption({ index: 1 })
-  await pick.getByRole('button', { name: '写入', exact: true }).click()
-  await pick.waitFor({ state: 'detached' })
-  assert.match(await readFile(path, 'utf8'), /\| 待定方向 \| .*方向未定/)
+  // A new report participates in the whole-document preview.
+  await writeFile(join(dir, date + '.md'), '更新后的汇报 ![图](' + image + ')')
   // Rearranging is only a preview until it is confirmed, also across a restart.
   const saved = await readFile(path, 'utf8')
   const rearrange = async () => {
@@ -212,7 +212,7 @@ else if(process.argv[2]==='acp')require('node:readline').createInterface({input:
   await page.locator('.ru-pending').waitFor({ state: 'hidden' })
   assert.match(await readFile(path, 'utf8'), /重排样例/)
   console.log(
-    'PASS one-click update, plan advice, undo after restart, group choice and confirmed rearrange',
+    'PASS whole-document synthesis, manual edit protection, undo, replay and confirmed rewrite',
   )
 } catch (e) {
   if (session?.page && !session.page.isClosed())

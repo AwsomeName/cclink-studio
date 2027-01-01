@@ -376,6 +376,13 @@ const SETTINGS_SEARCH_INDEX: SettingHit[] = [
   },
   {
     sectionId: 'connections',
+    service: 'google-drive',
+    label: 'Google Drive 云盘',
+    description: '连接个人 Google Drive，核验全盘访问与容量。',
+    keywords: ['google drive', '云盘', '其他服务连接', '素材与云服务', 'oauth', 'colab'],
+  },
+  {
+    sectionId: 'connections',
     service: 'cloudflare',
     label: 'Cloudflare 云服务',
     description: '配置账户 ID 和 API Token，管理项目可用连接。',

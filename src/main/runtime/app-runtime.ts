@@ -150,6 +150,9 @@ export interface CclinkStudioRuntimeState {
   cclinkAgentHostService: CclinkAgentHostService | null
   projectFrontends?: import('../project-frontends/project-frontends-service').ProjectFrontendsService
   cloudCleanup?: () => void
+  modalCompute?: import('../modal-compute/service').ModalComputeService
+  cloudStorage?: import('../cloud-storage/service').CloudStorageService
+  colab?: import('../colab-compute/service').ColabComputeService
   localBackends?: import('../local-backends/service').LocalBackendService
   cloudService?: CloudService
   credentialService: CredentialService | null
@@ -210,12 +213,11 @@ export interface CclinkStudioRuntimeState {
   updateSnapshotUnsubscribe: (() => void) | null
   scheduledTaskService: ScheduledTaskService | null
   diaryChangeTracker: DiaryChangeTracker | null
-  workTaskAgentBinding: import('../work-task/work-task-agent-binding').WorkTaskAgentBinding | null
-  botSupervisor: import('../bot-supervisor/bot-supervisor-runtime').BotSupervisorRuntime | null
-  workTaskCleanup: (() => Promise<void>) | null
-  publishingTaskFollower:
-    | import('../work-task/publishing-task-follower').PublishingTaskFollower
+  projectAffairBinding:
+    | import('../project-affair/project-affair-binding').ProjectAffairBinding
     | null
+  botSupervisor: import('../bot-supervisor/bot-supervisor-runtime').BotSupervisorRuntime | null
+  taskIpcCleanup: (() => Promise<void>) | null
   videoVoiceFactory?: import('../media-production/video-voiceover').VideoVoiceFactory
   mediaProjectService: MediaProjectService | null
   mediaAssetService: MediaAssetService | null
@@ -330,10 +332,9 @@ export function createRuntimeState(isDev: boolean): CclinkStudioRuntimeState {
     updateSnapshotUnsubscribe: null,
     scheduledTaskService: null,
     diaryChangeTracker: null,
-    workTaskAgentBinding: null,
+    projectAffairBinding: null,
     botSupervisor: null,
-    workTaskCleanup: null,
-    publishingTaskFollower: null,
+    taskIpcCleanup: null,
     mediaProjectService: null,
     mediaAssetService: null,
     videoGenerationService: null,

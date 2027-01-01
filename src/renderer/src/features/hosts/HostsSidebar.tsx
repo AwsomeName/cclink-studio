@@ -16,6 +16,7 @@ const FILTERS: Array<[HostFilter, string]> = [
   ['ssh', 'SSH'],
   ['collab', '远程协作'],
   ['android', 'Android'],
+  ['cloud', '云算力'],
   ['online', '在线'],
 ]
 
@@ -41,7 +42,8 @@ export function HostsSidebar(): React.ReactElement {
   const remote = entries.filter((entry) => !entry.local)
   const shown = filterHostEntries(entries, filter, query)
   const shownAndroid = shown.filter((entry) => Boolean(entry.android))
-  const shownRemote = shown.filter((entry) => !entry.local && !entry.android)
+  const shownCloud = shown.filter((entry) => entry.cloud)
+  const shownRemote = shown.filter((entry) => !entry.local && !entry.android && !entry.cloud)
   const shownLocal = shown.filter((entry) => entry.local)
 
   const group = (label: string, rows: HostEntry[]) =>
@@ -102,11 +104,18 @@ export function HostsSidebar(): React.ReactElement {
         onChange={(event) => setQuery(event.target.value)}
       />
       <div className="hosts-filters" role="group" aria-label="主机类型">
-        {FILTERS.map(([id, label]) => (
-          <button key={id} type="button" aria-pressed={filter === id} onClick={() => setFilter(id)}>
-            {label}
-          </button>
-        ))}
+        {FILTERS.filter(([id]) => id !== 'cloud' || entries.some((e) => e.cloud)).map(
+          ([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={filter === id}
+              onClick={() => setFilter(id)}
+            >
+              {label}
+            </button>
+          ),
+        )}
       </div>
       <div className="hosts-actions-stack">
         <div className="hosts-actions">
@@ -157,6 +166,7 @@ export function HostsSidebar(): React.ReactElement {
             </button>
           </div>
         )}
+        {group('云端 GPU 算力', shownCloud)}
         {group('Android 设备', shownAndroid)}
         {group('远程与 SSH 主机', shownRemote)}
         {group('本机', shownLocal)}

@@ -41,7 +41,9 @@ function nestedFile(value: unknown, key: string | null, roots: string[]) {
   const type = value.type ?? value.tabType
   if (
     typeof type !== 'string' ||
-    !['editor', 'file-preview', 'browser', 'model', 'work-task', 'hardware-gerber'].includes(type)
+    !['editor', 'file-preview', 'browser', 'model', 'project-document', 'hardware-gerber'].includes(
+      type,
+    )
   )
     return value
   const path = value.filePath ?? (object(value.snapshot) ? value.snapshot.filePath : undefined)
@@ -50,7 +52,7 @@ function nestedFile(value: unknown, key: string | null, roots: string[]) {
   const workspacePath = registeredFileRoot(path, roots)
   if (!workspacePath || workspacePath === key) return value
   const ownership = localFileOwnership({ path, workspacePath }, key)
-  const special = type === 'work-task' || type === 'hardware-gerber'
+  const special = type === 'project-document' || type === 'hardware-gerber'
   if (value.tabType)
     return {
       ...value,

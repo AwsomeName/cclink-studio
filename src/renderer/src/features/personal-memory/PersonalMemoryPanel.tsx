@@ -1,7 +1,34 @@
 import { useEffect, type ReactNode } from 'react'
+import { useAgentStore } from '../../stores/agent-store'
+import { useSettingsStore } from '../../stores/settings-store'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { MemoryPage } from './MemoryPage'
 import { refreshMemoryPendingBadge, useMemoryLink } from './MemoryProposal'
+
+export function MemoryAgentBanner() {
+  const activeMode = useAgentStore((s) => {
+    const c = s.conversations[s.activeConversationId]
+    return c?.activeRunId && c.runPermission?.runId === c.activeRunId
+      ? c.runPermission.mode
+      : undefined
+  })
+  const settings = useSettingsStore((s) => s.settings)
+  const mode = activeMode ?? settings.permissionMode
+  const disabled = settings.disabledAgentToolModules.includes('personal-memory')
+  return (
+    <div className="settings-agent-banner" role="note">
+      <strong>调整记忆</strong>
+      <span>
+        {disabled
+          ? '个人记忆工具已禁用，请在左中栏手动管理。启用工具后，完全访问档下一轮可直接整理。'
+          : mode === 'full'
+            ? '完全访问 · 可管理私人和停用条目，查阅的内容会发送给当前模型。'
+            : (mode === 'auto' ? '自动' : '严格') +
+              '档 · 请在左中栏手动管理。切到完全访问后，下一轮可让右侧 Agent 直接整理。'}
+      </span>
+    </div>
+  )
+}
 
 /** 启动后轻量拉取待同步/待撤回条目数，用于顶栏「记忆」徽标提示。 */
 export function usePersonalMemoryPendingBadge(enabled: boolean): number {

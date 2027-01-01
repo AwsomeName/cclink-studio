@@ -29,8 +29,21 @@ try {
     })
   }
   const button = page.locator('.gs-entry')
+  const leaveSettings = async () => {
+    await page.locator('#studio-settings-page header button').first().click()
+    await page
+      .locator('.project-strip-item[data-project-path="' + path + '"][aria-current="page"]')
+      .first()
+      .waitFor()
+  }
   const go = async (query) => {
     await input.fill(query)
+    if (query.startsWith('@settings ')) {
+      await page
+        .locator('.gs-list [aria-selected=true]')
+        .filter({ hasText: query.slice(10) })
+        .waitFor()
+    }
     await input.press('Enter')
   }
   const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
@@ -50,11 +63,13 @@ try {
   await page
     .locator('[data-setting-key="browserSearchEngine"].settings-search-hit select:focus')
     .waitFor()
+  await leaveSettings()
   await button.click()
   await go('@settings 自动保存')
   await page
     .locator('[data-setting-key="markdownAutoSave"].settings-search-hit [role=switch]:focus')
     .waitFor()
+  await leaveSettings()
   console.log('PASS keyboard, toolbar and exact setting focus')
   await button.click()
   await input.fill('@mcp github')
@@ -66,11 +81,13 @@ try {
   await page.locator('.gs-primary').click()
   await page.locator('.agent-mcp-form input').first().waitFor()
   assert.equal(await page.locator('.agent-mcp-form input').first().inputValue(), 'github')
-  assert.equal(
-    await page.locator('.agent-mcp-form [role=switch]').getAttribute('aria-checked'),
-    'false',
-  )
-  await page.locator('#studio-settings-page header button').first().click()
+  // The draft has no enable switch since MCP activation became project-specific.
+  await page
+    .locator('.agent-mcp-form')
+    .getByText(/保存后默认关闭/)
+    .waitFor()
+  assert.equal(await page.locator('.agent-mcp-form [role=switch]').count(), 0)
+  await leaveSettings()
   console.log('PASS MCP opens disabled draft')
   await button.click()
   await input.fill('@local needleUnique42')

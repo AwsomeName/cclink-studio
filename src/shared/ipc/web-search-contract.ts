@@ -82,14 +82,23 @@ const query = z
   .min(1)
   .max(256)
   .refine((text) => [...text].length <= 128)
+const requestId = z.number().int().positive().safe()
 const globalSearchQuery = z.discriminatedUnion('source', [
-  z.object({ source: z.literal('web'), query, provider: id.optional() }).strict(),
+  z
+    .object({
+      source: z.literal('web'),
+      query,
+      provider: id.optional(),
+      requestId: requestId.optional(),
+    })
+    .strict(),
   z.object({ source: z.literal('github'), query }).strict(),
   z.object({ source: z.literal('arxiv'), query }).strict(),
 ])
 
 export const webSearchIpcContracts = {
   query: bind(webSearchIpc.query, (args) => one(args, globalSearchQuery)),
+  cancelQuery: bind(webSearchIpc.cancelQuery, (args) => one(args, requestId)),
   provider: bind(webSearchIpc.provider, (args) => one(args, providerActionSchema)),
   getStatus: bind(webSearchIpc.getStatus, (args) => {
     if (args.length !== 0) throw new Error('不接受参数')

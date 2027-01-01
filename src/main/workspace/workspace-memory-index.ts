@@ -1,7 +1,7 @@
 import { lstat, realpath } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { PROJECT_JOURNAL_DIR } from '../../shared/project-journal'
-import { isWorkTaskPath } from '../../shared/work-task/work-task-file'
+import { isHistoryPath } from '../../shared/history/history-file'
 import type { MemoryCheck } from '../../shared/workspace-memory'
 import type { FileService } from '../fs/file-service'
 import { SKIP_DIRS } from '../fs/file-scan'
@@ -24,7 +24,7 @@ export interface MemorySources {
   workspace: Pick<WorkspaceStateService, 'memoryConversationIndex' | 'getConversationRevision'>
 }
 
-const matches = (name: string) => isWorkTaskPath(name)
+const matches = (name: string) => isHistoryPath(name)
 const optional = (error: NodeJS.ErrnoException) => {
   if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error
   return null
@@ -215,7 +215,7 @@ export class WorkspaceMemoryIndex {
       const works: Evidence = [],
         long: Evidence = []
       for (const path of [...this.tasks.keys()].sort()) {
-        const rows = isWorkTaskPath(path) ? works : long
+        const rows = isHistoryPath(path) ? works : long
         if (rows.length >= (rows === works ? 12 : 6)) continue
         signal.throwIfAborted()
         let row = this.tasks.get(path)

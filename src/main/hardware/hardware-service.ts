@@ -1,8 +1,9 @@
 import type { FileService } from '../fs/file-service'
 import { app } from 'electron'
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import MarkdownIt from 'markdown-it'
+import { lstat, readFile, readdir } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
-import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path'
+import { basename, extname, join, relative, resolve, sep } from 'node:path'
 import { parseHardwareTable } from './bom-parser'
 import { parseGerberLayerGeometry } from './gerber-geometry'
 import {
@@ -182,17 +183,43 @@ function conclusionLabel(conclusion: HardwareReportConclusion): string {
   }
 }
 
-function formatTimestamp(date = new Date()): string {
-  const pad = (value: number): string => String(value).padStart(2, '0')
-  return [
-    date.getFullYear(),
-    pad(date.getMonth() + 1),
-    pad(date.getDate()),
-    '-',
-    pad(date.getHours()),
-    pad(date.getMinutes()),
-    pad(date.getSeconds()),
-  ].join('')
+const START = '<!-- cclink:production:start -->'
+const END = '<!-- cclink:production:end -->'
+const REPORT_TITLE = '# 硬件生产包检查报告'
+const reportMarkdown = new MarkdownIt({ html: true })
+
+// Only standalone top-level comments delimit generated output. Examples in
+// notes, quotes and code fences belong to the user.
+function reportRange(original: string) {
+  if (!original.includes(START) || !original.includes(END)) return
+  const lines = original.split(/\r\n|\r|\n/)
+  const markers = reportMarkdown.parse(original, {}).flatMap((token) => {
+    if (token.type !== 'html_block' || token.level || !token.map) return []
+    const line = token.map[0]
+    return lines[line] === START || lines[line] === END ? [line] : []
+  })
+  const start = markers.at(-2)
+  const end = markers.at(-1)
+  if (
+    start === undefined ||
+    end === undefined ||
+    lines[start] !== START ||
+    lines[start + 1] !== REPORT_TITLE ||
+    lines[end] !== END
+  )
+    return
+  const offsets = [0]
+  for (const match of original.matchAll(/\r\n|\r|\n/g)) offsets.push(match.index + match[0].length)
+  return { start: offsets[start], end: offsets[end] + END.length }
+}
+
+export function updateBoardReport(original: string, result: string) {
+  const block = [START, result.replaceAll('<!--', '&lt;!--').trimEnd(), END].join('\n')
+  const range = reportRange(original)
+  if (range) return original.slice(0, range.start) + block + original.slice(range.end)
+  return original
+    ? original + '\n\n' + block + '\n'
+    : block + '\n\n## 人工备注（重新检查时不覆盖）\n'
 }
 
 function summarizeOutlineCandidate(
@@ -235,7 +262,10 @@ function uniqueStrings(values: string[]): string[] {
 export class HardwareService {
   private readonly allowedRoots: string[]
 
-  constructor(private readonly cadModelInspector?: CadModelInspector) {
+  constructor(
+    private readonly cadModelInspector?: CadModelInspector,
+    private readonly fileService?: FileService | null,
+  ) {
     const home = app.getPath('home')
     this.allowedRoots = [
       home,
@@ -568,25 +598,25 @@ export class HardwareService {
 
   async writeProductionReportMarkdown(
     workspacePath: string,
-    files?: Pick<FileService, 'assertWritableTarget' | 'writeFile'>,
+    files = this.fileService,
   ): Promise<HardwareReportMarkdownResult> {
+    if (!files) throw Error('文件服务未就绪')
     const workspace = this.validateWorkspacePath(workspacePath)
-    const filePath = this.resolveWithinWorkspace(
-      workspace,
-      'hardware',
-      'reports',
-      `${formatTimestamp()}-production-report.md`,
-    )
-    // Check the actual destination (including directory links) before scanning,
-    // then let the host revalidate and pin it at write time.
-    await files?.assertWritableTarget(filePath)
+    const filePath = this.resolveWithinWorkspace(workspace, '检查报告.md')
+    await files.assertWritableTarget(filePath)
+    const stat = await lstat(filePath).catch((error) => {
+      if (error.code !== 'ENOENT') throw error
+      return null
+    })
+    if (stat && !stat.isFile()) throw Error('检查报告.md 必须是普通文件，请核对路径')
+    const before = stat && (await files.readTextDocument(filePath))
     const report = await this.inspectProductionPackage(workspace)
-    const markdown = this.formatReportMarkdown(workspace, report)
-    if (files) await files.writeFile(filePath, markdown)
-    else {
-      await mkdir(dirname(filePath), { recursive: true })
-      await writeFile(filePath, markdown, 'utf-8')
-    }
+    const markdown = updateBoardReport(
+      before?.content ?? '',
+      this.formatReportMarkdown(workspace, report),
+    )
+    const saved = await files.saveTaskMarkdown(filePath, markdown, before?.hash ?? null)
+    if (saved.status !== 'saved') throw Error('检查报告.md 已被修改，请核对后重试')
     return { filePath, report }
   }
 
@@ -797,7 +827,7 @@ export class HardwareService {
   private formatReportMarkdown(workspacePath: string, report: ProductionPackageReport): string {
     const rel = (filePath: string): string => relative(workspacePath, filePath) || filePath
     const lines: string[] = [
-      '# 硬件生产包检查报告',
+      REPORT_TITLE,
       '',
       `- 工作空间：${workspacePath}`,
       `- 生成时间：${new Date(report.createdAt).toLocaleString('zh-CN', { hour12: false })}`,

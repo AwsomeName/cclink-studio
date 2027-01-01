@@ -38,7 +38,7 @@
 .activity-panel
   :is(
     .sidebar > .sidebar-header,
-    .work-task-sidebar > .sidebar-header,
+    .history-sidebar > .sidebar-header,
     .project-panel-header,
     .file-tree-toolbar
   ) {
@@ -119,14 +119,14 @@
     padding-inline-start: 4px;
     gap: 0;
   }
-  .activity-panel .work-task-sidebar > .sidebar-header {
+  .activity-panel .history-sidebar > .sidebar-header {
     gap: 2px;
     padding-inline-start: 4px;
   }
-  .activity-panel .work-task-section-hint {
+  .activity-panel .history-section-hint {
     display: none;
   }
-  .activity-panel .work-task-sidebar .sidebar-header-title {
+  .activity-panel .history-sidebar .sidebar-header-title {
     flex: 1;
     min-width: 0;
   }
@@ -171,11 +171,11 @@
 }
 
 @container (max-width: 210px) {
-  .activity-panel .work-task-sidebar .work-task-filters {
+  .activity-panel .history-sidebar .history-filters {
     padding-inline: 5px;
     gap: 2px;
   }
-  .activity-panel .work-task-filters button {
+  .activity-panel .history-filters button {
     padding-inline: 0;
     font-size: 11px;
     white-space: nowrap;

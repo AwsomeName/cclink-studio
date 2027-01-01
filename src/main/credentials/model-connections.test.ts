@@ -455,9 +455,9 @@ it('rejects a late key check during an uncommitted search change', async () => {
     resume = resolve
   })
   const disable = web.disableConnection.bind(web)
-  vi.spyOn(web, 'disableConnection').mockImplementationOnce(async () => {
+  vi.spyOn(web, 'disableConnection').mockImplementationOnce(async (...args) => {
     await pause
-    await disable()
+    await disable(...args)
   })
   const unlink = registry.action({ action: 'unlink', consumer: 'search', id, version })
   finish(Response.json({ data: [{ id: 'deepseek-flash' }] }))
@@ -514,13 +514,27 @@ it('keeps newly saved legacy credentials distinct from a migrated account after 
 
 it('restores the original search account after a failed credential write', async () => {
   await seed(WEB_SEARCH_OWN_CREDENTIAL_ID, 'search-fixture')
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => new Response(null, { status: 429 })),
+  )
   await service(true)
+  await expect(web.search({ query: 'fixture' }, { source: 'codex' })).rejects.toMatchObject({
+    status: 429,
+  })
   const save = vi
     .spyOn(PlaintextCredentialStore.prototype, 'save')
-    .mockRejectedValueOnce(new Error('write failed'))
+    .mockImplementationOnce(async () => {
+      expect(web.activeRequests).toBeGreaterThan(0)
+      expect(web.getStatus().state).toBe('missing-key')
+      await expect(web.provider({ id: 'you', action: 'verify', keyless: true })).rejects.toThrow(
+        '请等待',
+      )
+      throw Error('write failed')
+    })
   try {
     await expect(credentials.clearAll()).rejects.toThrow('write failed')
-    expect(web.getStatus().state).toBe('ready')
+    expect(web.getStatus().state).toBe('cooldown')
     expect(get().busy).toBe(false)
     await service()
     expect(web.getStatus()).toMatchObject({ enabled: true, state: 'ready', monthlyLimit: 17 })

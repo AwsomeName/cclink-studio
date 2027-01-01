@@ -17,6 +17,19 @@ const entries: Placement[] = [
 ]
 const names = (list: Placement[]) => list.map((item) => item.id)
 describe('workspace capabilities', () => {
+  it('keeps cloud storage independent of the deployment migration', () => {
+    const layout = readCapabilities({
+      order: ['cloud-services', 'cloud-storage'],
+      hidden: ['cloud-storage'],
+    })
+    expect(layout.order).toEqual(['backend-hosting', 'cloud-storage'])
+    expect(
+      layoutEntries(
+        layout.order.map((id) => ({ id })),
+        layout,
+      ).others,
+    ).toEqual([{ id: 'cloud-storage' }])
+  })
   it('keeps the default view first through legacy hides and a subsequent reorder', () => {
     const catalog = [...entries, { id: 'default', locked: true }]
     const old = readCapabilities({

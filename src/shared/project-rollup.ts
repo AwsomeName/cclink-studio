@@ -124,6 +124,8 @@ export const rollupCandidate = z
     date: day,
     mode: z.enum(['incremental', 'replay', 'rewrite']),
     baseHash: z.string(),
+    rulesHash: z.string().optional(),
+    input: z.string().optional(),
     baseText: z.string(),
     blocks: z.array(insertBlock).optional(),
     /** Reports already merged into a rewrite, recorded only when it is applied. */
@@ -171,7 +173,14 @@ export const rollupState = z.object({
   undecided: z.array(insertBlock).optional(),
   /** The group picked last time for a project, offered as the default next time. */
   homes: z.record(z.string(), z.string()).optional(),
-  written: z.object({ date: day, hash: z.string(), rewrite: z.boolean().optional() }).optional(),
+  written: z
+    .object({
+      date: day,
+      hash: z.string(),
+      input: z.string().optional(),
+      rewrite: z.boolean().optional(),
+    })
+    .optional(),
   completed: day.optional(),
   checkedAt: z.number().optional(),
   fetchRetry: z
@@ -190,7 +199,7 @@ export interface RollupView {
   settings: RollupSettings
   order: import('./runtime-order').TextSlot[]
   state: Omit<RollupState, 'consumed' | 'undecided' | 'homes'>
-  last?: Omit<RollupWrite, 'before' | 'after' | 'consumed' | 'undecided'>
+  last?: Omit<RollupWrite, 'before' | 'after' | 'consumed' | 'undecided'> & { diff?: string[] }
   undecided: { id: string; projectId: string; title: string; text: string; suggested?: string }[]
   groups: string[]
   candidate?: Omit<RollupCandidate, 'baseText' | 'markdown' | 'merged'> & {

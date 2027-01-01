@@ -1,0 +1,2582 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>CCLink Studio · Google Drive 云存储交互原型</title>
+<style>
+  :root {
+    --bg-titlebar: #191c22;
+    --titlebar-top: #1f232a;
+    --titlebar-well: rgba(7, 9, 13, 0.52);
+    --titlebar-label: #adb7c6;
+    --titlebar-icon: #8996a9;
+    --titlebar-accent: #76bbff;
+    --bg-sidebar: #252526;
+    --bg-workbench: #1e1e1e;
+    --bg-agent: #252526;
+    --bg-statusbar: #007acc;
+    --bg-tab: #2d2d2d;
+    --bg-tab-active: #1e1e1e;
+    --bg-input: #3c3c3c;
+    --bg-card: #24262b;
+    --bg-card-elev: #2a2d34;
+    --bg-hover: #2a2d2e;
+    --bg-active: #37373d;
+    --text-primary: #d4d4d4;
+    --text-secondary: #969696;
+    --text-muted: #6e737c;
+    --text-active: #ffffff;
+    --accent: #0078d4;
+    --accent-hover: #1a8ad4;
+    --accent-soft: rgba(0, 120, 212, 0.16);
+    --green: #4ec9b0;
+    --green-bg: rgba(78, 201, 176, 0.14);
+    --amber: #efca58;
+    --amber-bg: rgba(239, 202, 88, 0.15);
+    --red: #f48771;
+    --red-bg: rgba(244, 135, 113, 0.15);
+    --purple: #c5a0ff;
+    --border: #383b42;
+    --border-subtle: #2b2d31;
+    --shadow-menu: 0 8px 28px rgba(0, 0, 0, 0.58);
+    --radius-sm: 4px;
+    --radius-md: 6px;
+    --radius-lg: 8px;
+    --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+    --mono: "SF Mono", Menlo, Monaco, Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%;
+    overflow: hidden;
+    background: #14161a;
+    color: var(--text-primary);
+    font-family: var(--font);
+    font-size: 13px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+  }
+
+  button, input, select, textarea {
+    font-family: inherit;
+    font-size: inherit;
+    color: inherit;
+  }
+
+  /* ====== 原型场景切换条（最顶层辅助栏，标注非应用本体） ====== */
+  .proto-banner {
+    height: 34px;
+    background: #111318;
+    border-bottom: 1px solid #262a33;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    gap: 10px;
+    font-size: 12px;
+  }
+  .proto-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: #93c5fd;
+    font-weight: 600;
+    letter-spacing: 0.2px;
+    white-space: nowrap;
+  }
+  .proto-badge span.tag {
+    background: rgba(59, 130, 246, 0.18);
+    border: 1px solid rgba(96, 165, 250, 0.32);
+    color: #93c5fd;
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-size: 11px;
+  }
+  .proto-tabs {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    overflow-x: auto;
+  }
+  .proto-tab {
+    background: transparent;
+    border: 1px solid transparent;
+    color: #9aa4b2;
+    padding: 3px 9px;
+    border-radius: 5px;
+    cursor: pointer;
+    font-size: 11.5px;
+    white-space: nowrap;
+    transition: all 120ms;
+  }
+  .proto-tab:hover { background: #1e222b; color: #e2e8f0; }
+  .proto-tab.active {
+    background: #20314a;
+    border-color: #3b6ba8;
+    color: #ffffff;
+  }
+  .proto-hint {
+    color: #7c8594;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+
+  /* ====== Studio 应用外框 ====== */
+  .studio-app {
+    height: calc(100vh - 34px);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  /* ====== 顶部标题栏 ====== */
+  .titlebar {
+    height: 42px;
+    background: var(--bg-titlebar);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 10px;
+    gap: 10px;
+    flex-shrink: 0;
+  }
+  .titlebar-left, .titlebar-right {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .traffic-lights {
+    display: flex;
+    gap: 7px;
+    margin-right: 10px;
+    padding-left: 2px;
+  }
+  .tl { width: 11px; height: 11px; border-radius: 50%; }
+  .tl.red { background: #ff5f57; }
+  .tl.yellow { background: #febc2e; }
+  .tl.green { background: #28c840; }
+
+  .tb-btn {
+    height: 28px;
+    padding: 0 8px;
+    border-radius: 5px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--titlebar-label);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .tb-btn:hover { background: rgba(255,255,255,0.07); color: #fff; }
+  .tb-btn.active { background: #243347; border-color: #355278; color: #fff; }
+  .tb-btn.project-pill {
+    background: #232a35;
+    border: 1px solid #353e4d;
+    color: #eaf2ff;
+    font-weight: 500;
+    padding: 0 10px;
+  }
+  .tb-btn.project-pill.active-proj {
+    background: #1d324c;
+    border-color: #366294;
+  }
+  .tb-btn.chat-pill {
+    background: #22354f;
+    border: 1px solid #325582;
+    color: #d8ebff;
+  }
+
+  .titlebar-search {
+    flex: 1;
+    max-width: 360px;
+    height: 28px;
+    background: var(--titlebar-well);
+    border: 1px solid #2e333e;
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 10px;
+    color: #7e8796;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .titlebar-search:hover { border-color: #464e5e; }
+  .kbd {
+    font-size: 10.5px;
+    color: #8b94a3;
+    background: #232730;
+    border: 1px solid #343944;
+    border-radius: 3px;
+    padding: 0 4px;
+  }
+
+  /* ====== 主体三栏 ====== */
+  .studio-body {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  /* ====== 左侧栏 ====== */
+  .sidebar {
+    width: 248px;
+    background: var(--bg-sidebar);
+    border-right: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    min-height: 0;
+  }
+  .cap-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 2px;
+    padding: 8px 6px 6px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .cap-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    padding: 6px 2px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+    font-size: 11px;
+    position: relative;
+  }
+  .cap-item:hover { background: var(--bg-hover); color: #fff; }
+  .cap-item.active {
+    background: #1e334a;
+    border-color: #2f557d;
+    color: #e8f3ff;
+  }
+  .cap-item .dot {
+    position: absolute;
+    top: 4px;
+    right: 8px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--green);
+  }
+  .cap-item .dot.busy {
+    background: var(--amber);
+    animation: pulse 1.2s infinite;
+  }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+  .sidebar-section-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 10px 4px;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    font-weight: 500;
+  }
+  .sidebar-scroll {
+    flex: 1;
+    overflow-y: auto;
+    padding: 2px 6px 10px;
+  }
+
+  /* 文件树 */
+  .disk-meter {
+    margin: 4px 4px 8px;
+    padding: 8px 9px;
+    background: #1e2024;
+    border: 1px solid #32353c;
+    border-radius: 6px;
+    font-size: 11.5px;
+  }
+  .disk-meter-top {
+    display: flex;
+    justify-content: space-between;
+    margin-bottom: 5px;
+    color: #c7ccd4;
+  }
+  .disk-bar {
+    height: 5px;
+    border-radius: 99px;
+    background: #32363e;
+    overflow: hidden;
+  }
+  .disk-bar-fill {
+    height: 100%;
+    border-radius: 99px;
+    transition: width 300ms ease, background 300ms ease;
+  }
+  .disk-hint {
+    margin-top: 5px;
+    font-size: 11px;
+    color: var(--text-secondary);
+  }
+
+  .tree-node {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 6px;
+    border-radius: 5px;
+    cursor: pointer;
+    font-size: 12.5px;
+    color: var(--text-primary);
+    position: relative;
+  }
+  .tree-node:hover { background: var(--bg-hover); }
+  .tree-node.selected { background: #26384d; color: #fff; }
+  .tree-node.trashed {
+    opacity: 0.55;
+    text-decoration: line-through;
+  }
+  .tree-indent-1 { padding-left: 18px; }
+  .tree-indent-2 { padding-left: 30px; }
+  .tree-name {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tree-size {
+    font-size: 11px;
+    color: var(--text-secondary);
+    font-family: var(--mono);
+    flex-shrink: 0;
+  }
+  .tree-size.large { color: var(--amber); }
+  .tree-badge-cloud {
+    font-size: 10px;
+    padding: 0 4px;
+    border-radius: 3px;
+    background: rgba(78, 201, 176, 0.16);
+    color: var(--green);
+    flex-shrink: 0;
+  }
+  .tree-more-btn {
+    opacity: 0;
+    background: #363940;
+    border: none;
+    color: #d4d4d4;
+    border-radius: 3px;
+    padding: 0 4px;
+    font-size: 11px;
+    cursor: pointer;
+    line-height: 16px;
+  }
+  .tree-node:hover .tree-more-btn,
+  .tree-node.selected .tree-more-btn { opacity: 1; }
+
+  .sidebar-tip {
+    margin: 8px 4px 4px;
+    padding: 7px 9px;
+    background: rgba(0, 120, 212, 0.1);
+    border: 1px dashed rgba(118, 187, 255, 0.32);
+    border-radius: 6px;
+    font-size: 11px;
+    color: #9ecbff;
+    line-height: 1.5;
+  }
+
+  .sidebar-footer {
+    border-top: 1px solid var(--border-subtle);
+    padding: 7px 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    color: var(--text-secondary);
+    font-size: 12px;
+  }
+  .sidebar-footer button {
+    background: transparent;
+    border: none;
+    color: inherit;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    padding: 3px 5px;
+    border-radius: 4px;
+  }
+  .sidebar-footer button:hover { background: var(--bg-hover); color: #fff; }
+
+  /* ====== 中间工作台 ====== */
+  .workbench {
+    flex: 1;
+    background: var(--bg-workbench);
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    position: relative;
+  }
+  .tabbar {
+    height: 36px;
+    background: #232428;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: flex-end;
+    padding: 0 8px;
+    gap: 2px;
+    flex-shrink: 0;
+  }
+  .wb-tab {
+    height: 31px;
+    padding: 0 12px;
+    background: transparent;
+    border: 1px solid transparent;
+    border-bottom: none;
+    border-radius: 6px 6px 0 0;
+    color: var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .wb-tab:hover { color: #e2e2e2; background: rgba(255,255,255,0.03); }
+  .wb-tab.active {
+    background: var(--bg-workbench);
+    border-color: var(--border-subtle);
+    color: #fff;
+  }
+  .wb-tab .pill-count {
+    font-size: 10px;
+    background: #2e3746;
+    color: #93c5fd;
+    padding: 0 5px;
+    border-radius: 99px;
+  }
+
+  .workbench-content {
+    flex: 1;
+    overflow-y: auto;
+    padding: 18px 22px 28px;
+    min-height: 0;
+  }
+
+  /* 通用组件 */
+  .btn {
+    height: 30px;
+    padding: 0 12px;
+    border-radius: 5px;
+    border: 1px solid #444852;
+    background: #2b2e35;
+    color: #e4e7ec;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    font-size: 12px;
+    font-weight: 500;
+    transition: background 120ms, border-color 120ms;
+    white-space: nowrap;
+  }
+  .btn:hover:not(:disabled) { background: #363a43; border-color: #5a606e; }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn-primary {
+    background: var(--accent);
+    border-color: #0b84e3;
+    color: #fff;
+  }
+  .btn-primary:hover:not(:disabled) { background: var(--accent-hover); border-color: #2c9bf0; }
+  .btn-danger {
+    background: rgba(244, 135, 113, 0.14);
+    border-color: rgba(244, 135, 113, 0.4);
+    color: #fca5a5;
+  }
+  .btn-danger:hover:not(:disabled) { background: rgba(244, 135, 113, 0.24); }
+  .btn-sm { height: 26px; padding: 0 9px; font-size: 11.5px; }
+  .btn-ghost {
+    background: transparent;
+    border-color: transparent;
+    color: var(--text-secondary);
+  }
+  .btn-ghost:hover:not(:disabled) { background: var(--bg-hover); color: #fff; }
+
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 99px;
+    font-size: 11px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .badge.green { background: var(--green-bg); color: var(--green); }
+  .badge.blue { background: var(--accent-soft); color: #76bbff; }
+  .badge.amber { background: var(--amber-bg); color: var(--amber); }
+  .badge.red { background: var(--red-bg); color: var(--red); }
+  .badge.gray { background: #2d3038; color: #a7aeb8; }
+
+  .card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: 14px 16px;
+  }
+
+  /* ====== 云盘集中浏览页 ====== */
+  .drive-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+  .drive-title-group h1 {
+    font-size: 17px;
+    font-weight: 600;
+    color: #fff;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .drive-subtitle {
+    margin-top: 3px;
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+
+  .scope-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 14px;
+  }
+  .segmented {
+    display: inline-flex;
+    background: #17191d;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .seg-btn {
+    padding: 5px 11px;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 500;
+  }
+  .seg-btn:hover { color: #e2e8f0; }
+  .seg-btn.active {
+    background: #22354e;
+    color: #ffffff;
+  }
+
+  .stats-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  .stat-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 10px 12px;
+  }
+  .stat-label {
+    font-size: 11px;
+    color: var(--text-secondary);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .stat-value {
+    font-size: 16px;
+    font-weight: 600;
+    color: #fff;
+    margin: 4px 0 6px;
+    font-family: var(--mono);
+  }
+  .stat-sub {
+    font-size: 11px;
+    color: var(--text-secondary);
+  }
+
+  .colab-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 12px;
+    background: #1a212b;
+    border: 1px solid #2d3e54;
+    border-radius: 6px;
+    margin-bottom: 14px;
+    font-size: 12px;
+  }
+  .colab-path {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: #a9d1ff;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .toolbar-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+    flex-wrap: wrap;
+  }
+  .breadcrumbs {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+  .crumb-btn {
+    background: transparent;
+    border: none;
+    color: #9dc7f7;
+    cursor: pointer;
+    padding: 2px 5px;
+    border-radius: 4px;
+  }
+  .crumb-btn:hover { background: rgba(255,255,255,0.06); }
+  .crumb-current { color: #fff; font-weight: 500; }
+
+  .search-input {
+    height: 28px;
+    padding: 0 9px;
+    border-radius: 5px;
+    border: 1px solid var(--border);
+    background: #181a1e;
+    color: var(--text-primary);
+    font-size: 12px;
+    width: 190px;
+    outline: none;
+  }
+  .search-input:focus { border-color: var(--accent); }
+
+  /* 云盘表格 */
+  .drive-table-wrap {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+    background: #202227;
+  }
+  .drive-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+  }
+  .drive-table th {
+    text-align: left;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    padding: 8px 12px;
+    background: #25282f;
+    border-bottom: 1px solid var(--border);
+  }
+  .drive-table td {
+    padding: 9px 12px;
+    border-bottom: 1px solid #2b2e36;
+    vertical-align: middle;
+  }
+  .drive-table tr:last-child td { border-bottom: none; }
+  .drive-table tbody tr:hover { background: #272b33; }
+  .file-cell {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+  }
+  .file-ico {
+    width: 26px;
+    height: 26px;
+    border-radius: 5px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    flex-shrink: 0;
+    font-weight: 600;
+  }
+  .file-ico.video { background: rgba(197, 160, 255, 0.16); color: #c5a0ff; }
+  .file-ico.folder { background: rgba(118, 187, 255, 0.15); color: #76bbff; }
+  .file-ico.weight { background: rgba(78, 201, 176, 0.16); color: #4ec9b0; }
+  .file-ico.archive { background: rgba(239, 202, 88, 0.16); color: #efca58; }
+  .file-meta-name { color: #efefef; font-weight: 500; }
+  .file-meta-sub { font-size: 11px; color: var(--text-secondary); margin-top: 1px; }
+
+  /* 传输队列面板 */
+  .transfer-panel {
+    margin-top: 16px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: #20232a;
+    overflow: hidden;
+  }
+  .transfer-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 9px 12px;
+    background: #262932;
+    border-bottom: 1px solid var(--border);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .transfer-item {
+    padding: 10px 12px;
+    border-bottom: 1px solid #2b2e37;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .transfer-item:last-child { border-bottom: none; }
+  .transfer-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .progress-track {
+    height: 6px;
+    background: #30343e;
+    border-radius: 99px;
+    overflow: hidden;
+  }
+  .progress-fill {
+    height: 100%;
+    border-radius: 99px;
+    background: var(--accent);
+    transition: width 220ms linear;
+  }
+  .progress-fill.done { background: var(--green); }
+  .progress-fill.paused { background: var(--amber); }
+  .progress-fill.error { background: var(--red); }
+
+  /* ====== 设置页（严格复刻 Studio 设置 → 其他服务连接） ====== */
+  .settings-shell {
+    display: flex;
+    height: 100%;
+    min-height: 0;
+  }
+  .settings-nav {
+    width: 196px;
+    background: #202124;
+    border-right: 1px solid var(--border-subtle);
+    padding: 10px 8px;
+    overflow-y: auto;
+    flex-shrink: 0;
+  }
+  .settings-group-title {
+    font-size: 11px;
+    color: #7c828d;
+    padding: 8px 8px 4px;
+    font-weight: 600;
+  }
+  .settings-nav-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 5px;
+    color: var(--text-secondary);
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .settings-nav-item:hover { background: #2a2d33; color: #e6e6e6; }
+  .settings-nav-item.active { background: #193654; color: #8ec5ff; font-weight: 500; }
+
+  .settings-main {
+    flex: 1;
+    overflow-y: auto;
+    padding: 18px 22px 28px;
+    background: var(--bg-workbench);
+  }
+  .conn-grid {
+    display: grid;
+    grid-template-columns: 186px 1fr;
+    gap: 16px;
+    margin-top: 14px;
+    align-items: start;
+  }
+  .conn-subnav-title {
+    font-size: 11px;
+    color: var(--text-secondary);
+    padding: 8px 6px 4px;
+  }
+  .conn-sub-item {
+    width: 100%;
+    text-align: left;
+    padding: 8px 10px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: transparent;
+    cursor: pointer;
+    margin-bottom: 3px;
+  }
+  .conn-sub-item:hover { background: #262930; }
+  .conn-sub-item.active {
+    background: #1a2d44;
+    border-color: #2f5a8c;
+  }
+  .conn-sub-name { font-size: 12.5px; color: #ececec; font-weight: 500; display: block; }
+  .conn-sub-status { font-size: 11px; color: var(--text-secondary); display: block; margin-top: 2px; }
+  .conn-sub-status.ok { color: var(--green); }
+
+  .form-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    margin-top: 12px;
+  }
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .field.full { grid-column: 1 / -1; }
+  .field label {
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    display: flex;
+    justify-content: space-between;
+  }
+  .field input {
+    height: 32px;
+    padding: 0 10px;
+    border-radius: 5px;
+    border: 1px solid #3f434d;
+    background: #181a1e;
+    color: #e8e8e8;
+    font-size: 12px;
+    outline: none;
+  }
+  .field input:focus { border-color: var(--accent); }
+
+  .info-banner {
+    padding: 9px 12px;
+    border-radius: 6px;
+    font-size: 12px;
+    line-height: 1.5;
+    margin-top: 12px;
+  }
+  .info-banner.blue {
+    background: rgba(0, 120, 212, 0.13);
+    border: 1px solid rgba(56, 152, 236, 0.35);
+    color: #b7dcff;
+  }
+  .info-banner.warn {
+    background: rgba(239, 202, 88, 0.1);
+    border: 1px solid rgba(239, 202, 88, 0.3);
+    color: #f3dc91;
+  }
+
+  /* ====== 右侧 Agent 面板 ====== */
+  .agent-panel {
+    width: 344px;
+    background: var(--bg-agent);
+    border-left: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    min-height: 0;
+  }
+  .agent-head {
+    height: 38px;
+    padding: 0 12px;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12.5px;
+    font-weight: 500;
+  }
+  .agent-messages {
+    flex: 1;
+    overflow-y: auto;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .msg {
+    padding: 9px 11px;
+    border-radius: 8px;
+    font-size: 12px;
+    line-height: 1.55;
+    word-break: break-word;
+  }
+  .msg.user {
+    background: #1f334a;
+    border: 1px solid #2e4f73;
+    color: #e6f2ff;
+    align-self: flex-end;
+    max-width: 92%;
+  }
+  .msg.assistant {
+    background: #1d1f23;
+    border: 1px solid #32363e;
+    color: #d6d9df;
+  }
+  .msg .tool-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-family: var(--mono);
+    font-size: 11px;
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: #272b34;
+    color: #93c5fd;
+    margin-bottom: 6px;
+  }
+  .approval-card {
+    margin-top: 8px;
+    padding: 10px;
+    border-radius: 7px;
+    background: #24211b;
+    border: 1px solid #6b5424;
+  }
+  .approval-card h4 {
+    font-size: 12px;
+    color: var(--amber);
+    margin-bottom: 5px;
+  }
+  .approval-meta {
+    font-size: 11.5px;
+    color: #d4cbb7;
+    margin-bottom: 8px;
+    line-height: 1.5;
+  }
+  .blocked-card {
+    margin-top: 6px;
+    padding: 9px 10px;
+    border-radius: 7px;
+    background: rgba(244, 135, 113, 0.11);
+    border: 1px solid rgba(244, 135, 113, 0.42);
+    color: #fecaca;
+    font-size: 11.5px;
+  }
+
+  .quick-prompts {
+    padding: 8px 10px 4px;
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .qp-btn {
+    background: #2d3038;
+    border: 1px solid #3e424d;
+    border-radius: 5px;
+    padding: 4px 8px;
+    font-size: 11px;
+    color: #cbd5e1;
+    cursor: pointer;
+    text-align: left;
+  }
+  .qp-btn:hover { background: #373c47; color: #fff; border-color: #555c6c; }
+  .qp-btn.danger-test {
+    border-color: rgba(244, 135, 113, 0.4);
+    color: #fca5a5;
+  }
+
+  .agent-composer {
+    margin: 6px 10px 10px;
+    background: #1e2024;
+    border: 1px solid #3a3e47;
+    border-radius: 8px;
+    padding: 8px 9px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .agent-composer textarea {
+    width: 100%;
+    min-height: 44px;
+    max-height: 90px;
+    resize: none;
+    border: none;
+    background: transparent;
+    color: #ececec;
+    outline: none;
+    font-size: 12px;
+  }
+  .composer-controls {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .composer-selects {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+  .mini-select {
+    height: 24px;
+    background: #2a2d34;
+    border: 1px solid #3d414b;
+    border-radius: 4px;
+    color: #d4d8e0;
+    font-size: 11px;
+    padding: 0 6px;
+    outline: none;
+    cursor: pointer;
+  }
+  .mini-select.perm-full { border-color: #2f7d65; color: #6ee7b7; }
+  .mini-select.perm-strict { border-color: #8a6427; color: #fcd34d; }
+
+  /* ====== 底部状态栏 ====== */
+  .statusbar {
+    height: 24px;
+    background: var(--bg-statusbar);
+    color: #ffffff;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 10px;
+    font-size: 11.5px;
+    flex-shrink: 0;
+  }
+  .sb-group { display: flex; align-items: center; gap: 12px; }
+  .sb-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    padding: 0 4px;
+    height: 24px;
+  }
+  .sb-item:hover { background: rgba(255,255,255,0.14); }
+
+  /* ====== 右键上下文菜单 ====== */
+  .ctx-menu {
+    position: fixed;
+    z-index: 200;
+    width: 228px;
+    background: #25262b;
+    border: 1px solid #454852;
+    border-radius: 7px;
+    box-shadow: var(--shadow-menu);
+    padding: 5px;
+    display: none;
+  }
+  .ctx-menu.open { display: block; }
+  .ctx-item {
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    border: none;
+    color: #dedede;
+    padding: 6px 9px;
+    border-radius: 5px;
+    font-size: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    cursor: pointer;
+  }
+  .ctx-item:hover { background: #094771; color: #fff; }
+  .ctx-item.highlight { color: #8cc8ff; font-weight: 500; }
+  .ctx-sep { height: 1px; background: #383b44; margin: 4px 4px; }
+
+  /* ====== 弹窗（右键上传确认 / Colab 片段 / OAuth 引导） ====== */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 300;
+    background: rgba(0, 0, 0, 0.58);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal {
+    width: 480px;
+    max-width: 100%;
+    background: #23262d;
+    border: 1px solid #434855;
+    border-radius: 10px;
+    box-shadow: 0 18px 48px rgba(0,0,0,0.65);
+    overflow: hidden;
+  }
+  .modal-head {
+    padding: 13px 16px;
+    border-bottom: 1px solid #333742;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 14px;
+    font-weight: 600;
+    color: #fff;
+  }
+  .modal-body {
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    font-size: 12.5px;
+  }
+  .modal-foot {
+    padding: 11px 16px;
+    border-top: 1px solid #333742;
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    background: #1d2026;
+  }
+
+  .check-card {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    padding: 10px 11px;
+    border-radius: 7px;
+    border: 1px solid #3b404c;
+    background: #1c1f24;
+    cursor: pointer;
+  }
+  .check-card.safe-active {
+    border-color: #2f7d65;
+    background: rgba(78, 201, 176, 0.08);
+  }
+  .check-card input { margin-top: 2px; cursor: pointer; }
+
+  .code-box {
+    background: #15171b;
+    border: 1px solid #333843;
+    border-radius: 6px;
+    padding: 10px 12px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: #b7d7ff;
+    white-space: pre-wrap;
+    user-select: text;
+    line-height: 1.55;
+  }
+
+  .toast {
+    position: fixed;
+    bottom: 36px;
+    left: 50%;
+    transform: translateX(-50%) translateY(14px);
+    background: #1e293b;
+    border: 1px solid #3b82f6;
+    color: #f1f5f9;
+    padding: 7px 14px;
+    border-radius: 7px;
+    font-size: 12px;
+    box-shadow: 0 10px 28px rgba(0,0,0,0.45);
+    opacity: 0;
+    pointer-events: none;
+    transition: all 180ms ease;
+    z-index: 400;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  details.guide {
+    border: 1px solid #343944;
+    border-radius: 6px;
+    padding: 8px 11px;
+    background: #1b1d22;
+    font-size: 12px;
+  }
+  details.guide summary {
+    cursor: pointer;
+    color: #93c5fd;
+    font-weight: 500;
+  }
+  details.guide ol {
+    margin: 8px 0 2px 18px;
+    color: #c4cad4;
+    line-height: 1.7;
+  }
+</style>
+</head>
+<body>
+
+<!-- 原型切换导览栏（仅原型演示使用） -->
+<div class="proto-banner">
+  <div class="proto-badge">
+    <span class="tag">交互原型 · 待确认</span>
+    <span>Google Drive 20 TB 云存储接入</span>
+  </div>
+  <div class="proto-tabs" id="protoTabs">
+    <button class="proto-tab active" data-scene="upload">1 右键大文件上传 + 腾空间</button>
+    <button class="proto-tab" data-scene="browse">2 集中入口浏览与按需下载</button>
+    <button class="proto-tab" data-scene="agent">3 Agent 直接操作（完全访问）</button>
+    <button class="proto-tab" data-scene="settings">4 设置 · 免安装 OAuth 连接</button>
+  </div>
+  <div class="proto-hint">离线交互原型 · 所有操作均为本地模拟</div>
+</div>
+
+<!-- Studio 真实布局复刻 -->
+<div class="studio-app">
+  <!-- 顶栏 -->
+  <div class="titlebar">
+    <div class="titlebar-left">
+      <div class="traffic-lights"><span class="tl red"></span><span class="tl yellow"></span><span class="tl green"></span></div>
+      <button class="tb-btn" title="我的空间">⌂ 我的空间</button>
+      <button class="tb-btn" title="项目管理">⊞ 项目管理</button>
+      <button class="tb-btn project-pill active-proj" id="projPill">📁 蓝牙戒指宣发</button>
+      <button class="tb-btn" title="打开或新建项目">＋</button>
+    </div>
+
+    <div class="titlebar-search" onclick="showToast('全局搜索支持检索本机文件；云盘内容在云盘集中入口按需检索，不占本地磁盘')">
+      <span>🔍 全局搜索文件、云盘或操作…</span>
+      <span class="kbd">⌘P</span>
+    </div>
+
+    <div class="titlebar-right">
+      <button class="tb-btn" id="btnTopSettings" onclick="switchScene('settings')">⚙ 设置</button>
+      <button class="tb-btn">👤 CCLink 登录/注册</button>
+      <button class="tb-btn">🤖 Bot</button>
+      <button class="tb-btn chat-pill">💬 对话</button>
+    </div>
+  </div>
+
+  <!-- 主体 -->
+  <div class="studio-body">
+    <!-- 左侧栏 -->
+    <aside class="sidebar" id="mainSidebar">
+      <div class="cap-grid">
+        <button class="cap-item" onclick="switchTab('home')"><span>🏠</span><span>首页</span></button>
+        <button class="cap-item active" id="capFiles" onclick="selectSidebarMode('files')"><span>📁</span><span>文件</span></button>
+        <button class="cap-item" onclick="showToast('Git 同步仍管 ≤50 MB 源码与配置，与云盘互补')"><span>🔄</span><span>同步</span></button>
+        <button class="cap-item" id="capDrive" onclick="switchScene('browse')">
+          <span class="dot" id="driveCapDot"></span>
+          <span>☁️</span><span>云盘</span>
+        </button>
+        <button class="cap-item" onclick="showToast('宣发视频导出成片可直接右键上传至 Google Drive')"><span>🎬</span><span>视频创作</span></button>
+        <button class="cap-item" onclick="showToast('后端托管（Cloudflare 等）与云存储独立分域')"><span>🖥</span><span>后端</span></button>
+        <button class="cap-item" onclick="showToast('本地终端')"><span>&gt;_</span><span>终端</span></button>
+        <button class="cap-item" onclick="showToast('更多项目能力')"><span>⊞</span><span>全部</span></button>
+      </div>
+
+      <!-- 本机磁盘空间提示（小硬盘二手 Mac 关键痛点） -->
+      <div class="disk-meter">
+        <div class="disk-meter-top">
+          <span>💻 本机 Mac 剩余空间</span>
+          <strong id="localDiskFreeText" style="color: var(--amber);">19.4 GB</strong>
+        </div>
+        <div class="disk-bar">
+          <div class="disk-bar-fill" id="localDiskBar" style="width: 92%; background: var(--amber);"></div>
+        </div>
+        <div class="disk-hint" id="localDiskHint">硬盘紧张 · 右键大视频传云盘并校验腾空间</div>
+      </div>
+
+      <div class="sidebar-section-header">
+        <span>项目文件 · 蓝牙戒指宣发</span>
+        <span style="font-size:10.5px;color:#7caae0;">右键大文件上传</span>
+      </div>
+
+      <div class="sidebar-scroll" id="fileTree"></div>
+
+      <div class="sidebar-tip">
+        💡 <b>交互提示</b>：对上方任意文件/目录<b>右键</b>（或点右侧 <code>⋯</code>）发起上传；也可切换顶部场景查看集中浏览、Agent 权限和 OAuth 设置。
+      </div>
+
+      <div class="sidebar-footer">
+        <button onclick="switchScene('settings')">⚙ 项目与云盘设置</button>
+        <span style="font-size:11px;color:var(--green);" id="sidebarDriveState">Drive 已连</span>
+      </div>
+    </aside>
+
+    <!-- 中间工作台 -->
+    <main class="workbench">
+      <!-- 顶部 Tab Bar（在设置页隐藏） -->
+      <div class="tabbar" id="workbenchTabbar">
+        <button class="wb-tab" id="tabHome" onclick="switchTab('home')">🏠 首页</button>
+        <button class="wb-tab active" id="tabDrive" onclick="switchTab('drive')">
+          ☁️ 云盘 · 集中浏览
+          <span class="pill-count" id="tabTransferBadge">2</span>
+        </button>
+        <button class="wb-tab" id="tabSettings" onclick="switchTab('settings')">⚙ 设置 · Google Drive</button>
+      </div>
+
+      <!-- 视图 A：项目首页 + 快捷提示 -->
+      <div class="workbench-content" id="viewHome" style="display:none;">
+        <div class="drive-header">
+          <div class="drive-title-group">
+            <h1>📁 蓝牙戒指宣发</h1>
+            <div class="drive-subtitle">~/Projects/ring-promo · Git 管文稿与工程配置，Google Drive 管宣发视频与大素材</div>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button class="btn" onclick="openUploadModal('f_v3_bili')">↑ 上传成片到云盘</button>
+            <button class="btn btn-primary" onclick="switchTab('drive')">☁️ 打开云盘集中入口</button>
+          </div>
+        </div>
+        <div class="card" style="margin-bottom:14px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <strong style="color:#fff;">已绑定本项目云端目录（20 TB Google One）</strong>
+            <span class="badge green">已连接 · 0 B 隐式同步占用</span>
+          </div>
+          <div style="font-family:var(--mono);font-size:12px;color:#93c5fd;margin-bottom:10px;">
+            MyDrive/CCLink Studio/蓝牙戒指宣发/
+          </div>
+          <div style="color:var(--text-secondary);font-size:12px;line-height:1.6;">
+            • 本项目共有 <b>5 个云端大文件（共 21.8 GB）</b> 存放在 Google Drive，未占用本机小硬盘。<br/>
+            • 右键左侧文件树中的 <code>v3-B站横屏-4K.mp4 (2.8 GB)</code> 可直接上传，核验 MD5 一致后自动移入本机废纸篓腾出硬盘。
+          </div>
+        </div>
+        <div class="stats-grid">
+          <div class="stat-card">
+            <div class="stat-label"><span>本机大文件待归档</span><span class="badge amber">占盘</span></div>
+            <div class="stat-value">19.3 GB</div>
+            <div class="stat-sub">2 个 4K 成片 + 1 个原始素材目录</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label"><span>云端已归档资产</span><span class="badge green">安全</span></div>
+            <div class="stat-value">21.8 GB</div>
+            <div class="stat-sub">随时在任意 Mac 按需下载</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label"><span>Colab GPU 中转路径</span><span class="badge blue">就绪</span></div>
+            <div class="stat-value" style="font-size:13px;padding-top:3px;">/content/drive/MyDrive/…</div>
+            <div class="stat-sub">权重产物可直接回查与增量拉取</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 视图 B：云盘集中浏览与下载 + 传输队列 -->
+      <div class="workbench-content" id="viewDrive">
+        <div class="drive-header">
+          <div class="drive-title-group">
+            <h1>
+              ☁️ Google Drive 云存储
+              <span class="badge green" id="driveConnBadge">已连接 · zhangsan@gmail.com</span>
+            </h1>
+            <div class="drive-subtitle">
+              原生 Drive API v3（免装桌面端 / 免 rclone）· 只列目录清单、按需下载、0 后台缓存占盘
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button class="btn" onclick="openUploadModal('f_v3_bili')">↑ 上传本地文件</button>
+            <button class="btn" onclick="simulateExternalColabFile()">⚡ 模拟 Colab/网页新写入文件</button>
+            <button class="btn" onclick="switchTab('settings')">⚙ 连接设置</button>
+          </div>
+        </div>
+
+        <!-- 作用域切换条 -->
+        <div class="scope-bar">
+          <div class="segmented" id="scopeSwitch">
+            <button class="seg-btn active" data-scope="project">当前项目 · 蓝牙戒指宣发</button>
+            <button class="seg-btn" data-scope="all-studio">全部 Studio 云盘目录 (3 个项目)</button>
+            <button class="seg-btn" data-scope="mydrive">我的云端硬盘（完整浏览）</button>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <span class="badge green" id="agentScopeHint">✓ 界面与 Agent 共享全部权限 · 零模块审批</span>
+          </div>
+        </div>
+
+        <!-- 配额与空间状态卡 -->
+        <div class="stats-grid">
+          <div class="stat-card">
+            <div class="stat-label">
+              <span>Google One 总空间</span>
+              <span style="color:var(--green);">剩余 16.6 TB</span>
+            </div>
+            <div class="stat-value">3.4 TB <span style="font-size:12px;color:var(--text-secondary);font-weight:400;">/ 20 TB</span></div>
+            <div class="disk-bar"><div class="disk-bar-fill" style="width:17%;background:var(--green);"></div></div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">
+              <span>今日 API 上传额度（滚动 24h）</span>
+              <span id="quotaStatusTag" style="color:#93c5fd;">正常</span>
+            </div>
+            <div class="stat-value" id="dailyUploadVal">18.2 GB <span style="font-size:12px;color:var(--text-secondary);font-weight:400;">/ 750 GB</span></div>
+            <div class="disk-bar"><div class="disk-bar-fill" id="dailyUploadBar" style="width:3%;background:var(--accent);"></div></div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">
+              <span>本机 Mac 剩余磁盘</span>
+              <span id="diskCardStatus" style="color:var(--amber);">空间偏紧</span>
+            </div>
+            <div class="stat-value" id="diskCardVal">19.4 GB <span style="font-size:12px;color:var(--text-secondary);font-weight:400;">/ 256 GB</span></div>
+            <div class="stat-sub">下载前自动校验余量，防止撑爆系统盘</div>
+          </div>
+        </div>
+
+        <!-- Colab 挂载路径衔接条 -->
+        <div class="colab-strip" id="colabStrip">
+          <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+            <span class="badge blue">Colab 挂载路径</span>
+            <span class="colab-path" id="colabPathText">/content/drive/MyDrive/CCLink Studio/蓝牙戒指宣发/</span>
+          </div>
+          <div style="display:flex;gap:6px;flex-shrink:0;">
+            <button class="btn btn-sm" onclick="openColabModal()">📋 复制 Colab 挂载代码</button>
+          </div>
+        </div>
+
+        <!-- 目录面包屑 + 筛选 -->
+        <div class="toolbar-row">
+          <div class="breadcrumbs" id="breadcrumbs"></div>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <select class="mini-select" id="typeFilter" onchange="renderDriveTable()" style="height:28px;">
+              <option value="all">全部类型</option>
+              <option value="video">🎬 视频素材 / 成片</option>
+              <option value="weight">🧠 模型权重 / 数据集</option>
+              <option value="archive">📦 归档包 / CAD</option>
+            </select>
+            <input type="text" class="search-input" id="driveSearch" placeholder="按文件名筛选当前目录…" oninput="renderDriveTable()" />
+          </div>
+        </div>
+
+        <!-- 云端文件清单 -->
+        <div class="drive-table-wrap">
+          <table class="drive-table">
+            <thead>
+              <tr>
+                <th style="width:40%;">名称与说明</th>
+                <th style="width:12%;">大小</th>
+                <th style="width:14%;">来源 / 更新</th>
+                <th style="width:14%;">本机状态</th>
+                <th style="width:20%;text-align:right;">操作</th>
+              </tr>
+            </thead>
+            <tbody id="driveTableBody"></tbody>
+          </table>
+        </div>
+
+        <!-- 主进程持久传输队列 -->
+        <div class="transfer-panel">
+          <div class="transfer-head">
+            <div style="display:flex;align-items:center;gap:8px;">
+              <span>⇄ 主进程传输队列（支持断点续传 · 切换项目不中断）</span>
+              <span class="badge blue" id="queueCountBadge">2 项记录</span>
+            </div>
+            <div style="display:flex;gap:6px;">
+              <button class="btn btn-sm" onclick="simulateNetworkDrop()">📡 模拟断网测试</button>
+              <button class="btn btn-sm" onclick="simulateQuotaLimit()">⚠ 模拟 750 GB 限流</button>
+            </div>
+          </div>
+          <div id="transferList"></div>
+        </div>
+      </div>
+
+      <!-- 视图 C：设置 → 其他服务连接 → Google Drive（严格对齐真实 Studio 设置页） -->
+      <div class="settings-shell" id="viewSettings" style="display:none;">
+        <div class="settings-nav">
+          <div class="settings-group-title">通用</div>
+          <div class="settings-nav-item">🎨 外观</div>
+          <div class="settings-nav-item">📝 编辑器</div>
+          <div class="settings-nav-item">⌨ 快捷键</div>
+          <div class="settings-group-title">模型与服务</div>
+          <div class="settings-nav-item">🔑 服务商与密钥</div>
+          <div class="settings-nav-item">🌐 联网搜索</div>
+          <div class="settings-nav-item active">🔌 其他服务连接</div>
+          <div class="settings-group-title">Agent</div>
+          <div class="settings-nav-item">🤖 Agent 与模型</div>
+          <div class="settings-nav-item">🛡 Agent 行为与工具</div>
+          <div class="settings-group-title">远程与共享</div>
+          <div class="settings-nav-item">☁️ CCLink</div>
+          <div class="settings-nav-item">🖥 CodexHost</div>
+          <div class="settings-nav-item">📂 局域网目录共享</div>
+          <div class="settings-group-title">工作台</div>
+          <div class="settings-nav-item">🌐 网络与代理</div>
+          <div class="settings-nav-item">🌿 Git 备份与同步</div>
+          <div class="settings-nav-item">📦 组件管理</div>
+        </div>
+
+        <div class="settings-main">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;">
+            <div>
+              <h1 style="font-size:18px;color:#fff;font-weight:600;">其他服务连接</h1>
+              <p style="font-size:12px;color:var(--text-secondary);margin-top:3px;">
+                选择要用的服务完成本机连接。凭证统一保存在 Studio 本地凭证文件，不依赖系统钥匙串。
+              </p>
+            </div>
+            <button class="btn" onclick="switchTab('drive')">← 返回云盘工作台</button>
+          </div>
+
+          <div class="conn-grid">
+            <!-- 服务子导航 -->
+            <div>
+              <div class="conn-subnav-title">开发服务</div>
+              <button class="conn-sub-item" onclick="showToast('GitHub 已沿用现有实现，此处聚焦 Google Drive')">
+                <span class="conn-sub-name">GitHub</span>
+                <span class="conn-sub-status ok">已验证</span>
+              </button>
+              <button class="conn-sub-item" onclick="showToast('Cloudflare 负责 Worker / Pages / D1，不做大文件网盘')">
+                <span class="conn-sub-name">Cloudflare</span>
+                <span class="conn-sub-status ok">已验证</span>
+              </button>
+
+              <div class="conn-subnav-title">大文件云存储（统一 Provider）</div>
+              <button class="conn-sub-item active">
+                <span class="conn-sub-name">Google Drive</span>
+                <span class="conn-sub-status ok" id="settingsSubStatus">已授权 · 20 TB</span>
+              </button>
+              <button class="conn-sub-item" onclick="showToast('二期预留：购买家用 NAS 后可复用同一套云存储界面与右键上传')">
+                <span class="conn-sub-name">NAS / S3 / WebDAV</span>
+                <span class="conn-sub-status">架构预留 · 二期</span>
+              </button>
+            </div>
+
+            <!-- Google Drive 详情卡 -->
+            <div class="card">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+                <div>
+                  <h2 style="font-size:15px;color:#fff;display:flex;align-items:center;gap:8px;">
+                    Google Drive
+                    <span class="badge blue">Drive API v3 原生直连</span>
+                  </h2>
+                  <p style="font-size:12px;color:var(--text-secondary);margin-top:3px;">
+                    免安装 Google Drive 桌面端、免纳管 rclone 安装包；使用系统默认浏览器完成 OAuth 授权。
+                  </p>
+                </div>
+                <span class="badge green" id="settingsConnBadge">● 已连接</span>
+              </div>
+
+              <div class="info-banner blue" id="oauthStatusBanner">
+                <b>当前已授权账号</b>：<code>zhangsan@gmail.com</code> · Google One 20 TB（已用 3.4 TB）<br/>
+                <b>授权范围</b>：BYO 个人桌面端 OAuth（支持读写 Studio 上传文件 + 读取 Colab/网页端写入的外部文件）<br/>
+                <b>全局根目录</b>：<code>MyDrive/CCLink Studio/</code>（各项目在此目录下独立隔离绑定）
+              </div>
+
+              <div class="form-grid">
+                <div class="field">
+                  <label><span>连接别名</span></label>
+                  <input type="text" id="inputAlias" value="个人 Google One 20 TB" />
+                </div>
+                <div class="field">
+                  <label><span>默认云端根目录</span></label>
+                  <input type="text" id="inputRootName" value="CCLink Studio" />
+                </div>
+                <div class="field full">
+                  <label>
+                    <span>OAuth Client ID（桌面端应用）</span>
+                    <span style="color:#8ec5ff;">多台 Mac 可共用同一组 ID</span>
+                  </label>
+                  <input type="text" id="inputClientId" value="" />
+                </div>
+                <div class="field full">
+                  <label>
+                    <span>OAuth Client Secret</span>
+                    <span style="color:var(--text-secondary);">仅存于本机明文凭证文件，不进项目与 Git</span>
+                  </label>
+                  <input type="password" id="inputClientSecret" value="" />
+                </div>
+              </div>
+
+              <div style="display:flex;align-items:center;gap:8px;margin-top:14px;flex-wrap:wrap;">
+                <button class="btn btn-primary" onclick="simulateOAuthLogin()">🌐 通过系统浏览器授权登录</button>
+                <button class="btn" onclick="showToast('已验证连接：账号有效，剩余空间 16.6 TB，代理链路正常')">✓ 重新核验连接</button>
+                <button class="btn btn-danger" id="btnDisconnect" onclick="toggleOAuthConnection()">断开并清除本机令牌</button>
+              </div>
+
+              <details class="guide" style="margin-top:14px;">
+                <summary>📖 3 分钟免费获取个人 OAuth Client ID（无需绑银行卡）</summary>
+                <ol>
+                  <li>打开 Google Cloud Console，新建一个免费项目（无需启用计费或绑定信用卡），启用 <b>Google Drive API</b>。</li>
+                  <li>在「OAuth 同意屏幕」选择 External，填写应用名称并添加自己的 Gmail；<b>建议点击「发布应用（In production）」且不提交敏感审核</b>——个人自用点一次「继续访问未验证应用」即可获得长期有效的刷新令牌，避免 Testing 模式 7 天自动掉线。</li>
+                  <li>在「凭据 → 创建 OAuth 客户端 ID」选择<b>「桌面应用 (Desktop app)」</b>，复制 Client ID 和 Client Secret 填入上方，你名下所有 Mac 共用这同一组即可。</li>
+                </ol>
+              </details>
+
+              <div class="info-banner warn">
+                <b>安全与合规边界（NO_SYSTEM_KEYCHAIN）</b>：<br/>
+                • <code>refreshToken</code> 由主进程 <code>CredentialService</code> 保存在 <code>~/Library/Application Support/CCLink Studio/credentials/credentials.json</code>（权限 0600），不调用 macOS 钥匙串。<br/>
+                • 短期 <code>accessToken</code> 仅驻留主进程内存，不写盘、不进日志、不暴露给任何 Agent。<br/>
+                • 断开连接仅清除本机令牌，不会删除任何云端文件或项目绑定配置。
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- 右侧 Agent 面板 -->
+    <aside class="agent-panel">
+      <div class="agent-head">
+        <span style="display:flex;align-items:center;gap:6px;">
+          <span>💬 蓝牙戒指宣发 · 对话</span>
+        </span>
+        <span class="badge gray" id="agentRunBadge">● 空闲</span>
+      </div>
+
+      <div class="agent-messages" id="agentMessages"></div>
+
+      <!-- 一键测试 Agent 直接执行（完全访问零审批） -->
+      <div class="quick-prompts">
+        <button class="qp-btn" onclick="triggerAgentPrompt('list')">🔍 查云盘里的成片和权重</button>
+        <button class="qp-btn" onclick="triggerAgentPrompt('upload')">↑ 传抖音竖屏成片并腾空间</button>
+        <button class="qp-btn" onclick="triggerAgentPrompt('download')">↓ 下载 Colab 权重到项目</button>
+        <button class="qp-btn" onclick="triggerAgentPrompt('cross')">📂 跨项目/全盘查素材并拉取</button>
+      </div>
+
+      <div class="agent-composer">
+        <div style="font-size:11px;color:#7e8796;display:flex;justify-content:space-between;">
+          <span>@ 挂载文件、云盘目录或任务资源</span>
+          <span style="color:var(--green);">云盘工具：全部权限直接执行</span>
+        </div>
+        <textarea id="agentInput" placeholder="直接指令 Agent 查全盘、上传成片、校验腾空间或按需下载…" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendCustomAgent();}"></textarea>
+        <div class="composer-controls">
+          <div class="composer-selects">
+            <select class="mini-select" id="agentBackend" title="所有本机 Agent 共用同一套主进程完全访问授权">
+              <option value="本机 Codex">本机 Codex</option>
+              <option value="本机 Claude">本机 Claude</option>
+              <option value="本机 agy">本机 agy</option>
+              <option value="OpenCode">OpenCode</option>
+              <option value="项目 Bot">项目 Bot</option>
+            </select>
+            <select class="mini-select perm-full" id="permMode" onchange="onPermChange()" title="复用 Studio 主进程统一权限，模块不追加审批或私有限制">
+              <option value="full" selected>权限：完全访问（零审批）</option>
+              <option value="auto">权限：自动（宿主统一）</option>
+              <option value="strict">权限：严格（宿主统一）</option>
+            </select>
+          </div>
+          <button class="btn btn-primary btn-sm" onclick="sendCustomAgent()">发送 ↑</button>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- 底部状态栏 -->
+  <div class="statusbar">
+    <div class="sb-group">
+      <div class="sb-item" onclick="switchTab('drive')">☰ 后台任务 · 蓝牙戒指宣发</div>
+      <div class="sb-item">🌿 main</div>
+      <div class="sb-item" id="sbTransferStatus" onclick="switchTab('drive')">☁️ Drive 已连 · 无活动传输</div>
+    </div>
+    <div class="sb-group">
+      <div class="sb-item" id="sbDisk">💻 剩余 19.4 GB</div>
+      <div class="sb-item" onclick="switchTab('settings')">🔌 权限档：<span id="sbPermLabel">完全访问</span></div>
+      <div class="sb-item">CCLink Studio 原型</div>
+    </div>
+  </div>
+</div>
+
+<!-- 右键上下文菜单 -->
+<div class="ctx-menu" id="ctxMenu">
+  <button class="ctx-item" onclick="closeCtxMenu();showToast('在编辑器 / 预览中打开')"><span>👁 预览 / 打开</span></button>
+  <button class="ctx-item" onclick="closeCtxMenu();showToast('在 Finder 中显示')"><span>📂 在 Finder 中显示</span></button>
+  <div class="ctx-sep"></div>
+  <button class="ctx-item highlight" id="ctxUploadBtn" onclick="onCtxUpload()">
+    <span>☁️ 上传到 Google Drive…</span>
+    <span style="font-size:10.5px;opacity:0.85;">云存储</span>
+  </button>
+  <button class="ctx-item" id="ctxUploadFreeBtn" onclick="onCtxUpload(true)">
+    <span>🧹 上传并校验后移入废纸篓</span>
+  </button>
+  <div class="ctx-sep"></div>
+  <button class="ctx-item" onclick="closeCtxMenu();showToast('复制相对路径')"><span>📋 复制路径</span></button>
+  <button class="ctx-item" onclick="closeCtxMenu();showToast('重命名')"><span>✏️ 重命名</span></button>
+</div>
+
+<!-- 上传确认弹窗 -->
+<div class="modal-backdrop" id="uploadModal">
+  <div class="modal">
+    <div class="modal-head">
+      <span>☁️ 上传到 Google Drive</span>
+      <button class="btn btn-ghost btn-sm" onclick="closeModal('uploadModal')">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="card" style="padding:10px 12px;background:#1b1e24;">
+        <div style="font-size:12px;color:var(--text-secondary);">待上传本地条目</div>
+        <div style="font-size:13.5px;color:#fff;font-weight:600;margin-top:3px;" id="upSourceName">v3-B站横屏-4K.mp4</div>
+        <div style="font-size:11.5px;color:var(--amber);margin-top:2px;font-family:var(--mono);" id="upSourceMeta">exports/v3-B站横屏-4K.mp4 · 2.8 GB</div>
+      </div>
+
+      <div class="field">
+        <label><span>目标云端目录（默认落在当前项目，可任选已连接网盘路径）</span></label>
+        <select class="mini-select" id="upTargetSubdir" style="height:32px;font-size:12px;">
+          <option value="exports/">MyDrive/CCLink Studio/蓝牙戒指宣发/exports/（宣发成片）</option>
+          <option value="raw-footage/">MyDrive/CCLink Studio/蓝牙戒指宣发/raw-footage/（原始素材）</option>
+          <option value="datasets/">MyDrive/CCLink Studio/蓝牙戒指宣发/datasets/（Colab 数据集）</option>
+          <option value="archives/">MyDrive/CCLink Studio/蓝牙戒指宣发/archives/（归档备份）</option>
+          <option value="shared-assets/">MyDrive/宣发公共素材库/（跨项目公共目录）</option>
+        </select>
+      </div>
+
+      <div class="field" id="upFolderModeWrap" style="display:none;">
+        <label><span>文件夹上传方式</span></label>
+        <select class="mini-select" id="upFolderMode" style="height:32px;font-size:12px;">
+          <option value="archive">打包成单个 .tar.zst 归档上传（推荐，适合大量素材且附带 SHA-256 清单）</option>
+          <option value="tree">保持原目录逐文件上传（适合 Colab 直接读取子文件）</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label><span>同名文件处理策略（防止 Google Drive 产生同名重复副本）</span></label>
+        <select class="mini-select" id="upConflictPolicy" style="height:32px;font-size:12px;">
+          <option value="version">更新同一 fileId（保留 Drive 历史版本，不产生同名幽灵文件）</option>
+          <option value="rename">自动附加时间戳另存新文件</option>
+          <option value="skip">若远端已存在同名文件则跳过</option>
+        </select>
+      </div>
+
+      <label class="check-card" id="freeSpaceCard">
+        <input type="checkbox" id="upMoveToTrash" onchange="syncFreeSpaceCard()" />
+        <div>
+          <div style="color:#fff;font-weight:500;">上传并核对 MD5 一致后，将本地原文件移入废纸篓释放空间</div>
+          <div style="font-size:11.5px;color:var(--text-secondary);margin-top:2px;">
+            安全保障：仅当 Google Drive 返回的 MD5 校验和与本地文件完全一致时才移入废纸篓；断网、取消或校验失败绝不动本地原件。
+          </div>
+        </div>
+      </label>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" onclick="closeModal('uploadModal')">取消</button>
+      <button class="btn btn-primary" onclick="confirmStartUpload()">开始断点续传上传</button>
+    </div>
+  </div>
+</div>
+
+<!-- Colab 挂载代码弹窗 -->
+<div class="modal-backdrop" id="colabModal">
+  <div class="modal">
+    <div class="modal-head">
+      <span>📋 Colab GPU 挂载与路径衔接片段</span>
+      <button class="btn btn-ghost btn-sm" onclick="closeModal('colabModal')">✕</button>
+    </div>
+    <div class="modal-body">
+      <div style="font-size:12px;color:var(--text-secondary);">
+        在 Google Colab Notebook 首个单元格运行即可直连本项目绑定的 20 TB 目录；训练产物写入 <code>OUT_DIR</code> 后，回到 Studio 即可零占盘浏览并按需拉取：
+      </div>
+      <div class="code-box" id="colabSnippet">from google.colab import drive
+drive.mount('/content/drive')
+
+PROJECT_ROOT = '/content/drive/MyDrive/CCLink Studio/蓝牙戒指宣发'
+DATA_DIR     = f'{PROJECT_ROOT}/datasets'
+OUT_DIR      = f'{PROJECT_ROOT}/weights'
+EXPORTS_DIR  = f'{PROJECT_ROOT}/exports'
+print('Connected:', PROJECT_ROOT)</div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" onclick="closeModal('colabModal')">关闭</button>
+      <button class="btn btn-primary" onclick="copyColabSnippet()">复制代码片段</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+  // ====== 原型状态 ======
+  const state = {
+    connected: true,
+    localDiskFreeGB: 19.4,
+    dailyUploadedGB: 18.2,
+    activeTab: 'drive',
+    driveScope: 'project',
+    driveSubfolder: '',
+    ctxFileId: null,
+    uploadFileId: null,
+    pendingApproval: null,
+
+    localFiles: [
+      { id: 'd_exports', name: 'exports', type: 'folder', indent: 0, sizeGB: 4.7, path: 'exports' },
+      { id: 'f_v3_bili', name: 'v3-B站横屏-4K.mp4', type: 'video', indent: 1, sizeGB: 2.8, path: 'exports/v3-B站横屏-4K.mp4', uploaded: false, trashed: false },
+      { id: 'f_v3_douyin', name: 'v3-抖音竖屏-4K.mp4', type: 'video', indent: 1, sizeGB: 1.9, path: 'exports/v3-抖音竖屏-4K.mp4', uploaded: false, trashed: false },
+      { id: 'd_raw', name: 'raw-footage（4K实拍）', type: 'folder', indent: 0, sizeGB: 14.6, path: 'raw-footage', uploaded: false, trashed: false },
+      { id: 'd_cad', name: 'cad', type: 'folder', indent: 0, sizeGB: 0.05, path: 'cad' },
+      { id: 'f_step', name: 'ring-shell-v2.step', type: 'archive', indent: 1, sizeGB: 0.048, path: 'cad/ring-shell-v2.step', uploaded: true, trashed: false },
+      { id: 'f_readme', name: 'STUDIO_HOME.md', type: 'doc', indent: 0, sizeGB: 0.0001, path: 'STUDIO_HOME.md', uploaded: false, trashed: false },
+    ],
+
+    cloudFiles: [
+      { id: 'c1', scope: 'project', folder: 'exports', name: 'v2-粗剪版-4K.mp4', kind: 'video', sizeGB: 3.4, updated: '昨天 21:10 · MacBook Air', local: false, md5: '8a91e4c2', project: '蓝牙戒指宣发' },
+      { id: 'c2', scope: 'project', folder: 'raw-footage', name: '2026-12-28-棚拍原始素材.tar.zst', kind: 'archive', sizeGB: 12.6, updated: '3 天前 · Mac mini', local: false, md5: '3f02b910', project: '蓝牙戒指宣发' },
+      { id: 'c3', scope: 'project', folder: 'weights', name: 'lora-ring-v2.safetensors', kind: 'weight', sizeGB: 1.4, updated: '2 小时前 · Colab A100', local: false, md5: 'd18c772e', project: '蓝牙戒指宣发' },
+      { id: 'c4', scope: 'project', folder: 'datasets', name: 'ring-product-shots-v1.zip', kind: 'archive', sizeGB: 4.3, updated: '昨天 16:40 · Studio 上传', local: false, md5: '94be10f3', project: '蓝牙戒指宣发' },
+      { id: 'c5', scope: 'project', folder: 'archives', name: 'ring-shell-v2.step', kind: 'archive', sizeGB: 0.048, updated: '昨天 11:05 · Studio 上传', local: true, md5: 'aa1904b2', project: '蓝牙戒指宣发' },
+
+      // 其他 Studio 项目（全部 Studio 云盘视图）
+      { id: 'c6', scope: 'all-studio', folder: 'AI眼镜结构设计/exports', name: 'AI眼镜发布会-主宣片-4K.mov', kind: 'video', sizeGB: 8.9, updated: '12-24 · Mac Studio', local: false, md5: '51cb82a0', project: 'AI眼镜结构设计' },
+      { id: 'c7', scope: 'all-studio', folder: 'CCLink官网改版/assets', name: 'hero-demo-60fps.mp4', kind: 'video', sizeGB: 1.2, updated: '12-27 · MacBook Pro', local: false, md5: '77de2011', project: 'CCLink官网改版' },
+
+      // 个人网盘其他目录（界面与完全访问 Agent 共用同一云盘服务）
+      { id: 'c8', scope: 'mydrive', folder: '宣发公共素材库/4K空镜', name: '2026-城市夜景航拍-4K.mov', kind: 'video', sizeGB: 6.2, updated: '我的云端硬盘 · 全部权限可用', local: false, md5: 'a810c3e1', project: '我的云端硬盘' },
+      { id: 'c9', scope: 'mydrive', folder: '归档备份', name: '2026-历史宣发工程包.zip', kind: 'archive', sizeGB: 0.42, updated: '我的云端硬盘 · 全部权限可用', local: false, md5: 'b921d4f2', project: '我的云端硬盘' },
+    ],
+
+    transfers: [
+      {
+        id: 't1',
+        direction: 'upload',
+        name: '2026-12-28-棚拍原始素材.tar.zst',
+        target: '蓝牙戒指宣发/raw-footage/',
+        sizeGB: 12.6,
+        progress: 100,
+        status: 'done',
+        detail: 'MD5 校验通过（3f02b910）· 原文件已移入本机废纸篓，释放 12.6 GB',
+        moveToTrash: true,
+      },
+      {
+        id: 't2',
+        direction: 'download',
+        name: 'ring-shell-v2.step',
+        target: '本地 cad/ring-shell-v2.step',
+        sizeGB: 0.048,
+        progress: 100,
+        status: 'done',
+        detail: 'Range 下载完成 · SHA-256 一致',
+      }
+    ],
+
+    messages: [
+      {
+        role: 'assistant',
+        tool: 'drive_status',
+        text: '已接入主进程 Google Drive（当前权限：<b>完全访问 · 零审批</b>）。\n界面能做的所有云盘操作（列举全盘与项目目录、上传大视频、核验后移废纸篓腾空间、按需下载、移入云端回收站），所有本机 Agent 都可直接执行，模块不追加任何审批或私有限制。'
+      }
+    ]
+  };
+
+  // ====== 工具函数 ======
+  function fmtSize(gb) {
+    if (gb < 0.001) return Math.round(gb * 1024 * 1024) + ' KB';
+    if (gb < 1) return Math.round(gb * 1024) + ' MB';
+    return gb.toFixed(1) + ' GB';
+  }
+
+  let toastTimer = null;
+  function showToast(msg) {
+    const el = document.getElementById('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2800);
+  }
+
+  function updateDiskUI() {
+    const free = Math.max(0.5, state.localDiskFreeGB);
+    const usedPct = Math.min(98, Math.max(20, Math.round(((256 - free) / 256) * 100)));
+    const color = free < 22 ? 'var(--amber)' : 'var(--green)';
+    document.getElementById('localDiskFreeText').textContent = free.toFixed(1) + ' GB';
+    document.getElementById('localDiskFreeText').style.color = color;
+    document.getElementById('localDiskBar').style.width = usedPct + '%';
+    document.getElementById('localDiskBar').style.background = color;
+    document.getElementById('localDiskHint').textContent = free < 22
+      ? '硬盘紧张 · 右键大视频传云盘并校验腾空间'
+      : '本机空间已缓解 · 云端资产保留完整备份';
+    document.getElementById('diskCardVal').innerHTML = `${free.toFixed(1)} GB <span style="font-size:12px;color:var(--text-secondary);font-weight:400;">/ 256 GB</span>`;
+    document.getElementById('diskCardStatus').textContent = free < 22 ? '空间偏紧' : '余量良好';
+    document.getElementById('diskCardStatus').style.color = color;
+    document.getElementById('sbDisk').textContent = `💻 剩余 ${free.toFixed(1)} GB`;
+
+    const dailyPct = Math.min(100, (state.dailyUploadedGB / 750) * 100);
+    document.getElementById('dailyUploadVal').innerHTML = `${state.dailyUploadedGB.toFixed(1)} GB <span style="font-size:12px;color:var(--text-secondary);font-weight:400;">/ 750 GB</span>`;
+    document.getElementById('dailyUploadBar').style.width = Math.max(3, dailyPct) + '%';
+  }
+
+  // ====== 渲染左侧文件树 ======
+  function renderFileTree() {
+    const container = document.getElementById('fileTree');
+    container.innerHTML = state.localFiles.map(f => {
+      const icon = f.type === 'folder' ? '📂' : f.type === 'video' ? '🎬' : f.type === 'archive' ? '🧊' : '📄';
+      const isLarge = f.sizeGB >= 0.5 && !f.trashed;
+      return `
+        <div class="tree-node tree-indent-${f.indent} ${f.trashed ? 'trashed' : ''}"
+             data-id="${f.id}"
+             oncontextmenu="openCtxMenu(event, '${f.id}')"
+             onclick="onTreeNodeClick('${f.id}')">
+          <span>${icon}</span>
+          <span class="tree-name" title="${f.path}">${f.name}</span>
+          ${f.trashed ? '<span class="tree-badge-cloud">已腾空间</span>' : f.uploaded ? '<span class="tree-badge-cloud">已上云</span>' : ''}
+          <span class="tree-size ${isLarge ? 'large' : ''}">${fmtSize(f.sizeGB)}</span>
+          ${!f.trashed ? `<button class="tree-more-btn" title="操作菜单" onclick="event.stopPropagation();openCtxMenuAtButton(event,'${f.id}')">⋯</button>` : ''}
+        </div>
+      `;
+    }).join('');
+  }
+
+  function onTreeNodeClick(id) {
+    const f = state.localFiles.find(x => x.id === id);
+    if (!f) return;
+    if (f.trashed) {
+      showToast(`${f.name} 已校验上传云盘并移入本机废纸篓；可在云盘集中入口按需重新下载`);
+      return;
+    }
+    if (f.sizeGB >= 0.5) {
+      showToast(`已选中 ${f.name}（${fmtSize(f.sizeGB)}）· 右键或点 ⋯ 可直接上传到 Google Drive`);
+    } else {
+      showToast(`已选中 ${f.name}（小文件建议继续走 Git 同步）`);
+    }
+  }
+
+  // ====== 右键上下文菜单 ======
+  function openCtxMenu(e, id) {
+    e.preventDefault();
+    const f = state.localFiles.find(x => x.id === id);
+    if (!f || f.trashed) return;
+    state.ctxFileId = id;
+    const menu = document.getElementById('ctxMenu');
+    menu.style.left = Math.min(window.innerWidth - 240, e.clientX) + 'px';
+    menu.style.top = Math.min(window.innerHeight - 220, e.clientY) + 'px';
+    menu.classList.add('open');
+  }
+  function openCtxMenuAtButton(e, id) {
+    const rect = e.target.getBoundingClientRect();
+    openCtxMenu({ preventDefault(){}, clientX: rect.left, clientY: rect.bottom + 4 }, id);
+  }
+  function closeCtxMenu() {
+    document.getElementById('ctxMenu').classList.remove('open');
+  }
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('.ctx-menu') && !e.target.closest('.tree-more-btn')) closeCtxMenu();
+  });
+
+  function onCtxUpload(withFree = false) {
+    closeCtxMenu();
+    openUploadModal(state.ctxFileId, withFree);
+  }
+
+  // ====== 上传弹窗与任务执行 ======
+  function openUploadModal(fileId, precheckFree = false) {
+    if (!state.connected) {
+      showToast('Google Drive 尚未授权，请先在「设置 → 其他服务连接」完成登录');
+      switchTab('settings');
+      return;
+    }
+    const f = state.localFiles.find(x => x.id === fileId);
+    if (!f) return;
+    state.uploadFileId = fileId;
+    document.getElementById('upSourceName').textContent = f.name;
+    document.getElementById('upSourceMeta').textContent = `${f.path} · ${fmtSize(f.sizeGB)}`;
+    document.getElementById('upFolderModeWrap').style.display = f.type === 'folder' ? 'flex' : 'none';
+    document.getElementById('upTargetSubdir').value = f.type === 'folder' ? 'raw-footage/' : 'exports/';
+    document.getElementById('upMoveToTrash').checked = precheckFree;
+    syncFreeSpaceCard();
+    document.getElementById('uploadModal').classList.add('open');
+  }
+
+  function syncFreeSpaceCard() {
+    const checked = document.getElementById('upMoveToTrash').checked;
+    document.getElementById('freeSpaceCard').classList.toggle('safe-active', checked);
+  }
+
+  function closeModal(id) {
+    document.getElementById(id).classList.remove('open');
+  }
+
+  function confirmStartUpload() {
+    const f = state.localFiles.find(x => x.id === state.uploadFileId);
+    if (!f) return;
+    const subdir = document.getElementById('upTargetSubdir').value;
+    const moveToTrash = document.getElementById('upMoveToTrash').checked;
+    const isArchive = f.type === 'folder' && document.getElementById('upFolderMode').value === 'archive';
+    const uploadName = isArchive ? f.name.replace(/（.*）/, '') + '.tar.zst' : f.name;
+    closeModal('uploadModal');
+    switchTab('drive');
+    startTransfer({
+      direction: 'upload',
+      sourceFileId: f.id,
+      name: uploadName,
+      target: `蓝牙戒指宣发/${subdir}`,
+      folder: subdir.replace('/', ''),
+      kind: isArchive ? 'archive' : (f.type === 'video' ? 'video' : 'archive'),
+      sizeGB: f.sizeGB,
+      moveToTrash
+    });
+  }
+
+  function startTransfer(opts) {
+    const id = 't_' + Date.now();
+    const task = {
+      id,
+      direction: opts.direction,
+      sourceFileId: opts.sourceFileId,
+      cloudFileId: opts.cloudFileId,
+      name: opts.name,
+      target: opts.target,
+      folder: opts.folder || 'exports',
+      kind: opts.kind || 'video',
+      sizeGB: opts.sizeGB,
+      progress: 4,
+      status: 'running',
+      moveToTrash: !!opts.moveToTrash,
+      detail: opts.direction === 'upload'
+        ? 'Resumable Upload 分片上传中（16 MB/片 · 断点 URI 已落盘）…'
+        : 'HTTP Range 分片下载中（写入 .part 临时文件）…',
+    };
+    state.transfers.unshift(task);
+    renderTransfers();
+    runTransferTimer(task);
+  }
+
+  const activeTimers = new Map();
+  function runTransferTimer(task) {
+    clearInterval(activeTimers.get(task.id));
+    const timer = setInterval(() => {
+      if (task.status !== 'running') {
+        clearInterval(timer);
+        return;
+      }
+      task.progress = Math.min(100, task.progress + 16);
+      if (task.progress >= 100) {
+        clearInterval(timer);
+        task.status = 'done';
+        if (task.direction === 'upload') {
+          state.dailyUploadedGB += task.sizeGB;
+          const lf = state.localFiles.find(x => x.id === task.sourceFileId);
+          if (lf) {
+            lf.uploaded = true;
+            if (task.moveToTrash) {
+              lf.trashed = true;
+              state.localDiskFreeGB += lf.sizeGB;
+            }
+          }
+          const exists = state.cloudFiles.find(c => c.name === task.name && c.folder === task.folder);
+          if (!exists) {
+            state.cloudFiles.unshift({
+              id: 'c_' + Date.now(),
+              scope: 'project',
+              folder: task.folder,
+              name: task.name,
+              kind: task.kind,
+              sizeGB: task.sizeGB,
+              updated: '刚刚 · Studio 上传',
+              local: !task.moveToTrash,
+              md5: Math.random().toString(16).slice(2, 10),
+              project: '蓝牙戒指宣发'
+            });
+          } else {
+            exists.updated = '刚刚 · 覆盖更新同 fileId';
+            exists.local = !task.moveToTrash;
+          }
+          task.detail = task.moveToTrash
+            ? `MD5 校验一致 · 本地原文件已移入废纸篓，释放 ${fmtSize(task.sizeGB)}`
+            : 'MD5 校验一致 · 已完成云端归档（本地原文件已保留）';
+          showToast(task.moveToTrash ? `✅ 上传校验通过，已移入废纸篓并释放 ${fmtSize(task.sizeGB)}` : `✅ ${task.name} 上传完成`);
+        } else {
+          state.localDiskFreeGB = Math.max(0.5, state.localDiskFreeGB - task.sizeGB);
+          const cf = state.cloudFiles.find(c => c.id === task.cloudFileId);
+          if (cf) cf.local = true;
+          task.detail = `下载完成并校验 MD5 一致 · 已落盘至 ${task.target}`;
+          showToast(`✅ ${task.name} 已按需下载到当前项目`);
+        }
+        renderFileTree();
+        renderDriveTable();
+        updateDiskUI();
+      }
+      renderTransfers();
+    }, 360);
+    activeTimers.set(task.id, timer);
+  }
+
+  function resumeTransfer(id) {
+    const t = state.transfers.find(x => x.id === id);
+    if (!t) return;
+    t.status = 'running';
+    t.detail = `已向 Google Drive 核对断点偏移（${t.progress}%），继续分片传输…`;
+    document.getElementById('quotaStatusTag').textContent = '正常';
+    document.getElementById('quotaStatusTag').style.color = '#93c5fd';
+    renderTransfers();
+    runTransferTimer(t);
+    showToast(`▶ 已从 ${t.progress}% 断点恢复传输，未重头重传`);
+  }
+
+  function cancelTransfer(id) {
+    const t = state.transfers.find(x => x.id === id);
+    if (!t) return;
+    t.status = 'cancelled';
+    t.detail = '已取消传输 · 已清理未完成临时分片，本地原文件未受影响';
+    clearInterval(activeTimers.get(id));
+    renderTransfers();
+    showToast('已安全取消任务');
+  }
+
+  function simulateNetworkDrop() {
+    const running = state.transfers.find(x => x.status === 'running');
+    if (!running) {
+      // 创建一个处于 38% 中断状态的演示任务
+      state.transfers.unshift({
+        id: 't_drop_' + Date.now(),
+        direction: 'upload',
+        sourceFileId: 'f_v3_bili',
+        name: 'v3-B站横屏-4K.mp4',
+        target: '蓝牙戒指宣发/exports/',
+        folder: 'exports',
+        kind: 'video',
+        sizeGB: 2.8,
+        progress: 38,
+        status: 'paused',
+        moveToTrash: false,
+        detail: '网络中断已暂停（已传 1.06 GB · sessionUri 有效 7 天），联网后点「断点续传」'
+      });
+      renderTransfers();
+      showToast('已模拟 38% 断网中断：sessionUri 已持久化，点击「断点续传」即可续上');
+      return;
+    }
+    running.status = 'paused';
+    running.detail = `网络中断（停在 ${running.progress}% · sessionUri 已持久化），点「断点续传」恢复`;
+    renderTransfers();
+    showToast(`已暂停在 ${running.progress}%，点击「断点续传」可从断点继续`);
+  }
+
+  function simulateQuotaLimit() {
+    state.dailyUploadedGB = 750;
+    updateDiskUI();
+    document.getElementById('quotaStatusTag').textContent = '今日已达上限';
+    document.getElementById('quotaStatusTag').style.color = 'var(--amber)';
+    const running = state.transfers.find(x => x.status === 'running');
+    if (running) {
+      running.status = 'quota_paused';
+      running.detail = '触达 Google Drive 每日 750 GB 上传上限（403 userRateLimitExceeded），已保留断点等待恢复';
+    } else {
+      state.transfers.unshift({
+        id: 't_quota_' + Date.now(),
+        direction: 'upload',
+        sourceFileId: 'f_v3_douyin',
+        name: 'v3-抖音竖屏-4K.mp4',
+        target: '蓝牙戒指宣发/exports/',
+        folder: 'exports',
+        kind: 'video',
+        sizeGB: 1.9,
+        progress: 52,
+        status: 'quota_paused',
+        moveToTrash: false,
+        detail: '触达 750 GB 每日上传配额 · 已保留 52% 断点，不丢任务、不误删本地文件'
+      });
+    }
+    renderTransfers();
+    showToast('已模拟 750 GB 限流：任务转入 quota_paused 保留进度');
+  }
+
+  function renderTransfers() {
+    const list = document.getElementById('transferList');
+    const runningCount = state.transfers.filter(x => x.status === 'running').length;
+    document.getElementById('tabTransferBadge').textContent = state.transfers.length;
+    document.getElementById('queueCountBadge').textContent = `${state.transfers.length} 项记录`;
+    const sb = document.getElementById('sbTransferStatus');
+    const dot = document.getElementById('driveCapDot');
+    if (!state.connected) {
+      sb.textContent = '☁️ Drive 未授权（需重新连接）';
+      dot.style.background = 'var(--red)';
+      dot.classList.remove('busy');
+    } else if (runningCount > 0) {
+      const r = state.transfers.find(x => x.status === 'running');
+      sb.textContent = `☁️ ${r.direction === 'upload' ? '上传中' : '下载中'} ${r.name} (${r.progress}%)`;
+      dot.style.background = '';
+      dot.classList.add('busy');
+    } else {
+      sb.textContent = '☁️ Drive 已连 · 20 TB 可用';
+      dot.style.background = 'var(--green)';
+      dot.classList.remove('busy');
+    }
+
+    list.innerHTML = state.transfers.map(t => {
+      const badge =
+        t.status === 'running' ? `<span class="badge blue">${t.direction === 'upload' ? '↑ 上传中' : '↓ 下载中'} ${t.progress}%</span>` :
+        t.status === 'done' ? `<span class="badge green">✓ 已完成</span>` :
+        t.status === 'quota_paused' ? `<span class="badge amber">⚠ 配额暂停 (750 GB)</span>` :
+        t.status === 'paused' ? `<span class="badge amber">⏸ 断网暂停 (${t.progress}%)</span>` :
+        `<span class="badge gray">已取消</span>`;
+      const fillClass = t.status === 'done' ? 'done' : (t.status === 'paused' || t.status === 'quota_paused') ? 'paused' : t.status === 'cancelled' ? 'error' : '';
+      return `
+        <div class="transfer-item">
+          <div class="transfer-row">
+            <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+              <strong style="color:#eee;font-size:12.5px;">${t.name}</strong>
+              <span style="font-size:11px;color:var(--text-secondary);font-family:var(--mono);">${fmtSize(t.sizeGB)} → ${t.target}</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+              ${badge}
+              ${(t.status === 'paused' || t.status === 'quota_paused') ? `<button class="btn btn-primary btn-sm" onclick="resumeTransfer('${t.id}')">▶ 断点续传</button>` : ''}
+              ${(t.status === 'running' || t.status === 'paused' || t.status === 'quota_paused') ? `<button class="btn btn-sm" onclick="cancelTransfer('${t.id}')">取消</button>` : ''}
+            </div>
+          </div>
+          <div class="progress-track"><div class="progress-fill ${fillClass}" style="width:${t.progress}%;"></div></div>
+          <div style="font-size:11.5px;color:var(--text-secondary);">${t.detail}</div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  // ====== 云盘集中浏览表 ======
+  function renderDriveTable() {
+    const scope = state.driveScope;
+    const typeFilter = document.getElementById('typeFilter').value;
+    const q = document.getElementById('driveSearch').value.trim().toLowerCase();
+
+    // 面包屑与提示
+    const bc = document.getElementById('breadcrumbs');
+    const colab = document.getElementById('colabStrip');
+    const scopeHint = document.getElementById('agentScopeHint');
+    if (scope === 'project') {
+      bc.innerHTML = `<button class="crumb-btn" onclick="setScope('all-studio')">CCLink Studio</button><span>/</span><span class="crumb-current">蓝牙戒指宣发（默认目录）</span>`;
+      colab.style.display = 'flex';
+      scopeHint.textContent = '✓ 界面与 Agent 共享全部权限 · 零模块审批';
+      scopeHint.className = 'badge green';
+    } else if (scope === 'all-studio') {
+      bc.innerHTML = `<span class="crumb-current">CCLink Studio / 全部托管项目（跨项目集中找素材）</span>`;
+      colab.style.display = 'none';
+      scopeHint.textContent = '✓ 跨项目目录 · 界面与 Agent 均直接可读写';
+      scopeHint.className = 'badge green';
+    } else {
+      bc.innerHTML = `<span class="crumb-current">我的云端硬盘（已连接账号完整目录）</span>`;
+      colab.style.display = 'none';
+      scopeHint.textContent = '✓ 已连接账号全盘 · 完全访问下 Agent 直接可用';
+      scopeHint.className = 'badge green';
+    }
+
+    let items = state.cloudFiles.filter(f => {
+      if (scope === 'project') return f.scope === 'project';
+      if (scope === 'all-studio') return f.scope === 'project' || f.scope === 'all-studio';
+      return true;
+    });
+    if (typeFilter !== 'all') items = items.filter(f => f.kind === typeFilter);
+    if (q) items = items.filter(f => f.name.toLowerCase().includes(q) || f.folder.toLowerCase().includes(q));
+
+    const tbody = document.getElementById('driveTableBody');
+    if (!state.connected) {
+      tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;padding:30px;color:var(--text-secondary);">Google Drive 凭证已断开，请先前往 <a href="#" style="color:#76bbff;" onclick="switchTab('settings');return false;">设置 → 其他服务连接</a> 重新授权。</td></tr>`;
+      return;
+    }
+    if (items.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--text-secondary);">没有匹配的云端文件</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = items.map(f => {
+      const icoMap = { video: ['🎬','video'], weight: ['🧠','weight'], archive: ['📦','archive'] };
+      const [sym, cls] = icoMap[f.kind] || ['📄','folder'];
+      const isPrivate = f.scope === 'mydrive';
+      return `
+        <tr>
+          <td>
+            <div class="file-cell">
+              <span class="file-ico ${cls}">${sym}</span>
+              <div style="min-width:0;">
+                <div class="file-meta-name">${f.name}</div>
+                <div class="file-meta-sub">${f.project} · /${f.folder}/ · MD5: ${f.md5}</div>
+              </div>
+            </div>
+          </td>
+          <td style="font-family:var(--mono);color:#d7dde6;">${fmtSize(f.sizeGB)}</td>
+          <td style="font-size:11.5px;color:var(--text-secondary);">${f.updated}</td>
+          <td>
+            ${f.local
+              ? '<span class="badge green">本地已有副本</span>'
+              : '<span class="badge gray">仅在云端 · 0 B 占盘</span>'}
+          </td>
+          <td style="text-align:right;white-space:nowrap;">
+            <button class="btn btn-sm btn-primary" onclick="downloadCloudFile('${f.id}')">↓ 下载到项目</button>
+            <button class="btn btn-sm" style="margin-left:4px;" title="移入云端回收站" onclick="trashCloudFile('${f.id}')">🗑</button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  function downloadCloudFile(id) {
+    const f = state.cloudFiles.find(x => x.id === id);
+    if (!f) return;
+    if (f.sizeGB + 2 > state.localDiskFreeGB) {
+      showToast(`⚠ 本机仅剩 ${state.localDiskFreeGB.toFixed(1)} GB，不足以安全下载 ${fmtSize(f.sizeGB)}（预留 2 GB 缓冲），已拦截防爆盘`);
+      return;
+    }
+    startTransfer({
+      direction: 'download',
+      cloudFileId: f.id,
+      name: f.name,
+      target: `本地 ${f.folder.split('/').pop()}/${f.name}`,
+      sizeGB: f.sizeGB,
+    });
+  }
+
+  function trashCloudFile(id) {
+    const idx = state.cloudFiles.findIndex(x => x.id === id);
+    if (idx === -1) return;
+    const [removed] = state.cloudFiles.splice(idx, 1);
+    renderDriveTable();
+    showToast(`🗑 已将 ${removed.name} 移入 Google Drive 回收站（30 天内可在云端找回）`);
+  }
+
+  function simulateExternalColabFile() {
+    if (!state.connected) return showToast('请先连接 Google Drive');
+    const name = `colab-checkpoint-ep${Math.floor(Math.random()*9)+1}.safetensors`;
+    state.cloudFiles.unshift({
+      id: 'c_colab_' + Date.now(),
+      scope: 'project',
+      folder: 'weights',
+      name,
+      kind: 'weight',
+      sizeGB: 2.1,
+      updated: '刚刚 · Colab GPU 外部写入',
+      local: false,
+      md5: Math.random().toString(16).slice(2, 10),
+      project: '蓝牙戒指宣发'
+    });
+    setScope('project');
+    showToast(`⚡ 已检测到 Colab 新写入 ${name}（BYO OAuth 可直接读取外部写入文件）`);
+  }
+
+  function setScope(scope) {
+    state.driveScope = scope;
+    document.querySelectorAll('#scopeSwitch .seg-btn').forEach(b => {
+      b.classList.toggle('active', b.dataset.scope === scope);
+    });
+    renderDriveTable();
+  }
+  document.querySelectorAll('#scopeSwitch .seg-btn').forEach(b => {
+    b.addEventListener('click', () => setScope(b.dataset.scope));
+  });
+
+  // ====== Colab 片段 ======
+  function openColabModal() { document.getElementById('colabModal').classList.add('open'); }
+  function copyColabSnippet() {
+    navigator.clipboard?.writeText(document.getElementById('colabSnippet').textContent).catch(()=>{});
+    closeModal('colabModal');
+    showToast('📋 已复制 Colab 挂载与路径代码片段');
+  }
+
+  // ====== 设置页 OAuth 交互 ======
+  function updateConnectionUI() {
+    const ok = state.connected;
+    document.getElementById('driveConnBadge').textContent = ok ? '已连接 · zhangsan@gmail.com' : '未连接 · 需要授权';
+    document.getElementById('driveConnBadge').className = 'badge ' + (ok ? 'green' : 'red');
+    document.getElementById('sidebarDriveState').textContent = ok ? 'Drive 已连' : 'Drive 未连';
+    document.getElementById('sidebarDriveState').style.color = ok ? 'var(--green)' : 'var(--red)';
+    document.getElementById('settingsSubStatus').textContent = ok ? '已授权 · 20 TB' : '已断开';
+    document.getElementById('settingsSubStatus').className = 'conn-sub-status ' + (ok ? 'ok' : '');
+    document.getElementById('settingsConnBadge').textContent = ok ? '● 已连接' : '● 未授权';
+    document.getElementById('settingsConnBadge').className = 'badge ' + (ok ? 'green' : 'amber');
+    document.getElementById('btnDisconnect').textContent = ok ? '断开并清除本机令牌' : '当前未连接';
+    document.getElementById('btnDisconnect').disabled = !ok;
+    document.getElementById('oauthStatusBanner').innerHTML = ok
+      ? `<b>当前已授权账号</b>：<code>zhangsan@gmail.com</code> · Google One 20 TB（已用 3.4 TB）<br/><b>授权范围</b>：BYO 个人桌面端 OAuth（支持读写 Studio 上传文件 + 读取 Colab/网页端写入的外部文件）<br/><b>全局根目录</b>：<code>MyDrive/${document.getElementById('inputRootName').value || 'CCLink Studio'}/</code>（各项目在此目录下独立隔离绑定）`
+      : `<b>当前未授权</b>：已清除本机 <code>refreshToken</code>，项目绑定配置与云端文件均完好保留。点击下方按钮可通过系统默认浏览器重新授权。`;
+    renderDriveTable();
+    renderTransfers();
+  }
+
+  function simulateOAuthLogin() {
+    showToast('🌐 正在拉起系统默认浏览器并监听 127.0.0.1 随机 loopback 回调…');
+    setTimeout(() => {
+      state.connected = true;
+      updateConnectionUI();
+      showToast('✅ 浏览器 OAuth PKCE 授权完成，refreshToken 已写入本地凭证文件（无钥匙串弹窗）');
+    }, 900);
+  }
+
+  function toggleOAuthConnection() {
+    state.connected = false;
+    updateConnectionUI();
+    showToast('已清除本机 Google Drive 令牌；云端文件与项目绑定已保留');
+  }
+
+  // ====== Agent 协同与统一三档权限 ======
+  function onPermChange() {
+    const sel = document.getElementById('permMode');
+    sel.className = 'mini-select ' + (sel.value === 'full' ? 'perm-full' : sel.value === 'strict' ? 'perm-strict' : '');
+    const map = { strict: '严格', auto: '自动（AI 自评）', full: '完全访问' };
+    document.getElementById('sbPermLabel').textContent = map[sel.value];
+    showToast(`已切换统一权限档为「${map[sel.value]}」（所有本机 Agent 下一轮生效）`);
+  }
+
+  function renderAgentMessages() {
+    const box = document.getElementById('agentMessages');
+    box.innerHTML = state.messages.map((m) => {
+      if (m.role === 'user') {
+        return `<div class="msg user">${m.text}</div>`;
+      }
+      return `
+        <div class="msg assistant">
+          ${m.tool ? `<div class="tool-tag">⚙ ${m.tool}</div>` : ''}
+          <div>${m.text.replace(/\n/g, '<br/>')}</div>
+        </div>
+      `;
+    }).join('');
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function triggerAgentPrompt(kind) {
+    const backend = document.getElementById('agentBackend').value;
+
+    if (!state.connected) {
+      state.messages.push({ role: 'user', text: '操作 Google Drive 云盘' });
+      state.messages.push({ role: 'assistant', tool: 'drive_status', text: '当前 Google Drive 尚未授权，请先在设置页完成连接。' });
+      renderAgentMessages();
+      return;
+    }
+
+    if (kind === 'list') {
+      state.messages.push({ role: 'user', text: '查看本项目云盘里有哪些宣发成片和 Colab 权重' });
+      executeAgentAction('list', backend);
+      return;
+    }
+
+    if (kind === 'upload') {
+      state.messages.push({ role: 'user', text: '把本地 v3-抖音竖屏-4K.mp4 (1.9 GB) 传到云盘 exports/，校验一致后移入废纸篓腾出空间' });
+      executeAgentAction('upload', backend);
+      return;
+    }
+
+    if (kind === 'download') {
+      state.messages.push({ role: 'user', text: '把云盘里 Colab 跑完的 lora-ring-v2.safetensors (1.4 GB) 下载到本项目 weights/' });
+      executeAgentAction('download', backend);
+      return;
+    }
+
+    if (kind === 'cross') {
+      state.messages.push({ role: 'user', text: '去我的云端硬盘查一下其他项目和公共素材库里的 4K 视频，把 hero-demo-60fps.mp4 下到当前项目' });
+      executeAgentAction('cross', backend);
+      return;
+    }
+  }
+
+  function executeAgentAction(kind, backend) {
+    if (kind === 'list') {
+      const projFiles = state.cloudFiles.filter(f => f.scope === 'project');
+      const lines = projFiles.map(f => `• <code>${f.folder}/${f.name}</code>（${fmtSize(f.sizeGB)}，${f.local ? '本机已有' : '仅在云端'}）`).join('\n');
+      state.messages.push({
+        role: 'assistant',
+        tool: 'drive_list ✓ 直接执行',
+        text: `已由 <b>${backend}</b> 直接读取本项目云端目录（无审批），共 ${projFiles.length} 个文件：\n${lines}`
+      });
+    } else if (kind === 'upload') {
+      switchTab('drive');
+      startTransfer({
+        direction: 'upload',
+        sourceFileId: 'f_v3_douyin',
+        name: 'v3-抖音竖屏-4K.mp4',
+        target: '蓝牙戒指宣发/exports/',
+        folder: 'exports',
+        kind: 'video',
+        sizeGB: 1.9,
+        moveToTrash: true
+      });
+      state.messages.push({
+        role: 'assistant',
+        tool: 'drive_upload ✓ 直接执行',
+        text: `已由 <b>${backend}</b> 直接发起断点续传上传 <code>v3-抖音竖屏-4K.mp4 (1.9 GB)</code>，完成后自动核对 MD5 并将本地原文件移入废纸篓释放空间。`
+      });
+    } else if (kind === 'download') {
+      switchTab('drive');
+      downloadCloudFile('c3');
+      state.messages.push({
+        role: 'assistant',
+        tool: 'drive_download ✓ 直接执行',
+        text: `已由 <b>${backend}</b> 直接发起按需下载 <code>lora-ring-v2.safetensors (1.4 GB)</code>，已完成本机磁盘剩余空间预检。`
+      });
+    } else if (kind === 'cross') {
+      switchTab('drive');
+      setScope('mydrive');
+      downloadCloudFile('c7');
+      const crossFiles = state.cloudFiles.filter(f => f.scope !== 'project');
+      const lines = crossFiles.map(f => `• <code>${f.folder}/${f.name}</code>（${fmtSize(f.sizeGB)}）`).join('\n');
+      state.messages.push({
+        role: 'assistant',
+        tool: 'drive_list + drive_download ✓ 直接执行',
+        text: `已由 <b>${backend}</b> 直接枚举已连接云盘的其他项目与个人目录（全部权限直接执行）：\n${lines}\n\n并已直接开始下载 <code>hero-demo-60fps.mp4 (1.2 GB)</code> 到当前项目。`
+      });
+    }
+    renderAgentMessages();
+  }
+
+  function resolveApproval(msgIdx, approved) {
+    const m = state.messages[msgIdx];
+    if (!m || !m.approval) return;
+    m.approval.resolved = true;
+    m.approval.approved = approved;
+    if (approved) {
+      m.approval.action();
+    } else {
+      renderAgentMessages();
+      showToast('已拒绝本次工具调用');
+    }
+  }
+
+  function sendCustomAgent() {
+    const inp = document.getElementById('agentInput');
+    const txt = inp.value.trim();
+    if (!txt) return;
+    inp.value = '';
+    if (txt.includes('跨项目') || txt.includes('全盘') || txt.includes('素材') || txt.includes('硬盘')) {
+      triggerAgentPrompt('cross');
+    } else if (txt.includes('传') || txt.includes('归档')) {
+      triggerAgentPrompt('upload');
+    } else if (txt.includes('下') || txt.includes('拉')) {
+      triggerAgentPrompt('download');
+    } else {
+      triggerAgentPrompt('list');
+    }
+  }
+
+  // ====== 视图与场景切换 ======
+  function switchTab(tab) {
+    state.activeTab = tab;
+    document.getElementById('viewHome').style.display = tab === 'home' ? 'block' : 'none';
+    document.getElementById('viewDrive').style.display = tab === 'drive' ? 'block' : 'none';
+    document.getElementById('viewSettings').style.display = tab === 'settings' ? 'flex' : 'none';
+
+    document.getElementById('tabHome').classList.toggle('active', tab === 'home');
+    document.getElementById('tabDrive').classList.toggle('active', tab === 'drive');
+    document.getElementById('tabSettings').classList.toggle('active', tab === 'settings');
+    document.getElementById('btnTopSettings').classList.toggle('active', tab === 'settings');
+    document.getElementById('capDrive').classList.toggle('active', tab === 'drive');
+    document.getElementById('capFiles').classList.toggle('active', tab !== 'drive');
+  }
+
+  function selectSidebarMode(mode) {
+    if (mode === 'files') {
+      document.getElementById('capFiles').classList.add('active');
+      document.getElementById('capDrive').classList.remove('active');
+    }
+  }
+
+  function switchScene(scene) {
+    document.querySelectorAll('.proto-tab').forEach(b => b.classList.toggle('active', b.dataset.scene === scene));
+    if (scene === 'upload') {
+      switchTab('drive');
+      setScope('project');
+      openUploadModal('f_v3_bili', true);
+    } else if (scene === 'browse') {
+      closeModal('uploadModal');
+      switchTab('drive');
+      setScope('all-studio');
+      showToast('已切到「全部 Studio 云盘目录」，0 占本地盘浏览跨项目大文件并按需下载');
+    } else if (scene === 'agent') {
+      closeModal('uploadModal');
+      switchTab('drive');
+      setScope('project');
+      showToast('右侧 Agent 默认「完全访问」，点击任意快捷指令均零审批直接执行，与界面能力完全一致');
+    } else if (scene === 'settings') {
+      closeModal('uploadModal');
+      switchTab('settings');
+    }
+  }
+
+  document.querySelectorAll('.proto-tab').forEach(btn => {
+    btn.addEventListener('click', () => switchScene(btn.dataset.scene));
+  });
+
+  // ====== 初始化 ======
+  updateDiskUI();
+  renderFileTree();
+  renderDriveTable();
+  renderTransfers();
+  renderAgentMessages();
+</script>
+</body>
+</html>

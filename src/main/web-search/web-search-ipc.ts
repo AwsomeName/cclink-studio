@@ -24,8 +24,31 @@ export function registerWebSearchIpc(
     if (!current) throw new Error('联网搜索当前不可用，其他本地功能可继续使用')
     return current
   }
-  registerTrustedIpcContract(webSearchIpcContracts.query, guard, (_event, input) =>
-    run(() => queryGlobalSource(input, service)),
+  const pending = new Map<string, AbortController>()
+  guard.ipcRegistrations?.onDispose(() => {
+    for (const controller of pending.values()) controller.abort()
+    pending.clear()
+  })
+  registerTrustedIpcContract(webSearchIpcContracts.query, guard, ({ sender }, input) =>
+    run(async () => {
+      if (input.source !== 'web' || input.requestId === undefined)
+        return queryGlobalSource(input, service)
+      const key = sender.id + '/' + input.requestId
+      if (pending.has(key)) throw Error('重复的联网搜索请求')
+      const controller = new AbortController()
+      pending.set(key, controller)
+      const cancel = () => controller.abort()
+      sender.once('destroyed', cancel)
+      try {
+        return await queryGlobalSource(input, service, undefined, controller.signal)
+      } finally {
+        pending.delete(key)
+        sender.off('destroyed', cancel)
+      }
+    }),
+  )
+  registerTrustedIpcContract(webSearchIpcContracts.cancelQuery, guard, ({ sender }, id) =>
+    run(async () => pending.get(sender.id + '/' + id)?.abort()),
   )
   registerTrustedIpcContract(webSearchIpcContracts.provider, guard, (_event, input) =>
     run(() => service().provider(input)),

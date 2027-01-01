@@ -8,6 +8,7 @@ import {
   DEFAULT_POLICY,
   SEARCH_CREDENTIAL_PREFIX,
   WEB_SEARCH_OWN_CREDENTIAL_ID,
+  type SearchCooldown,
   type SearchProviderId,
   type SearchProviderStatus,
   type TaskSearchChoice,
@@ -22,17 +23,18 @@ import {
 } from '../../shared/web-search/web-search-types'
 import type { WebSearchDeclarativeSettings } from '../../shared/settings-declarative-schema'
 
-import { randomUUID } from 'node:crypto'
-import { planSearch, mergeSearchResults } from '../../shared/web-search/search-plan'
+import { createHash, randomUUID } from 'node:crypto'
+import { cooldownLabel, planSearch, mergeSearchResults } from '../../shared/web-search/search-plan'
 import {
   webSearchSettingsInputSchema as webSearchSettingsSchema,
   providerActionSchema,
 } from '../../shared/ipc/web-search-contract'
-import { callProvider, publicUrl, WebSearchError } from './providers'
+import { callProvider, canTryNext, publicUrl, WebSearchError } from './providers'
 export { WebSearchError }
 export { webSearchSettingsSchema }
 const USAGE_MONTHS_KEPT = 24
 
+const counts = z.object({ search: z.number().int().min(0), fetch: z.number().int().min(0) })
 const usageSchema = z.object({
   month: z.string().regex(/^\d{4}-\d{2}$/),
   search: z.number().int().min(0),
@@ -49,10 +51,8 @@ const usageSchema = z.object({
       }),
     )
     .optional(),
-  bySource: z.record(
-    z.string(),
-    z.object({ search: z.number().int().min(0), fetch: z.number().int().min(0) }),
-  ),
+  bySource: z.record(z.string(), counts),
+  bySourceAndProvider: z.record(z.string(), z.record(z.string(), counts)).optional(),
 })
 
 const stateSchema = z.object({
@@ -88,6 +88,7 @@ export interface WebSearchDependencies {
   /** DeepSeek key saved for Claude Code, or null when the agent provider is not DeepSeek. */
   resolveAgentKey(): string | null
   resolveOwnKey(): string | null
+  confirmRemoval?(message: string): Promise<boolean>
   credentials?: {
     resolveCredential(id: string): Readonly<Record<string, string>> | null
     setCredential(input: {
@@ -106,6 +107,9 @@ export interface WebSearchCallOptions {
   source: WebSearchSource
   signal?: AbortSignal
   choice?: TaskSearchChoice
+  preferred?: SearchProviderId[]
+  /** Synchronous reservation immediately before each upstream request, including retries. */
+  consumeRequest?: () => void
   access?: import('../mcp/types').ScheduledSearchAccess
 }
 
@@ -120,6 +124,12 @@ export class WebSearchService {
     usage: [],
   }
   private sharedKey?: () => string | null
+  private readonly cooldowns = new Map<
+    SearchProviderId,
+    { revision: string; cooldown: SearchCooldown }
+  >()
+  private readonly reservations = new Map<string, number>()
+  private activePlans = 0
   private inflight = 0
   private waiting: Array<() => void> = []
   private changing = false
@@ -144,48 +154,47 @@ export class WebSearchService {
   }
 
   get activeRequests() {
-    return this.inflight + this.waiting.length + Number(this.verifying || this.changing)
+    return (
+      Math.max(this.activePlans, this.inflight + this.waiting.length) +
+      Number(this.verifying || this.changing)
+    )
   }
   useConnection(resolve: () => string | null) {
     this.sharedKey = resolve
   }
-  async disableConnection(clearAll = false) {
-    this.state = {
-      ...this.state,
-      lastVerifiedAt: undefined,
-      deepseekEnabled: false,
-      connections: clearAll ? {} : this.state.connections,
-      settings: {
-        ...this.state.settings,
-        enabled: !clearAll && !!Object.values(this.state.connections ?? {}).some((c) => c.enabled),
-        keySource: 'own',
-      },
-    }
-    await this.persist()
-    this.notifyChanged()
+  get connectionKeySource() {
+    return this.state.settings.keySource
   }
-  // Recovery must still work when credential metadata cannot be resolved.
-  connectionSnapshot() {
-    const { enabled, keySource } = this.state.settings
-    return {
-      enabled,
-      keySource,
-      lastVerifiedAt: this.state.lastVerifiedAt,
-      deepseekEnabled: this.state.deepseekEnabled,
-      connections: this.state.connections,
+  async disableConnection(clearAll = false, writeCredentials?: () => Promise<unknown>) {
+    if (this.activeRequests) throw Error('联网搜索正在使用密钥，请稍后再试')
+    this.changing = true
+    try {
+      // Share the same commit/rollback path as an individual provider. A failed
+      // credential write must leave both authorization and cooldowns intact.
+      await this.commit(
+        {
+          ...this.state,
+          lastVerifiedAt: undefined,
+          deepseekEnabled: false,
+          connections: clearAll ? {} : this.state.connections,
+          settings: {
+            ...this.state.settings,
+            enabled:
+              this.state.settings.enabled &&
+              !clearAll &&
+              !!Object.values(this.state.connections ?? {}).some((c) => c.enabled),
+            keySource: 'own',
+          },
+        },
+        writeCredentials,
+        false,
+      )
+      if (clearAll) this.cooldowns.clear()
+      else this.cooldowns.delete('deepseek')
+      this.notifyChanged()
+    } finally {
+      this.changing = false
     }
-  }
-  async restoreConnection(prior: ReturnType<WebSearchService['connectionSnapshot']>) {
-    const { enabled, keySource, lastVerifiedAt } = prior
-    this.state = {
-      ...this.state,
-      lastVerifiedAt,
-      deepseekEnabled: prior.deepseekEnabled,
-      connections: prior.connections,
-      settings: { ...this.state.settings, enabled, keySource },
-    }
-    await this.persist()
-    this.notifyChanged()
   }
   private loaded = false
   private writes: Promise<void> = Promise.resolve()
@@ -229,16 +238,48 @@ export class WebSearchService {
       return null
     }
   }
+  private providerKey(id: SearchProviderId) {
+    if (id === 'deepseek') return this.resolveKey(this.state.settings.keySource)
+    return this.state.connections?.[id]?.keyless ? '' : this.credential(id)?.apiKey
+  }
+
+  private connectionRevision(id: SearchProviderId, key: string) {
+    // The shared DeepSeek connection has no public revision. Never expose or persist its digest.
+    if (!key) return 'keyless:' + this.state.connections?.[id]?.revision
+    const revision =
+      id === 'deepseek'
+        ? this.sharedKey
+          ? 'shared'
+          : this.state.settings.keySource
+        : this.credential(id)?.revision
+    return 'key:' + revision + ':' + createHash('sha256').update(key).digest('hex')
+  }
+
+  private cooldown(id: SearchProviderId, key: string) {
+    const entry = this.cooldowns.get(id)
+    if (!entry) return
+    if (
+      entry.cooldown.until <= this.now().getTime() ||
+      entry.revision !== this.connectionRevision(id, key)
+    ) {
+      this.cooldowns.delete(id)
+      return
+    }
+    return { ...entry.cooldown }
+  }
+
   private rows(): SearchProviderStatus[] {
     return SEARCH_IDS.map((id) => {
       if (id === 'deepseek') {
-        const configured = !!this.resolveKey(this.state.settings.keySource)
+        const key = this.resolveKey(this.state.settings.keySource)
+        const configured = !!key
         const enabled = this.state.deepseekEnabled === true
         return {
           id,
           enabled,
           configured,
           keyless: false,
+          cooldown: key ? this.cooldown(id, key) : undefined,
           verifiedAt: configured
             ? (this.state.lastVerifiedAt ?? (enabled ? 'legacy' : undefined))
             : undefined,
@@ -253,6 +294,7 @@ export class WebSearchService {
         enabled: !!c?.enabled && !!valid,
         configured,
         keyless: !!c?.keyless,
+        cooldown: this.cooldown(id, c?.keyless ? '' : (fields?.apiKey ?? '')),
         verifiedAt: valid ? c.verifiedAt : undefined,
       }
     })
@@ -272,6 +314,19 @@ export class WebSearchService {
     } else if (settings.monthlyLimit && usage.search + usage.fetch >= settings.monthlyLimit) {
       state = 'limit-reached'
       reason = '本月已达 ' + settings.monthlyLimit + ' 次上限'
+    }
+    if (state === 'ready') {
+      const live = providers.filter((r) => r.enabled && r.verifiedAt)
+      if (live.every((r) => r.cooldown)) {
+        state = 'cooldown'
+        const now = this.now().getTime()
+        reason = (settings.policy ?? DEFAULT_POLICY).order
+          .flatMap((id) => {
+            const cooldown = live.find((r) => r.id === id)?.cooldown
+            return cooldown ? [SEARCH_NAMES[id] + ' ' + cooldownLabel(cooldown, now)] : []
+          })
+          .join('，')
+      }
     }
     return {
       ...structuredClone(settings),
@@ -369,19 +424,14 @@ export class WebSearchService {
     if (input.providers.deepseek.keyless) {
       throw new Error('DeepSeek 联网搜索不支持免密钥模式')
     }
-    const currentDeepseek = current.deepseekEnabled
+    // Conflicting aliases must never turn a disabled connection back on when replayed.
+    const nextDeepseekEnabled = input.deepseekEnabled && input.providers.deepseek.enabled
     if (
-      input.deepseekEnabled !== currentDeepseek &&
-      input.providers.deepseek.enabled !== currentDeepseek &&
-      input.deepseekEnabled !== input.providers.deepseek.enabled
-    ) {
-      throw new Error('deepseekEnabled 与 providers.deepseek.enabled 状态不一致')
-    }
-    const nextDeepseekEnabled =
-      input.providers.deepseek.enabled !== currentDeepseek
-        ? input.providers.deepseek.enabled
-        : input.deepseekEnabled
-
+      !this.sharedKey &&
+      input.keySource !== current.keySource &&
+      this.rows().some((r) => r.id === 'deepseek' && r.verifiedAt)
+    )
+      throw new Error('请先验证新的 DeepSeek 密钥')
     const deepseekConfigured = !!this.resolveKey(input.keySource)
     const deepseekVerified =
       deepseekConfigured &&
@@ -426,6 +476,7 @@ export class WebSearchService {
         {
           ...this.state,
           connections: nextConnections,
+          lastVerifiedAt: this.state.lastVerifiedAt ?? (deepseekVerified ? 'legacy' : undefined),
           deepseekEnabled: nextDeepseekEnabled,
           settings: {
             enabled: input.enabled,
@@ -481,7 +532,9 @@ export class WebSearchService {
         const row = this.rows().find((r) => r.id === id)!
         if (!row.verifiedAt) throw Error('请先验证密钥')
         if (id !== 'deepseek') connections[id] = { ...connections[id], enabled: action.enabled }
-        const enabled = action.enabled || this.rows().some((r) => r.id !== id && r.enabled)
+        const enabled =
+          action.enabled ||
+          (this.state.settings.enabled && this.rows().some((r) => r.id !== id && r.enabled))
         await this.commit({
           ...this.state,
           connections,
@@ -491,8 +544,11 @@ export class WebSearchService {
         })
       } else if (action.action === 'clear') {
         if (!this.deps.credentials) throw Error('凭证服务尚未就绪')
+        if (!(await this.deps.confirmRemoval?.('清除 ' + SEARCH_NAMES[id] + ' 本机连接并停用？')))
+          throw Error('已取消清除连接')
         delete connections[id]
-        const enabled = this.rows().some((r) => r.id !== id && r.enabled)
+        const enabled =
+          this.state.settings.enabled && this.rows().some((r) => r.id !== id && r.enabled)
         await this.commit(
           {
             ...this.state,
@@ -501,13 +557,26 @@ export class WebSearchService {
           },
           () => this.deps.credentials!.removeCredential(SEARCH_CREDENTIAL_PREFIX + id),
         )
+        this.cooldowns.delete(id)
       } else {
-        const fields = this.credential(id)
+        // A locked credential store must not be mistaken for an absent You.com key.
+        const fields = this.deps.credentials?.resolveCredential(SEARCH_CREDENTIAL_PREFIX + id)
         const key = action.keyless ? '' : (action.key ?? fields?.apiKey)
         if (!action.keyless && !key) throw Error('请填写 API Key')
         if (!this.deps.credentials && !action.keyless) throw Error('凭证服务尚未就绪')
+        if (
+          action.keyless &&
+          fields &&
+          !(await this.deps.confirmRemoval?.(
+            '切换到免密钥模式？验证成功后将移除本机 You.com 密钥。',
+          ))
+        )
+          throw Error('已取消切换连接')
         const verified = await this.check(action.id, key ?? '', this.state.settings)
         if (!verified.success) throw Error(verified.message)
+        const latest = this.deps.credentials?.resolveCredential(SEARCH_CREDENTIAL_PREFIX + id)
+        if (fields?.revision !== latest?.revision || fields?.apiKey !== latest?.apiKey)
+          throw Error('验证期间连接已变化，请重新确认')
         const revision = action.key || action.keyless ? randomUUID() : fields?.revision
         if (!revision) throw Error('请重新填写密钥')
         connections[id] = {
@@ -534,6 +603,7 @@ export class WebSearchService {
               await this.deps.credentials!.removeCredential(SEARCH_CREDENTIAL_PREFIX + id)
           },
         )
+        this.cooldowns.delete(id)
       }
       return this.getStatus()
     } finally {
@@ -550,13 +620,15 @@ export class WebSearchService {
     this.verifying = true
     try {
       const verified = await this.check('deepseek', key, settings)
-      if (verified.success)
+      if (verified.success) {
         await this.commit({
           ...this.state,
           settings: { ...settings, enabled: true },
           deepseekEnabled: true,
           lastVerifiedAt: this.now().toISOString(),
         })
+        this.cooldowns.delete('deepseek')
+      }
       return verified
     } finally {
       this.verifying = false
@@ -568,7 +640,11 @@ export class WebSearchService {
     settings: WebSearchSettingsInput,
   ): Promise<WebSearchVerifyResult> {
     const usage = this.currentUsage()
-    if (settings.monthlyLimit && usage.search + usage.fetch + 2 > settings.monthlyLimit)
+    if (
+      [settings.monthlyLimit, this.state.settings.monthlyLimit].some(
+        (limit) => limit && usage.search + usage.fetch + 2 > limit,
+      )
+    )
       return { success: false, message: '验证需要两次调用，本月剩余额度不足' }
     const query = id === 'deepseek' ? 'DeepSeek API 文档' : 'MDN Fetch API'
     const url =
@@ -623,20 +699,30 @@ export class WebSearchService {
         ? 'claudeCode'
         : source === 'codex' || source === 'opencode' || source === 'agy'
           ? source
-          : 'owner'
+          : source === 'owner' || source === 'decision'
+            ? 'owner'
+            : undefined
     // These two callers are user-facing surfaces, not agents. Both still obey service and usage limits.
     if (
       source !== 'global-search' &&
       source !== 'techdaily' &&
-      !webSearchBackendEnabled(status.backends, backend)
+      (!backend || !webSearchBackendEnabled(status.backends, backend))
     )
       throw new WebSearchError('DISABLED', '未授权此调用方使用联网搜索')
     if (status.state === 'limit-reached') throw new WebSearchError('LIMIT_REACHED', status.reason!)
-    const plan = planSearch(
-      status.policy,
-      status.providers,
-      source === 'techdaily' ? { strategy: 'single', providers: ['deepseek'] } : options.choice,
-    )
+    const plan = planSearch(status.policy, status.providers, options.choice, {
+      serial: source === 'techdaily' || source === 'global-search',
+      now: this.now().getTime(),
+    })
+    if (!plan.providers.length && plan.cooling.length) {
+      const { status, until } = plan.cooling[0].cooldown!
+      throw new WebSearchError(
+        'COOLDOWN',
+        plan.skipped.join('，'),
+        status,
+        until - this.now().getTime(),
+      )
+    }
     if (!plan.providers.length)
       throw new WebSearchError(
         'MISSING_KEY',
@@ -656,41 +742,14 @@ export class WebSearchService {
       50,
       Math.max(1, Math.trunc(input.count ?? this.state.settings.resultCount)),
     )
-    const plan = this.plan(options)
-    const run = async (id: SearchProviderId) => {
-      try {
-        const value = await this.invoke(
-          id,
-          { query, count, needContent: input.needContent === true },
-          options,
-        )
-        if (!Array.isArray(value)) throw Error()
-        return { id, items: value }
-      } catch (error) {
-        if (!(error instanceof WebSearchError) || error.code === 'CANCELLED') throw error
-        return { id, error }
-      }
-    }
-    const outcomes: Awaited<ReturnType<typeof run>>[] = []
-    if (plan.strategy === 'parallel') {
-      outcomes.push(...(await Promise.all(plan.providers.map(run))))
-    } else {
-      for (const id of plan.providers) {
-        const out = await run(id)
-        outcomes.push(out)
-        if (out.items?.length || out.error?.code === 'LIMIT_REACHED') break
-      }
-    }
-    if (options.signal?.aborted) throw new WebSearchError('CANCELLED', '已取消')
-    const groups = outcomes.flatMap((o) => (o.items ? [o.items] : []))
-    const errors = outcomes.flatMap((o) => (o.error ? [o.error] : []))
-    if (errors.length && !groups.some((group) => group.length)) {
-      throw new WebSearchError(
-        errors[0].code,
-        errors.map((error) => error.message).join('，'),
-        errors[0].status,
-      )
-    }
+    const { plan, outcomes, groups } = await this.executePlan(
+      { query, count, needContent: input.needContent === true },
+      options,
+      (value) => {
+        if (!Array.isArray(value)) throw new WebSearchError('UPSTREAM', '搜索结果格式错误')
+        return value
+      },
+    )
     return {
       strategy: plan.strategy,
       skipped: plan.skipped,
@@ -698,16 +757,88 @@ export class WebSearchService {
         provider: o.id,
         count: o.items?.length,
         error: o.error?.message,
+        status: o.error?.status,
+        retryAfterMs: o.error?.retryAfterMs,
       })),
       results: mergeSearchResults(groups, count),
     }
   }
   async fetchPage(input: { url: string }, options: WebSearchCallOptions) {
     const url = publicUrl(input.url)
-    const id = this.plan(options).providers[0]
-    const page = await this.invoke(id, { url }, options)
-    if (Array.isArray(page)) throw new WebSearchError('UPSTREAM', '网页内容格式错误')
-    return page
+    const { groups } = await this.executePlan({ url }, options, (value) => {
+      if (Array.isArray(value)) throw new WebSearchError('UPSTREAM', '网页内容格式错误')
+      return [value]
+    })
+    return groups[0][0]
+  }
+
+  /** A page is a single-item result. Only an interactive parallel search fans out. */
+  private async executePlan<T>(
+    input: Parameters<typeof callProvider>[3],
+    options: WebSearchCallOptions,
+    itemsOf: (value: Awaited<ReturnType<typeof callProvider>>['value']) => T[],
+  ) {
+    // Keep settings stable while a completed attempt flushes its usage before fallback.
+    this.activePlans++
+    try {
+      const plan = this.plan(options)
+      const parallel = 'query' in input && plan.strategy === 'parallel'
+      const stop = parallel ? new AbortController() : undefined
+      const context = stop
+        ? {
+            ...options,
+            signal: options.signal ? AbortSignal.any([options.signal, stop.signal]) : stop.signal,
+          }
+        : options
+      const run = async (id: SearchProviderId) => {
+        try {
+          const value = await this.invoke(id, input, context)
+          return { id, items: itemsOf(value) }
+        } catch (error) {
+          // A refused reservation must not cancel (or discard) already-paid parallel hits.
+          if (parallel && error instanceof WebSearchError && error.code === 'LIMIT_REACHED')
+            return { id, error }
+          if (!canTryNext(error)) {
+            stop?.abort()
+            throw error
+          }
+          return { id, error }
+        }
+      }
+      const outcomes: Awaited<ReturnType<typeof run>>[] = []
+      if (parallel) {
+        outcomes.push(...(await Promise.all(plan.providers.map(run))))
+      } else {
+        const preferred = options.preferred?.filter((id) => plan.providers.includes(id)) ?? []
+        for (const id of new Set([...preferred, ...plan.providers])) {
+          const out = await run(id)
+          outcomes.push(out)
+          if (out.items?.length) break
+        }
+      }
+      if (options.signal?.aborted) throw new WebSearchError('CANCELLED', '已取消')
+      const groups = outcomes.flatMap((o) => (o.items?.length ? [o.items] : []))
+      const errors = outcomes.flatMap((o) => (o.error ? [o.error] : []))
+      if (errors.length && !groups.length) {
+        const limit = errors.find((e) => e.code === 'LIMIT_REACHED')
+        if (limit) throw limit
+        // A single unauthorized provider cannot stop subsequent daily queries when a
+        // sibling returned an empty result or had a recoverable failure.
+        const unavailable =
+          errors.length === outcomes.length && errors.every((e) => e.routeUnavailable)
+        const first = errors[0]
+        throw new WebSearchError(
+          first.code,
+          errors.map((error) => error.message).join('，'),
+          first.status,
+          first.retryAfterMs,
+          unavailable,
+        )
+      }
+      return { plan, outcomes, groups }
+    } finally {
+      this.activePlans--
+    }
   }
 
   // A single queue also bounds simultaneous calls from different Agent sessions.
@@ -738,25 +869,31 @@ export class WebSearchService {
     if (this.inflight >= (settings.policy ?? DEFAULT_POLICY).concurrency) await this.wait(signal)
     else this.inflight++
     let pending: Promise<void> | undefined
+    const month = monthOf(this.now())
+    let reserved = false
     try {
       if (signal?.aborted) throw new WebSearchError('CANCELLED', '已取消')
       if (draft === undefined) {
-        const usage = this.currentUsage()
+        const usage = this.getUsage(month)
         if (
           settings.monthlyLimit &&
-          usage.search + usage.fetch + this.inflight > settings.monthlyLimit
+          usage.search + usage.fetch + (this.reservations.get(month) ?? 0) >= settings.monthlyLimit
         )
           throw new WebSearchError('LIMIT_REACHED', '本月剩余额度已有请求正在使用或已达上限')
-        if (!this.plan(options).providers.includes(id))
-          throw new WebSearchError('DISABLED', '该服务已停用')
+        const current = this.plan(options)
+        const cooldown = current.cooling.find((row) => row.id === id)?.cooldown
+        if (cooldown) {
+          const now = this.now().getTime()
+          throw new WebSearchError(
+            'COOLDOWN',
+            SEARCH_NAMES[id] + ' ' + cooldownLabel(cooldown, now),
+            cooldown.status,
+            cooldown.until - now,
+          )
+        }
+        if (!current.providers.includes(id)) throw new WebSearchError('DISABLED', '该服务已停用')
       }
-      const key =
-        draft ??
-        (id === 'deepseek'
-          ? this.resolveKey(settings.keySource)
-          : this.state.connections?.[id]?.keyless
-            ? ''
-            : this.credential(id)?.apiKey)
+      const key = draft ?? this.providerKey(id)
       if (key == null) throw new WebSearchError('MISSING_KEY', '请重新验证搜索密钥')
       const kind = 'query' in input ? 'search' : 'fetch'
       // A queued request can outlive a change of device permission.
@@ -764,20 +901,42 @@ export class WebSearchService {
         options.access.blocked('revoked')
         throw new WebSearchError('DISABLED', '任务联网授权已失效')
       }
+      const revision = this.connectionRevision(id, key)
+      options.consumeRequest?.()
+      this.reservations.set(month, (this.reservations.get(month) ?? 0) + 1)
+      reserved = true
       let response
       options.access?.observe(id, 'used')
       try {
-        response = await callProvider(this.fetchImpl, id, key, input, signal)
+        response = await callProvider(this.fetchImpl, id, key, input, signal, () =>
+          this.now().getTime(),
+        )
       } catch (error) {
+        if (error instanceof WebSearchError && (error.status === 429 || error.status === 402)) {
+          if (this.providerKey(id) === key && this.connectionRevision(id, key) === revision) {
+            const duration = error.status === 429 ? (error.retryAfterMs ?? 300000) : 1800000
+            const until = Math.max(
+              this.cooldown(id, key)?.until ?? 0,
+              this.now().getTime() + duration,
+            )
+            if (this.cooldowns.get(id)?.cooldown.until !== until)
+              this.cooldowns.set(id, { revision, cooldown: { status: error.status, until } })
+          }
+        }
         options.access?.observe(id, 'failed')
-        pending = this.record(id, source, kind, true)
+        pending = this.record(month, id, source, kind, true)
         throw error
       }
       const empty = Array.isArray(response.value) && !response.value.length
       options.access?.observe(id, empty ? 'empty' : 'succeeded')
-      pending = this.record(id, source, kind, empty, response.credits)
+      pending = this.record(month, id, source, kind, empty, response.credits)
       return response.value
     } finally {
+      if (reserved) {
+        const left = this.reservations.get(month)! - 1
+        if (left) this.reservations.set(month, left)
+        else this.reservations.delete(month)
+      }
       this.inflight--
       this.waiting.shift()?.()
       await pending
@@ -788,21 +947,22 @@ export class WebSearchService {
   }
 
   private async record(
+    month: string,
     id: SearchProviderId,
     source: WebSearchSource,
     kind: 'search' | 'fetch',
     failed: boolean,
     credits?: number,
   ): Promise<void> {
-    const month = monthOf(this.now())
     let usage = this.state.usage.find((item) => item.month === month)
     if (!usage) {
       usage = emptyUsage(month)
       this.state.usage = [usage, ...this.state.usage].slice(0, USAGE_MONTHS_KEPT)
     }
-    usage.byProvider ??= {
-      deepseek: { search: usage.search, fetch: usage.fetch, failed: usage.failed },
-    }
+    usage.byProvider ??=
+      usage.search || usage.fetch || usage.failed
+        ? { deepseek: { search: usage.search, fetch: usage.fetch, failed: usage.failed } }
+        : {}
     const row = (usage.byProvider[id] ??= { search: 0, fetch: 0, failed: 0 })
     if (credits !== undefined) row.credits = (row.credits ?? 0) + credits
     if (failed) {
@@ -813,9 +973,14 @@ export class WebSearchService {
     if (!failed || id !== 'deepseek') {
       row[kind]++
       usage[kind]++
-      const bucket = (usage.bySource[source] ??= { search: 0, fetch: 0 })
-      bucket[kind]++
     }
+    // Source diagnostics count actual dispatches, including non-billable DeepSeek failures.
+    const bucket = (usage.bySource[source] ??= { search: 0, fetch: 0 })
+    bucket[kind]++
+    usage.bySourceAndProvider ??= {}
+    const sourceRows = (usage.bySourceAndProvider[source] ??= {})
+    const pair = (sourceRows[id] ??= { search: 0, fetch: 0 })
+    pair[kind]++
     await this.persist()
   }
 

@@ -70,7 +70,7 @@ const defaultBootstrappers: OptionalMainServiceBootstrappers = {
   hardware: (runtime) => {
     registerHardwareIpc(() => runtime.hardwareService, runtime.trustedRendererGuard!)
     if (!runtime.cadConversionService) throw new Error('CAD 转换服务未就绪')
-    runtime.hardwareService = new HardwareService(runtime.cadConversionService)
+    runtime.hardwareService = new HardwareService(runtime.cadConversionService, runtime.fileService)
     console.log('[CCLink Studio] 硬件工作区 IPC 已注册')
   },
   'data-source': async (runtime) => {
@@ -146,12 +146,20 @@ export async function bootstrapOptionalMainServices(
       runtime.mainWindow.webContents,
       runtime.terminalSessionStore ?? undefined,
       (hostId) => {
+        if (hostId.startsWith('colab:')) {
+          if (!runtime.colab) throw Error('Colab 未就绪')
+          return runtime.colab.terminal(hostId)
+        }
         if (hostId.startsWith('android:')) {
           if (!runtime.adbBridge) throw new Error('Android ADB 服务未就绪，无法打开 ADB Shell')
           return runtime.adbBridge.resolveAdbShellLaunch(hostId.slice('android:'.length))
         }
         if (!runtime.hostService) throw new Error('主机服务未就绪，无法打开 SSH 终端')
         return runtime.hostService.terminalLaunch(hostId)
+      },
+      (...activity) => runtime.colab?.touch(...activity),
+      (hostId) => {
+        if (hostId.startsWith('colab:')) void runtime.colab?.tick()
       },
     )
   } catch (error) {

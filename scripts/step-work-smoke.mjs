@@ -97,24 +97,24 @@ try {
   await (await sidebarEntry(page, '结构设计')).click()
   const setup = page.locator('.assembly-modal')
   const start = async (title, count = 2) => {
-    await setup.getByLabel('工作名称').fill(title)
+    await setup.getByLabel('设计名称').fill(title)
     await setup
       .getByLabel('修改要求')
       .fill('只改' + title + '，在上表面中心增加一个 2 × 2 × 2 mm 的凸台')
-    await click('开始工作')
+    await click('开始设计')
     await page.locator('.assembly-sidebar strong').filter({ hasText: title }).waitFor()
     await page
       .locator('.part-edit-bar')
       .getByText('整机 ' + count + ' 件')
       .waitFor()
     await page
-      .locator('.tab.pinned.active')
+      .locator('.tab.active')
       .and(page.getByRole('tab', { name: new RegExp(title) }))
       .waitFor()
   }
   const tab = (title) =>
     page
-      .locator('.tab.pinned')
+      .locator('.tab')
       .filter({ has: page.locator('span') })
       .and(page.getByRole('tab', { name: new RegExp(title) }))
   const linkedOnly = linked && !live && !process.argv.includes('--outer-form')
@@ -130,23 +130,24 @@ try {
     await click('下一步 · 选择修改件')
     await setup.getByRole('checkbox', { name: '参照 · 1' }).check()
     await start('右镜腿')
-    const side = (title) => page.locator('.work-task-tree-task').filter({ hasText: title })
+    const side = (title) => page.locator('.design-library > button').filter({ hasText: title })
     const check = async (title) => {
-      await page.locator('.work-task-tree-task.active').filter({ hasText: title }).waitFor()
+      await page.locator('.design-library > button.current').filter({ hasText: title }).waitFor()
       await page.locator('.assembly-sidebar strong').filter({ hasText: title }).waitFor()
       await page.locator('.part-edit-bar').getByText('整机 2 件').waitFor()
-      await page.waitForFunction(
-        (t) =>
-          Array.from(document.querySelectorAll('textarea,[contenteditable=true]')).some((el) =>
-            (el.value ?? el.textContent).includes('只改' + t),
-          ),
-        title,
+      const directory = join(project, '产品设计', title)
+      await page.locator('.bound-video-title').filter({ hasText: title }).waitFor()
+      assert.equal(await page.locator('.bound-video-title').getAttribute('title'), directory)
+      const input = page.locator('[data-agent-landmark="composer"] .agent-input:visible').last()
+      await input.filter({ hasText: '只改' + title }).waitFor()
+      assert(
+        !(await input.innerText()).includes('只改' + (title === '右镜腿' ? '左镜腿' : '右镜腿')),
       )
       assert.equal(await tab(title).count(), 1)
       assert.equal(await tab(title).getAttribute('aria-selected'), 'true')
     }
     await check('右镜腿')
-    await click('沿用原装配新建工作')
+    await click('沿用原装配新建设计')
     await setup.getByRole('button', { name: /参照 · 1/ }).click()
     await click('设为修改件')
     await start('左镜腿')
@@ -161,26 +162,17 @@ try {
     await page.locator('.part-edit-viewer canvas').click()
     await page.locator('.part-edit-pick').getByText(/点选/).waitFor()
     await click('告诉 Agent 这里')
-    const sessions = await page.evaluate(async () => {
-      const list = await window.cclinkStudio.workTask.list()
-      return Promise.all(
-        list.data.map(
-          async (x) => (await window.cclinkStudio.workTask.getSession({ path: x.path })).data,
-        ),
-      )
-    })
-    assert.equal(sessions.length, 2)
-    assert(sessions.every(Boolean))
-    assert.equal(new Set(sessions).size, 2)
+    await check('左镜腿')
+    const draft = page.locator('[data-agent-landmark="composer"] .agent-input:visible').last()
+    await draft.filter({ hasText: '点选位置' }).waitFor()
+    await tab('右镜腿').click()
+    await check('右镜腿')
+    assert(!(await draft.innerText()).includes('点选位置'))
     if (process.argv.includes('--outer-form')) {
       await tab('右镜腿').click()
       await check('右镜腿')
       await page.locator('.assembly-sidebar').getByRole('button', { name: '隔离' }).click()
-      const originalSession = await page.evaluate(async () => {
-        const list = await window.cclinkStudio.workTask.list()
-        const task = list.data.find((x) => x.title === '右镜腿')
-        return (await window.cclinkStudio.workTask.getSession({ path: task.path })).data
-      })
+      const originalSession = await page.locator('.bound-video-title').innerText()
       await click('Blender 外形')
       const canvas = page.locator('.part-edit-viewer canvas')
       await canvas.click()
@@ -214,30 +206,18 @@ try {
       await click('查看候选')
       assert(await originalCanvas.evaluate((node) => node.isConnected))
       await click('采纳并保存 V2')
-      await page.getByText('已采纳 V2.step', { exact: true }).waitFor()
+      await page.getByText('V2.step · 已锁定', { exact: true }).waitFor()
       assert.equal(await tab('右镜腿').count(), 1)
       assert.equal(await tab('右镜腿').getAttribute('aria-selected'), 'true')
       assert(await originalCanvas.evaluate((node) => node.isConnected))
-      const task = await page.evaluate(async () => {
-        const list = await window.cclinkStudio.workTask.list()
-        const p = list.data.find((x) => x.title === '右镜腿').path
-        return {
-          session: (await window.cclinkStudio.workTask.getSession({ path: p })).data,
-          doc: (await window.cclinkStudio.workTask.read({ path: p })).data.document,
-        }
-      })
-      assert.equal(task.session, originalSession)
-      const saved = join(
-        project,
-        task.doc.properties.resources.find((x) => x.access === 'write').path,
-        'V2.step',
-      )
+      assert.equal(await page.locator('.bound-video-title').innerText(), originalSession)
+      const saved = join(project, '产品设计', '右镜腿', 'V2.step')
       const solid = await r.importSTEP(new Blob([await readFile(saved)]))
       assert(r.measureVolume(solid) > r.measureVolume(await r.importSTEP(new Blob([before]))))
       await click('Blender 外形')
       await panel.getByText(/沿用上次选区/).waitFor()
       await click('放弃草案')
-      await page.getByLabel('回看零件版本').selectOption('V2.step')
+      await click('V2.step · 已锁定')
       console.log(
         'PASS Blender preview, CAD rebuild, same canvas + pinned work, STEP version readback, resume + discard',
       )
@@ -248,12 +228,12 @@ try {
       const code = 'return base.fuse(makeBox([-1,-1,19],[1,1,22]))'
       const field = page.locator('.agent-input:visible, textarea.agent-start-input:visible').first()
       await field.fill(
-        '仅对本次临时测试工作副本调用一次 cad_run_script，partDir 用短工作指定可写目录，brief 为顶部凸台，code 严格使用 ' +
+        '仅对本次临时测试工作副本调用一次 cad_run_script，partDir 用当前设计副本目录，brief 为顶部凸台，code 严格使用 ' +
           code +
           ' 。不要传其他参数，不要读写其他文件。返回实测尺寸后结束。',
       )
       await field.press('Enter')
-      const save = page.getByRole('button', { name: '采纳并保存 V2' })
+      const save = page.getByRole('button', { name: '核验几何' })
       const deadline = Date.now() + 150000
       while (Date.now() < deadline) {
         if (await save.isEnabled({ timeout: 500 }).catch(() => false)) break
@@ -271,16 +251,17 @@ try {
         await page.waitForTimeout(800)
       }
       await save.click()
-      await page.getByText('已采纳 V2.step', { exact: true }).waitFor()
-      await page.getByLabel('回看零件版本').selectOption('V2.step')
-      await page.getByRole('button', { name: '沿用V2.step新建工作' }).click()
+      await click('采纳为 V2.step')
+      await page.getByText('V2.step · 已锁定', { exact: true }).waitFor()
+      await click('V2.step · 已锁定')
+      await page.getByRole('button', { name: '沿用V2.step新建设计' }).click()
       await setup.getByRole('button', { name: /试件 A · 1 V2/ }).waitFor()
       await setup.getByText(/60 × 40 × 22/).waitFor()
       await start('续改')
       await page.getByText('基线 V2', { exact: true }).waitFor()
       console.log('PASS live CAD, approval, version readback and reuse')
     }
-    await click('新建结构设计')
+    await click('从项目文件选择 STEP')
     await setup.getByLabel('八件总装.step').check()
     await click('预览整机')
     await setup.getByText('整机 · 8 件').waitFor()
@@ -299,10 +280,12 @@ try {
       .locator('.part-edit-bar')
       .getByText(/修改件 · 八件总装 · 7/)
       .waitFor()
+    if (process.env.ASSEMBLY_SHOTS)
+      await page.screenshot({ path: join(process.env.ASSEMBLY_SHOTS, '06-assembly.png') })
   }
   if (linked) {
     page.setDefaultTimeout(180000)
-    await click(linkedOnly ? '从项目文件选择 STEP' : '新建结构设计')
+    await click('从项目文件选择 STEP')
     await setup.getByLabel('曲面镜腿.step').check()
     await click('预览整机')
     await click('下一步 · 选择修改件')
@@ -382,21 +365,16 @@ try {
       await page.waitForFunction((n) => {
         const panel = document.querySelector('.outer-form')
         return (
-          document.body.innerText.includes('已采纳 V' + n + '.step') ||
+          document.body.innerText.includes('V' + n + '.step · 已锁定') ||
           (panel &&
             !panel.querySelector('button:last-child')?.disabled &&
             /错误|失败|请重新|不足|已变化|超出|不同/.test(panel.innerText))
         )
       }, n)
-      assert(await page.getByText('已采纳 V' + n + '.step', { exact: true }).isVisible())
+      assert(await page.getByText('V' + n + '.step · 已锁定', { exact: true }).isVisible())
       assert.equal(await tab('曲面联动').count(), 1)
       assert.equal(await tab('曲面联动').getAttribute('aria-selected'), 'true')
-      const dir = await page.evaluate(async () => {
-        const list = await window.cclinkStudio.workTask.list()
-        const path = list.data.find((x) => x.title === '曲面联动').path
-        const task = await window.cclinkStudio.workTask.read({ path })
-        return task.data.document.properties.resources.find((x) => x.access === 'write').path
-      })
+      const dir = join('产品设计', '曲面联动')
       return join(project, dir, 'V' + n + '.step')
     }
     const section = async (file) => {

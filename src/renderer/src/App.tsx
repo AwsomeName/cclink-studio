@@ -82,6 +82,7 @@ import { useComponentSetupOnboarding } from './bootstrap/use-component-setup-onb
 import { CclinkAccountEntry } from './features/cclink-remote/CclinkAccountEntry'
 import {
   PersonalMemoryPanel,
+  MemoryAgentBanner,
   usePersonalMemoryPendingBadge,
 } from './features/personal-memory/PersonalMemoryPanel'
 import { isFixedSpacePath } from '@shared/fixed-spaces'
@@ -1056,10 +1057,7 @@ function MainLayout(): React.ReactElement {
                             ) : inSettings ? (
                               <SettingsAgentBanner />
                             ) : inMemory ? (
-                              <div className="settings-agent-banner" role="note">
-                                <strong>调整记忆</strong>
-                                <span>可管理私人和停用条目，查阅的内容会发送给当前模型。</span>
-                              </div>
+                              <MemoryAgentBanner />
                             ) : inHosts ? (
                               <HostAgentBanner />
                             ) : productActive ? (

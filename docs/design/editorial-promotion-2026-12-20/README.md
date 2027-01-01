@@ -1,3 +1,5 @@
+> 已退役 · 本稿中的旧任务流程仅作历史参考，现行文件能力见 ADR 0110。
+
 # 写稿、投稿与宣发
 
 2026-12-20 · 轻量提案，待确认　[新建写稿工作](index.html) · [从已收定稿开始投稿](index.html#submit) · [从发布结果开始宣发](index.html#promote) · [原一稿两投演示](index.html#legacy) · [知乎核稿（点标记句查看依据）](../ai-glasses-suite-2026-11-26/01-publishing/draft-writer-2026-11-28/prototype.html#zhihu) · [逐步执行与恢复](../media-work-modes-2026-12-20/index.html#post)

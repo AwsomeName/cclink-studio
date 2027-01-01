@@ -55,13 +55,13 @@ export function RollupPendingCard({
       <div className="ru-tabs">
         <span>
           {c.changed
-            ? replay
+            ? c.mode !== 'incremental'
               ? '正文已变化，请取消后重新汇总。'
               : '正文已变化，请重新核对最新差异。'
             : replay
-              ? '仅替换今天未手改的自动记录。确认后才写入正文和汇报记录。'
+              ? '已结合今日汇报重新编写全文。确认后才写入正文和汇报记录。'
               : c.mode === 'rewrite'
-                ? '已包含最新汇报。确认后才会替换正文，取消则完全不变。'
+                ? '已根据现有资料编写全文。确认后才会替换正文，取消则保留原文。'
                 : '你改过的内容没有动，请核对差异。'}
         </span>
         <button aria-pressed={!blocks} onClick={() => toggle(false)}>
@@ -113,7 +113,7 @@ export function RollupPendingCard({
         </button>
         <button
           className="ru-primary"
-          disabled={r.busy || !!c.previewError || (replay && c.changed)}
+          disabled={r.busy || !!c.previewError || (c.mode !== 'incremental' && c.changed)}
           onClick={r.apply}
         >
           {replay ? '确认写入' : c.mode === 'rewrite' ? '确认替换正文' : '写入正文'}

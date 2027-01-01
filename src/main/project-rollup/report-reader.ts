@@ -12,6 +12,7 @@ import {
   safeBuffer,
 } from '../workspace/project-hub'
 import type { ReportFile, Snapshot } from './hub-mirror'
+import { localProfiles } from './rollup-synthesis'
 import { hash } from './rollup-document'
 import type { JournalDocuments } from '../workspace/hub-journal-markdown'
 
@@ -49,12 +50,13 @@ export async function localSnapshot(
       for (const name of names) {
         const path = prefix + name
         const date = daily.exec(path)?.[2]
-        if (name !== 'latest.json' && (!date || date > today || date < reportWindowStart(today)))
-          continue
-        const bytes = await safeBuffer(join(root, path), MAX_FILE).catch((e) => {
-          if (name !== 'latest.json') throw e
-        })
-        if (bytes) batch.push({ path, blob: hash(bytes), read: async () => bytes })
+        if (name !== 'latest.json' && (!date || date > today)) continue
+        const read = () => safeBuffer(join(root, path), MAX_FILE)
+        if (!date || date < reportWindowStart(today)) batch.push({ path, blob: '', read })
+        else {
+          const bytes = await read()
+          batch.push({ path, blob: hash(bytes), read: async () => bytes })
+        }
       }
       files.push(...batch)
       branches.push({ projectId, result: 'accepted' })
@@ -62,15 +64,20 @@ export async function localSnapshot(
       branches.push({ projectId, result: 'rejected', reason: '目录或文件不可安全读取' })
     }
   }
-  return { files, branches, archive: 'not-applicable', snapshotAt: Date.now() }
+  return {
+    profiles: await localProfiles(root, signal),
+    files,
+    branches,
+    archive: 'not-applicable',
+    snapshotAt: Date.now(),
+  }
 }
 export function recent(snapshot: Snapshot, today: string) {
-  const start = reportWindowStart(today)
   return snapshot.files
     .flatMap((file) => {
       const [, projectId, reportDate] = daily.exec(file.path) ?? []
       return reportDate &&
-        reportDate >= start &&
+        reportDate >= reportWindowStart(today) &&
         reportDate <= today &&
         z.iso.date().safeParse(reportDate).success
         ? [{ projectId, reportDate, file }]
@@ -98,6 +105,7 @@ export type Report = {
 export async function readReports(
   snapshot: Snapshot,
   selected: ReturnType<typeof recent>,
+  today: string,
   docs: JournalDocuments,
   check: () => void,
   local?: string,
@@ -105,7 +113,24 @@ export async function readReports(
   const files = new Map(snapshot.files.map((f) => [f.path, f]))
   const reports: Report[] = []
   const issues: string[] = []
-  for (const report of selected) {
+  // Older reports are background, never late arrivals. Fall back through older
+  // versions if a project's latest document is blank, unsafe or unavailable.
+  const older = snapshot.files
+    .flatMap((file) => {
+      const [, projectId, reportDate] = daily.exec(file.path) ?? []
+      return reportDate &&
+        reportDate < reportWindowStart(today) &&
+        z.iso.date().safeParse(reportDate).success
+        ? [{ projectId, reportDate, file }]
+        : []
+    })
+    .sort((a, b) => b.reportDate.localeCompare(a.reportDate))
+  for (const report of [...selected, ...older]) {
+    if (
+      report.reportDate < reportWindowStart(today) &&
+      reports.some((r) => r.projectId === report.projectId)
+    )
+      continue
     check()
     const { projectId, file, reportDate } = report
     const branch = snapshot.branches.find((b) => b.projectId === projectId)!
@@ -127,8 +152,8 @@ export async function readReports(
       .read()
       .then(decode)
       .catch(() => '')
-    if (!body.trim() || hasActualDocumentSecret(body) || body.length > 48000) {
-      branch.reason = file.path + ' 内容为空、过长或含敏感信息，已跳过'
+    if (!body.trim() || hasActualDocumentSecret(body)) {
+      branch.reason = file.path + ' 内容不可读、为空或含敏感信息，已跳过'
       branch.synthesisFailed = true
       issues.push(branch.reason)
       continue
@@ -159,6 +184,7 @@ export async function readReports(
       }
     }
     branch.images = [...new Set([...(branch.images ?? []), ...images])]
+    if (!file.blob) file.blob = hash(body)
     reports.push({ ...report, body, receipt, images })
   }
   return { reports, issues }

@@ -223,7 +223,7 @@ describe('handleAgentOpenSessionRequest', () => {
       title: '绝密' + i,
       ...patch,
     }))
-    for (const special of ['owner-affair-1', 'owner-desk-1', 'bot-worker-x', 'work-task-1'])
+    for (const special of ['owner-affair-1', 'owner-desk-1', 'bot-worker-x', 'history-1'])
       hidden.push({ ...base, id: special, title: '绝密' })
     useAgentStore.setState({
       conversations: {

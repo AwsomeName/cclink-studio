@@ -1,3 +1,4 @@
+import { driveView } from '@shared/cloud-storage'
 import { companyProductId } from '@shared/backend-hosting'
 import { forgetSource } from '../features/remote-desktop/local-capture/last-source'
 import { migrateHostingTab, mergeHostingTabs } from '../features/hosting/hosting-tab-migration'
@@ -12,7 +13,7 @@ import {
   readTaskEdits,
 } from '../features/scheduled-tasks/scheduled-task-draft-registry'
 import { capabilityId as capabilityIdSchema } from '@shared/custom-capability/capability-schema'
-import { isLongtermPath } from '@shared/work-task/longterm-task-file'
+import { isLongtermPath } from '@shared/history/longterm-task-file'
 import { isMarkdownDocumentPath } from '@shared/markdown-document'
 import { manuscriptPath, type WritingTabRef } from '@shared/promotion-writing'
 import { validPromotion } from '../features/promotion/promotion-stages'
@@ -117,25 +118,25 @@ function normalizeDesktopIdentityTab(tab: Tab): Tab {
 }
 
 function legacyTaskTab<T extends OpenTabOptions | Tab>(tab: T): T {
-  if (tab.type !== 'work-task' || !tab.filePath || tab.remoteFile || !isLongtermPath(tab.filePath))
+  if (
+    tab.type !== 'project-document' ||
+    !tab.filePath ||
+    tab.remoteFile ||
+    !isLongtermPath(tab.filePath)
+  )
     return tab
   return {
     ...tab,
     type: 'editor',
     title: tab.filePath.split(/[\\/]/).at(-1) || tab.title,
     icon: '📄',
-    workTaskDraft: undefined,
+    affairDraft: undefined,
     initialContent: undefined,
     dirty: false,
   }
 }
 function obsoleteTaskForm(tab: OpenTabOptions | Tab) {
-  return (
-    tab.type === 'work-task' &&
-    !tab.filePath &&
-    (['longterm', 'custom'].includes(String(tab.workTaskDraft?.kind)) ||
-      ['custom', 'writing', 'ai-video'].includes(String(tab.workTaskDraft?.mode)))
-  )
+  return tab.type === 'project-document' && !tab.filePath && tab.affairDraft?.kind !== 'affair'
 }
 function normalizeFileTab(tab: Tab): Tab {
   // 远程文件只能由远程查看器读取；按扩展名改成本地 file-preview 会走本地 fs:renderFile。
@@ -392,6 +393,16 @@ function normalizeTabsSnapshot(
           all.findIndex((t) => t.type === tab.type && t.capabilityId === tab.capabilityId) ===
             index),
     )
+    .map((tab) => {
+      // Restore the former document tab identifier and only keep unsaved affair edits.
+      if (String(tab.type) !== 'work-task') return tab
+      const { workTaskDraft, ...rest } = tab as Tab & { workTaskDraft?: Tab['affairDraft'] }
+      return {
+        ...rest,
+        type: 'project-document' as const,
+        affairDraft: workTaskDraft?.kind === 'affair' ? workTaskDraft : undefined,
+      }
+    })
     .filter((tab) => !obsoleteTaskForm(tab))
     .filter((tab) => tab.tabScope === undefined && tab.type !== 'project-hub' && !tab.hubPath)
     // 已移除的工作台页面不再恢复为空白标签。
@@ -438,7 +449,26 @@ function normalizeTabsSnapshot(
     const key = pageKey(tab)
     if (!writingPages.has(key) || tab.id === parsed.activeTabId) writingPages.set(key, tab)
   }
+  const drives = new Map<string | null, Tab>()
+  for (const tab of restored)
+    if (
+      tab.type === 'cloud-storage' &&
+      tab.workspaceRef?.kind === 'local' &&
+      (!drives.has(homeKey(tab)) || parsed.activeTabId === tab.id)
+    )
+      drives.set(homeKey(tab), tab)
   const normalized = restored
+    .filter((tab) => tab.type !== 'cloud-storage' || drives.get(homeKey(tab)) === tab)
+    .map((tab) =>
+      tab.type === 'cloud-storage'
+        ? {
+            ...tab,
+            title: '云盘 · Google Drive',
+            icon: '☁',
+            driveView: driveView.safeParse(tab.driveView).data,
+          }
+        : tab,
+    )
     .filter(
       (tab) =>
         tab.type !== 'promotion' ||
@@ -558,6 +588,7 @@ interface OpenTabOptions {
   /** 本项目内的独立前端标识 */
   hostingEntryId?: string
   frontendId?: string
+  driveView?: Tab['driveView']
   hostingTarget?: Tab['hostingTarget']
   capabilityId?: string
   /** 设置页目标分组 */
@@ -584,8 +615,8 @@ interface OpenTabOptions {
   mediaProject?: Tab['mediaProject']
   companyWorkspace?: Tab['companyWorkspace']
   companyAccounts?: Tab['companyAccounts']
-  /** 新建短工作表单的初始资源 */
-  workTaskDraft?: Tab['workTaskDraft']
+  /** 交办的未保存编辑 */
+  affairDraft?: Tab['affairDraft']
   /** 强制新建，跳过所有去重 */
   forceNew?: boolean
   /** 显式指定 Tab 归属；缺省使用当前工作空间。 */
@@ -665,6 +696,7 @@ interface TabState {
     tabId?: string,
     title?: string,
   ) => void
+  setDriveView: (id: string, view: NonNullable<Tab['driveView']>) => void
   updateTabTitle: (id: string, title: string) => void
   /** 更新 Tab dirty 状态 */
   setRemoteTextPreview: (id: string, available: boolean) => void
@@ -695,7 +727,7 @@ interface TabState {
   updateTabScheduledTask: (id: string, scheduledTask: NonNullable<Tab['scheduledTask']>) => void
   /** 新事务草稿和持久事务共用同一 Tab；创建成功后原地绑定事务。 */
   updateTabWebAffair: (id: string, webAffair: NonNullable<Tab['webAffair']>) => void
-  setWorkTaskDraft: (id: string, draft: Tab['workTaskDraft']) => void
+  setAffairDraft: (id: string, draft: Tab['affairDraft']) => void
   /** 从“最近关闭”恢复：补回 openTab 不接收的展示字段（远程桌面目标、布局等）。 */
   restoreTabFields: (
     id: string,
@@ -872,12 +904,13 @@ export const useTabStore = create<TabState>((set, get) => ({
       mediaProject,
       companyWorkspace,
       companyAccounts,
-      workTaskDraft,
+      affairDraft,
       forceNew,
       workspaceRef,
     } = input
     const active = currentTabWorkspace()
     const resolvedWorkspaceRef = workspaceRef ?? active
+    if (type === 'cloud-storage' && resolvedWorkspaceRef.kind !== 'local') return
     if (
       type === 'promotion' &&
       (resolvedWorkspaceRef.kind === 'global' || !validPromotion(promotionStage, writing))
@@ -990,11 +1023,13 @@ export const useTabStore = create<TabState>((set, get) => ({
         type === 'workspace-home' ||
         type === 'app-development' ||
         type === 'frontend-hosting' ||
+        type === 'cloud-storage' ||
         type === 'backend-hosting'
       ) {
         if (
           type === 'app-development' ||
           type === 'workspace-progress' ||
+          type === 'cloud-storage' ||
           type === 'frontend-hosting' ||
           type === 'backend-hosting' ||
           type === 'company-accounts' ||
@@ -1248,6 +1283,9 @@ export const useTabStore = create<TabState>((set, get) => ({
         hostingEntryUrl: hostingEntryId ? initialUrl : undefined,
         frontendId,
         hostingTarget,
+        ...(type === 'cloud-storage'
+          ? { driveView: driveView.safeParse(input.driveView).data }
+          : {}),
         capabilityId,
         settingsSection,
         hardwareGerber,
@@ -1267,7 +1305,7 @@ export const useTabStore = create<TabState>((set, get) => ({
         mediaProject,
         companyWorkspace,
         companyAccounts,
-        ...(workTaskDraft ? { workTaskDraft } : {}),
+        ...(affairDraft ? { affairDraft } : {}),
       }
       return {
         tabs:
@@ -1579,6 +1617,14 @@ export const useTabStore = create<TabState>((set, get) => ({
           : tab,
       ),
     })),
+  setDriveView: (id, view) =>
+    set((state) => ({
+      tabs: state.tabs.map((tab) =>
+        tab.id === id && tab.type === 'cloud-storage'
+          ? { ...tab, driveView: driveView.parse(view) }
+          : tab,
+      ),
+    })),
   updateTabTitle: (id, title) =>
     set((state) => ({
       tabs: state.tabs.map((t) => (t.id === id ? { ...t, title } : t)),
@@ -1736,10 +1782,10 @@ export const useTabStore = create<TabState>((set, get) => ({
       }),
     })),
 
-  setWorkTaskDraft: (id, workTaskDraft) =>
+  setAffairDraft: (id, affairDraft) =>
     set((state) => ({
       tabs: state.tabs.map((tab) =>
-        tab.id === id && tab.type === 'work-task' ? { ...tab, workTaskDraft } : tab,
+        tab.id === id && tab.type === 'project-document' ? { ...tab, affairDraft } : tab,
       ),
     })),
 

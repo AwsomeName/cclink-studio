@@ -522,7 +522,7 @@ describe('ScheduledTaskService', () => {
     }
     try {
       expect(await execute()).toMatchObject({
-        visible: ['deepseek', 'you'],
+        visible: ['you', 'deepseek'],
         used: ['deepseek'],
         succeeded: ['deepseek'],
       })

@@ -42,7 +42,7 @@ describe('local delegation', () => {
       'bot-worker-1',
       'owner-desk-a',
       'owner-affair-a',
-      'work-task-1',
+      'history-1',
       'bot-decide-1',
     ]) {
       await expect(service.read(c, id)).rejects.toThrow()
@@ -173,7 +173,7 @@ it('requires independent ownership for each item and its parent, including evict
     conflict,
     'bot-worker-1',
     'owner-desk-x',
-    'work-task-2',
+    'history-2',
     'owner-affair-x',
   ]
   vi.spyOn(open, 'list').mockResolvedValue([

@@ -5,11 +5,9 @@ import { mkdir, mkdtemp, readFile, rm, writeFile, copyFile, readdir } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { it, expect, vi } from 'vitest'
-import { WorkTaskAgentBinding } from '../work-task/work-task-agent-binding'
-import { workTaskDenialFor } from '../agent-core/tools/work-task-write-policy'
 import { CadScriptService } from '../cad/cad-script/service'
 import { FileService } from '../fs/file-service'
-import { WorkTaskService } from '../work-task/work-task-service'
+import { ProductDesignService } from '../cad/product-design/product-design-service'
 import { runCadScript } from '../cad/cad-script/runner'
 import { designStep } from '../cad/product-design/step-design'
 import {
@@ -45,7 +43,7 @@ async function sample(
     root: string
     action: (request: DesignAction) => ReturnType<typeof designStep>
     files: FileService
-    tasks: WorkTaskService
+    tasks: ProductDesignService
     path: string
   }) => Promise<void>,
 ) {
@@ -53,7 +51,7 @@ async function sample(
   try {
     profile.path = root
     const files = new FileService({ getActiveWorkspace: () => root })
-    const tasks = new WorkTaskService(files)
+    const tasks = new ProductDesignService(files)
     const path = join(root, '结构', '原件 A.STP')
     await mkdir(join(root, '结构'))
     await copyFile(source, path)
@@ -85,7 +83,7 @@ it('imports original STEP, measures, previews, exports only the shell, reopens a
     expect(view.report.wall).toBe(17)
     const publish = { ...ctx, kind: 'export' as const, input: view.input, proof: view.proof, fit }
     await expect(action({ ...publish, fit: { ...fit, width: 9 } })).rejects.toThrow('重新预览')
-    expect((await readdir(target)).sort()).toEqual(['model.step', 'model.stl'])
+    expect((await readdir(target)).sort()).toEqual(['design.json', 'model.step', 'model.stl'])
     const output = await action({ ...publish, label: '右镜腿-B' })
     if (output.kind !== 'export') throw Error('no STEP')
     expect(output.warning).toBeUndefined()
@@ -94,7 +92,7 @@ it('imports original STEP, measures, previews, exports only the shell, reopens a
     const record = lastFit(after.document!.records)
     expect(record).toEqual(output.record)
     expect(record?.input).not.toBe(record?.output)
-    await expect(action(publish)).rejects.toThrow('工作已变化')
+    await expect(action(publish)).rejects.toThrow('设计已变化')
     await expect(
       action({ ...publish, label: '右镜腿-B', expectedHash: after.hash }),
     ).rejects.toThrow(/EEXIST|已存在/)
@@ -118,7 +116,12 @@ it('imports original STEP, measures, previews, exports only the shell, reopens a
   })
 }, 60000)
 it('rejects non-STEP, out-of-range, arbitrary file names and executable payloads', () => {
-  const base = { kind: 'preview', fit, path: '/a.work.md', expectedHash: 'c'.repeat(64) }
+  const base = {
+    kind: 'preview',
+    fit,
+    path: '/产品设计/a/design.json',
+    expectedHash: 'c'.repeat(64),
+  }
   for (const bad of [
     { kind: 'import', path: '/a.stl' },
     { ...base, fit: { ...fit, width: NaN } },
@@ -140,7 +143,7 @@ it.runIf(process.env.CCLINK_CAD_REAL_STEP)(
       const task = await action({ kind: 'import', path })
       if (task.kind !== 'import') throw Error('no task')
       const snap = await tasks.read(task.path, root)
-      expect(snap.document?.goal).toContain('SHA-256')
+      expect(snap.data.source.hash).toMatch(/^[a-f0-9]{64}$/)
       expect(
         await action({
           kind: 'measure',
@@ -238,7 +241,7 @@ it('rechecks the cable on export, blocks a cable-only failure, and binds the fra
     await makeFrame(28)
     await expect(action(safe.publish)).rejects.toThrow('重新预览')
     expect((await readdir(join(root, snap.document!.properties.resources[0].path))).sort()).toEqual(
-      ['model.step', 'model.stl'],
+      ['design.json', 'model.step', 'model.stl'],
     )
     const exported = await action((await check(12.3)).publish)
     if (exported.kind !== 'export') throw Error('缺少试装件')
@@ -287,7 +290,7 @@ it('rechecks the cable on export, blocks a cable-only failure, and binds the fra
     expect(entry.data).toEqual(data)
     expect(sameScope(entry.scope, scope)).toBe(true)
     expect(lastFit(reopened.document!.records)).toEqual(record)
-    await expect(action(save)).rejects.toThrow(/工作已变化/)
+    await expect(action(save)).rejects.toThrow(/设计已变化/)
     await makeFrame(29)
     await expect(action({ ...save, expectedHash: saved.hash })).rejects.toThrow(/参照已改变/)
     await writeFile(exported.path, 'changed')
@@ -313,7 +316,7 @@ it('assembles project STEP instances, edits only the positioned target with cad_
     const setup = {
       title: '装配测试',
       goal: '将零件顶部加高',
-      assembly: [item, { ...item, path: '盖板.step', role: 'reference', offset: [0, 0, 0] }],
+      assembly: [item, { ...item, path: '盖板.step', role: 'reference', offset: [200, 0, 0] }],
     }
     const input = designAction.parse({ kind: 'import', path, setup })
     const result = await action(input)
@@ -325,27 +328,6 @@ it('assembles project STEP instances, edits only the positioned target with cad_
       { path: dir, access: 'write' },
       { path: '盖板.step', access: 'read' },
     ])
-    const binding = new WorkTaskAgentBinding({
-      files,
-      service: tasks,
-      storePath: join(root, 'profile', 'session.json'),
-    })
-    await binding.bindSession(task, root, 'assembly')
-    const prepared = await binding.prepareRun({
-      conversationId: 'assembly',
-      runId: 'cad',
-      workspacePath: root,
-    })
-    expect(prepared?.contextText).toContain('目标副本已完成定位')
-    expect(
-      workTaskDenialFor({ workTaskPolicy: prepared!.policy }, 'cad_run_script', { partDir: dir }),
-    ).toBeNull()
-    expect(
-      workTaskDenialFor({ workTaskPolicy: prepared!.policy }, 'cad_run_script', {
-        partDir: '结构',
-      }),
-    ).toContain('不在可写资源')
-
     const cad = new CadScriptService(files, (job) => runCadScript(job))
     const rev = await cad.execute(
       { partDir: dir, brief: '加高', code: 'return base.fuse(makeBox([14,1,20],[16,3,24]))' },
@@ -353,9 +335,15 @@ it('assembles project STEP instances, edits only the positioned target with cad_
     )
     expect(rev.measurements.bounds.max.z).toBeCloseTo(24)
     expect(rev.measurements.solidCount).toBe(1)
-    await binding.finishRun({ runId: 'cad', failed: false })
     const waiting = await tasks.read(result.path, root)
+    const verified = await action({
+      kind: 'verifyVersion',
+      path: result.path,
+      expectedHash: waiting.hash,
+    })
+    if (verified.kind !== 'verifyVersion') throw Error('verification failed')
     const save = designAction.parse({
+      proof: verified.proof,
       kind: 'saveVersion',
       path: result.path,
       expectedHash: waiting.hash,
@@ -369,7 +357,7 @@ it('assembles project STEP instances, edits only the positioned target with cad_
     expect(await readFile(join(root, dir, 'V2.step'))).toEqual(
       await readFile(join(root, dir, 'model.step')),
     )
-    await expect(action(save)).rejects.toThrow('工作已变化')
+    await expect(action(save)).rejects.toThrow('设计已变化')
     expect(
       await action({ kind: 'inspectAssembly', path: join(root, dir, 'V2.step') }),
     ).toMatchObject({ parts: [{ size: [expect.any(Number), expect.any(Number), 23] }] })
@@ -391,8 +379,6 @@ it('assembles project STEP instances, edits only the positioned target with cad_
     )
     if (follow.kind !== 'import') throw Error('no followup')
     const next = await tasks.read(follow.path, root)
-    await binding.bindSession(next, root, 'next-session')
-    await binding.prepareRun({ conversationId: 'next-session', runId: 'cad3', workspacePath: root })
     const nextDir = next.document!.properties.resources[0].path
     const v3 = await cad.execute(
       {
@@ -402,9 +388,15 @@ it('assembles project STEP instances, edits only the positioned target with cad_
       },
       root,
     )
-    await binding.finishRun({ runId: 'cad3', failed: false })
     const updated = await tasks.read(follow.path, root)
+    const checked = await action({
+      kind: 'verifyVersion',
+      path: follow.path,
+      expectedHash: updated.hash,
+    })
+    if (checked.kind !== 'verifyVersion') throw Error('verification failed')
     const adopt = {
+      proof: checked.proof,
       kind: 'saveVersion' as const,
       path: follow.path,
       expectedHash: updated.hash,
@@ -588,7 +580,7 @@ it.runIf(process.env.CCLINK_FORM_STEP)(
         expect(saved.file).toBe('V' + (n + 2) + '.step')
         expect(digest(await read('model.step'))).toBe(saved.hash)
         expect(digest(await read('base.step'))).toBe(saved.hash)
-        expect((await tasks.read(path, root)).document?.properties.status).toBe('waiting')
+        expect((await tasks.read(path, root)).data.versions.length).toBeGreaterThan(0)
         await expect(action(save)).rejects.toThrow('变化')
         if (n) expect(digest(await read('V2.step'))).toBe(previous)
         previous = saved.hash

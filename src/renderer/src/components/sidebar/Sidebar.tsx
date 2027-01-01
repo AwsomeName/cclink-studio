@@ -7,8 +7,8 @@ import {
   useActiveLocalRoot,
   useTerminalReason,
 } from '../../features/workspace-open/project-tools'
-import { ProductAssembly } from '../../features/cad/product-design/ProductAssembly'
-import { StepPicker } from '../../features/cad/product-design/StepEntry'
+import { DesignLibrary } from '../../features/cad/product-design/DesignView'
+
 import {
   useUIStore,
   useTabStore,
@@ -39,7 +39,7 @@ import { FileTree } from './FileTree'
 import { WebResourcesSidebar } from '../../features/web-resources/WebResourcesSidebar'
 import { WebAffairsSidebar } from '../../features/web-affairs/WebAffairsSidebar'
 import { PromotionSidebar } from '../../features/promotion/PromotionSidebar'
-import { HardwareProductionSection } from './HardwareProductionSection'
+import { BoardSidebar } from '../../features/hardware/BoardSidebar'
 import { DataSourcesPanel } from '../data-sources/DataSourcesPanel'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
@@ -54,10 +54,9 @@ import {
 } from './browser-sidebar-view-model'
 import { ScheduledTasksSidebar } from '../../features/scheduled-tasks/ScheduledTasksSidebar'
 import { CapabilitySidebar } from '../../features/custom-capability/CapabilitySidebar'
-import { ShortWorkSidebar } from '../../features/work-task/ShortWorkSidebar'
 import { BotSupervisorSidebar } from '../../features/bot-supervisor/BotSupervisorSidebar'
 import { ProjectAffairSidebar } from '../../features/project-affair/ProjectAffairSidebar'
-import { workModeForPanel, type WorkModeEntry } from '../../features/work-task/work-modes'
+import { workModeForPanel } from '../../features/history/work-modes'
 import { BrowserHistorySection } from './browser-history-section'
 import { useBrowserHistory } from '../../features/browser/use-browser-history'
 import { createScheduledTaskTab } from '../../features/scheduled-tasks/scheduled-task-view-model'
@@ -119,7 +118,6 @@ function getSidebarTitle(
       return '交办'
     case 'scheduled-tasks':
       return '定时任务'
-    case 'short-work':
     case 'writing':
       return '写作'
     case 'product-shape':
@@ -191,29 +189,20 @@ export function Sidebar(): React.ReactElement {
       </div>
     )
   }
-  if (workMode)
+  if (workMode?.panel === 'production' && workspacePath)
     return (
-      <div
-        className="sidebar work-mode-sidebar"
-        style={{ width: sidebarWidth, minWidth: sidebarWidth }}
-      >
-        <div className="work-mode-current">
-          <ShortWorkSidebar
-            workspaceRef={activeWorkspaceRef}
-            mode={workMode.mode}
-            label={workMode.label}
-          />
-        </div>
-        {workMode.library && (
-          <section className="work-mode-library" aria-label={workMode.library}>
-            <div className="sidebar-header">
-              <span className="sidebar-header-title">{workMode.library}</span>
-            </div>
-            <div className="sidebar-content">
-              <WorkModeLibrary entry={workMode} workspacePath={workspacePath} />
-            </div>
-          </section>
-        )}
+      <div className="sidebar" style={{ width: sidebarWidth, minWidth: sidebarWidth }}>
+        <ProductionSidebarView
+          key={workspacePath}
+          workspaceRef={activeWorkspaceRef}
+          workspacePath={workspacePath}
+        />
+      </div>
+    )
+  if (workMode?.panel === 'product-shape' && workspacePath)
+    return (
+      <div className="sidebar" style={{ width: sidebarWidth, minWidth: sidebarWidth }}>
+        <DesignLibrary key={workspacePath} root={workspacePath} />
       </div>
     )
   if (activePanel === 'custom-capability' && activeWorkspaceRef.kind !== 'global')
@@ -640,52 +629,6 @@ function FilesSidebarView({
 }
 
 /** The library under a 能力's work list; each view and its data belong to the former tool. */
-function WorkModeLibrary({
-  entry,
-  workspacePath,
-}: {
-  entry: WorkModeEntry
-  workspacePath: string | null
-}): React.ReactElement | null {
-  const workspaceRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
-  switch (entry.panel) {
-    case 'video-creation':
-      return <VideoCreationSidebarView workspaceRef={workspaceRef} workspacePath={workspacePath} />
-    case 'production':
-      return <ProductionSidebarView workspaceRef={workspaceRef} workspacePath={workspacePath} />
-    case 'product-shape':
-      return (
-        <div className="work-mode-library-empty">
-          {workspacePath && (
-            <ProductAssembly
-              documents={window.cclinkStudio.workTask}
-              key={'assembly:' + workspacePath}
-              root={workspacePath}
-            />
-          )}
-          {workspacePath && <StepPicker key={workspacePath} root={workspacePath} />}
-          <p>从描述新建简单直壁外壳</p>
-          <button
-            type="button"
-            className="sidebar-primary-button"
-            onClick={() =>
-              useTabStore.getState().openTab({
-                type: 'product-shape',
-                title: '新建产品造型',
-                icon: '◇',
-                workspaceRef,
-              })
-            }
-          >
-            新建设计 · 简单造型
-          </button>
-        </div>
-      )
-    default:
-      return null
-  }
-}
-
 function ProductionSidebarView({
   workspaceRef,
   workspacePath,
@@ -694,14 +637,7 @@ function ProductionSidebarView({
   workspacePath: string | null
 }): React.ReactElement {
   if (workspaceRef.kind === 'local' && workspacePath) {
-    return (
-      <HardwareProductionSection
-        workspacePath={workspacePath}
-        workspaceRef={workspaceRef}
-        alwaysVisible
-        defaultExpanded
-      />
-    )
+    return <BoardSidebar root={workspacePath} workspaceRef={workspaceRef} />
   }
 
   return (

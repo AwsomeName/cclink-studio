@@ -1,5 +1,10 @@
 import { openLocalFile } from '../../features/local-browse/open-local-path'
 import { useWorkspaceStore } from '../../stores/workspace-store'
+import {
+  DriveFootprint,
+  DriveMark,
+  invalidateFootprint,
+} from '../../features/cloud-storage/DriveFootprint'
 import { FileTreeHeading } from './file-tree-heading'
 import { useRef, useState, useEffect, useCallback, type DragEvent } from 'react'
 import { isMacPlatform } from '@shared/keybindings'
@@ -230,6 +235,7 @@ export function FileTree({
         const directories = Array.from(pendingRefreshDirsRef.current).filter((directory) =>
           isLoadedFileTreeDirectory(workspacePath, currentTree, directory),
         )
+        invalidateFootprint()
         pendingRefreshDirsRef.current.clear()
         void Promise.all(directories.map((directory) => refreshDir(directory)))
       }, 300)
@@ -536,6 +542,7 @@ export function FileTree({
           />
         )}
       </div>
+      <DriveFootprint root={workspacePath} />
     </div>
   )
 }
@@ -643,7 +650,27 @@ function FileTreeNodeView({
           />
         ) : (
           <>
+            {!isDir && <DriveMark node={node} />}
             <FileTreeDisplayName path={node.path} name={node.name} isDirectory={isDir} />
+            <button
+              type="button"
+              className="drive-tree-more"
+              aria-label={node.name + ' 更多操作'}
+              onClick={(event) => {
+                event.stopPropagation()
+                setSelectedPath(node.path)
+                useContextMenuStore
+                  .getState()
+                  .show(
+                    buildKeyboardContextMenuInput(
+                      buildFileTarget(node, workspacePath),
+                      event.currentTarget,
+                    ),
+                  )
+              }}
+            >
+              ⋯
+            </button>
             {badge && (
               <span className={`diary-file-badge ${badge === 'AI 改' ? 'ai' : 'git'}`}>
                 {badge}

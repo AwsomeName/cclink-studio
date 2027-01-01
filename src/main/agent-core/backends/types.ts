@@ -142,8 +142,8 @@ export interface AgentSendOptions {
   /** 随一次 MCP session 固定的文章发布执行身份；只能由 main 注入。 */
   articlePublishingPolicy?: import('../tools/types.js').ToolExecutionContext['articlePublishingPolicy']
   imageResearchPolicy?: import('../tools/types.js').ToolExecutionContext['imageResearchPolicy']
-  /** 短工作写入边界（ADR 0035）；只能由 main 按任务文件注入。 */
-  workTaskPolicy?: import('../tools/types.js').ToolExecutionContext['workTaskPolicy']
+  /** 交办方案讨论由主进程按会话绑定注入。 */
+  affairDiscussion?: import('../tools/types.js').ToolExecutionContext['affairDiscussion']
   /** “我的空间”全机访问（ADR 0060）；只能由 main 按用户发送的消息签发。 */
   machineAccess?: import('../tools/types.js').MachineAccessGrant
   /** 仅由主进程提供的工作台通用提示。 */

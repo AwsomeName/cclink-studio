@@ -38,7 +38,7 @@ try {
     await close.waitFor()
     const header = panel
       .locator(
-        '.video-switcher,.sidebar > .sidebar-header,.work-task-sidebar > .sidebar-header,.file-tree-toolbar,.remote-tree-toolbar,.project-panel-header',
+        '.video-switcher,.sidebar > .sidebar-header,.writing-sidebar > .sidebar-header,.file-tree-toolbar,.remote-tree-toolbar,.project-panel-header',
       )
       .first()
     await header.waitFor()
@@ -333,7 +333,7 @@ try {
   await page.getByRole('button', { name: '固定到常用：结构设计' }).click()
   await page.keyboard.press('Escape')
   await choose('结构设计')
-  await page.locator('.work-task-sidebar[aria-label="结构设计"]').waitFor()
+  await page.locator('.design-library').waitFor()
   const checkActive = async () => {
     assert.equal(await title.innerText(), '结构设计')
     const menu = await openCapabilityList(page)
@@ -350,7 +350,7 @@ try {
     await checkPanelControls()
     assert(
       await page
-        .locator('.work-task-sidebar .sidebar-header-title')
+        .locator('.design-library .sidebar-header')
         .first()
         .evaluate((e) => e.scrollWidth <= e.clientWidth),
     )
@@ -424,7 +424,7 @@ try {
     await page.getByRole('button', { name: '固定到常用：结构设计' }).click()
     await page.keyboard.press('Escape')
     await choose('结构设计')
-    await page.locator('.work-task-sidebar[aria-label="结构设计"]').waitFor()
+    await page.locator('.design-library').waitFor()
     for (const width of [400, 399, 250, 160]) {
       await resizeSidebar(width)
       await checkActive()

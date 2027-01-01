@@ -15,7 +15,7 @@
 
 ## 历史文件
 
-旧版供应商比选和逐条评审的 \`.work.md\` 可从文件树或项目事务打开。草稿和已完成文件均显示冻结的报告，可另存为新的 Markdown 文件。损坏文件显示原文。「以 Markdown 打开」进入普通编辑器，手工保存会修改原文。旧版不再提供模板、编辑器、专用对话或完成操作。旧固定项 \`custom:<id>\` 不再显示，其他布局不受影响。Studio 不再读取、写入或删除 localStorage 的 \`studio.review.v1:\` 数据。
+文件树或写作的「历史工作」可打开旧版供应商比选和逐条评审的 `.work.md`。查看原文可核对文件头的结构化数据。损坏文件显示原文。
 
 [ADR 0103](../decisions/0103-html-custom-capabilities.md) · [交互原型](../design/custom-capabilities-html-2026-12-29/index.html) · [开发计划与验收](custom-capabilities-development-plan.md) · [Electron 回归脚本](../../scripts/custom-capability-smoke.mjs)
 

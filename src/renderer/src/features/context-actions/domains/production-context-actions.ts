@@ -12,7 +12,15 @@ function productionTarget(context?: CommandContext) {
 
 function resolveProduction(context?: CommandContext) {
   const target = productionTarget(context)
-  if (!target || useFsStore.getState().workspacePath !== target.workspacePath) return null
+  const root = useFsStore.getState().workspacePath
+  if (
+    !target ||
+    !root ||
+    root !== target.workspaceKey ||
+    !(target.workspacePath === root || target.workspacePath.startsWith(root + '/')) ||
+    target.workspacePath.split('/').includes('..')
+  )
+    return null
   return target
 }
 

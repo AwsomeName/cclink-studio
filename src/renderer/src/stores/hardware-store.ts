@@ -98,7 +98,7 @@ export const useHardwareStore = create<HardwareState>((set) => ({
 
   writeProductionReportMarkdown: async (workspacePath) => {
     const generation = ++requestGeneration
-    set({ workspacePath, savingReport: true, error: null })
+    set({ workspacePath, loading: false, savingReport: true, error: null })
     try {
       const result = await window.cclinkStudio.hardware.writeProductionReportMarkdown(workspacePath)
       if (generation !== requestGeneration) return null

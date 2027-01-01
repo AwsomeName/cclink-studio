@@ -7,6 +7,7 @@ import type { SshHost } from '@shared/hosts'
 import { useAgentStore } from '../../stores/agent-store'
 import * as conversationNavigation from '../agent-conversations/visit-conversation'
 import { useAndroidStore } from '../../stores/android-store'
+import * as clipboard from '../../utils/clipboard'
 import { useToastStore } from '../../components/common/Toast'
 import { AddEditSshHostDialog } from './AddEditSshHostDialog'
 import { ConnectAndroidDialog } from './ConnectAndroidDialog'
@@ -18,6 +19,22 @@ import { useTabStore } from '../../stores/tab-store'
 import { useDesktopKeepAliveStore } from '../remote-desktop/desktop-keep-alive'
 import { HostTabActions } from './HostTabActions'
 import * as terminals from './host-terminals'
+import { COLAB_HOST, type ColabSnapshot } from '@shared/colab-compute'
+import {
+  MODAL_HOST,
+  type ModalJob,
+  type ModalRequest,
+  type ModalResponse,
+  type ModalSnapshot,
+} from '@shared/modal-compute'
+import { localWorkspaceRef, remoteWorkspaceRef } from '@shared/workspace-ref'
+import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
+import { useOpenProjectsStore } from '../../stores/open-projects-store'
+import { ModalBadge } from './ModalHostOverview'
+import { restoreModalTarget, selectModalTarget } from './modal-view'
+import { ColabBadge } from './ColabHostOverview'
+import { useColabView } from './colab-view'
+import { HostsSidebar } from './HostsSidebar'
 import { HostOverview } from './HostOverview'
 import { ImportSshConfigDialog } from './ImportSshConfigDialog'
 import { SetupPasswordlessDialog } from './SetupPasswordlessDialog'
@@ -104,6 +121,152 @@ afterEach(async () => {
 })
 
 describe('hosts page', () => {
+  it('projects Colab in cloud hosts, switches high memory and warns globally for orphans', async () => {
+    const state: ColabSnapshot = {
+      version: 1,
+      probe: 'ready',
+      account: 'a***@example.org',
+      usage: { rate: 2.5, balance: 80, assignments: 1 },
+      policy: { enabled: true, minutes: 10 },
+      jobs: [],
+      instances: [
+        {
+          endpoint: 'ep1',
+          name: '?',
+          orphan: true,
+          managed: false,
+          hardware: 'L4',
+          variant: 'GPU',
+          shape: 'standard',
+          observedAt: Date.now(),
+          lastActivity: Date.now(),
+        },
+      ],
+    }
+    const request = vi.fn(async () => ({ ok: true, snapshot: state }))
+    Object.assign(window.cclinkStudio, { colab: { request, onChanged: () => () => {} } })
+    useHostsStore.setState({ snapshot: { ...snapshot(host), colab: true }, selectedId: COLAB_HOST })
+    await render(
+      <>
+        <HostsSidebar />
+        <HostOverview />
+        <ColabBadge />
+      </>,
+    )
+    await click(button('云算力'))
+    expect(container.textContent).toContain('云端 GPU 算力')
+    expect(container.textContent).toContain('孤儿卡 [?]')
+    expect(container.textContent).toContain('10 分钟')
+    await click(button('＋ 开长驻 GPU & SSH'))
+    await type(field('GPU 型号'), 'H100')
+    expect(field('主机内存').disabled).toBe(true)
+    await type(field('GPU 型号'), 'A100')
+    expect(field('主机内存').disabled).toBe(false)
+    await click(button('取消'))
+    await render(<ColabBadge />)
+    const badge = container.querySelector<HTMLButtonElement>('.colab-badge')!
+    expect(badge.textContent).toContain('2.50 CU/h')
+    await click(badge)
+    expect(button('主机 → Google Colab GPU')).toBeTruthy()
+    await click(button('释放'))
+    expect(request).toHaveBeenCalledWith({ action: 'stop', endpoint: 'ep1' })
+  })
+  it('offers terminal setup only when the CLI is missing, hides cloud on unsupported hosts', async () => {
+    const state = {
+      version: 1,
+      probe: 'CLI_UNAVAILABLE',
+      policy: { enabled: true, minutes: 10 },
+      jobs: [],
+      instances: [],
+    }
+    useColabView.setState({ snapshot: undefined })
+    await render(<HostsSidebar />)
+    expect(button('云算力')).toBeUndefined()
+    await render(<></>)
+    Object.assign(window.cclinkStudio, {
+      colab: { request: async () => ({ ok: true, snapshot: state }) },
+    })
+    useHostsStore.setState({ snapshot: { ...snapshot(host), colab: true }, selectedId: COLAB_HOST })
+    await render(<HostOverview />)
+    expect(container.textContent).toContain('uv tool install google-colab-cli')
+    expect(button('＋ 开长驻 GPU & SSH').disabled).toBe(true)
+    const open = vi.spyOn(terminals, 'openHostTerminal').mockResolvedValue()
+    await click(button('打开本机终端处理'))
+    expect(open).toHaveBeenCalledWith('local', '本机')
+  })
+  it.each([
+    ['CLI_UNAVAILABLE', 'uv tool install google-colab-cli && colab whoami'],
+    ['AUTH_REQUIRED', 'colab whoami'],
+  ])(
+    'copies the visible setup command for %s and reports clipboard errors',
+    async (probe, command) => {
+      const state = { probe, instances: [], jobs: [], policy: { enabled: true, minutes: 10 } }
+      Object.assign(window.cclinkStudio, {
+        colab: { request: async () => ({ ok: true, snapshot: state }) },
+      })
+      useHostsStore.setState({
+        snapshot: { ...snapshot(host), colab: true },
+        selectedId: COLAB_HOST,
+      })
+      const copy = vi
+        .spyOn(clipboard, 'copyTextToClipboard')
+        .mockResolvedValueOnce()
+        .mockRejectedValueOnce(Error('blocked'))
+      await render(<HostOverview />)
+      expect(container.querySelector('code')?.textContent).toBe(command)
+      await click(button('复制命令'))
+      expect(copy).toHaveBeenCalledWith(command)
+      expect(useToastStore.getState()).toMatchObject({ message: '命令已复制', type: 'success' })
+      await click(button('复制命令'))
+      expect(useToastStore.getState()).toMatchObject({
+        message: '复制失败，请手动复制命令',
+        type: 'error',
+      })
+    },
+  )
+  it('shows running time without a visible GPU, completed duration, and older records', async () => {
+    vi.useFakeTimers()
+    try {
+      const now = Date.now()
+      const state = {
+        probe: 'ready',
+        instances: [],
+        policy: { enabled: true, minutes: 10 },
+        jobs: [
+          { id: 'studio-one', startedAt: now - 2000, status: 'running', script: 'train.py' },
+          {
+            id: 'studio-two',
+            startedAt: now - 90000,
+            endedAt: now - 28000,
+            status: 'cleanup_failed',
+            script: 'predict.py',
+          },
+          { id: 'studio-legacy', startedAt: now - 90000, status: 'cancelled' },
+        ],
+      }
+      Object.assign(window.cclinkStudio, {
+        colab: { request: async () => ({ ok: true, snapshot: state }) },
+      })
+      useHostsStore.setState({
+        snapshot: { ...snapshot(host), colab: true },
+        selectedId: COLAB_HOST,
+      })
+      await render(<HostOverview />)
+      expect(container.textContent).toContain('SSH 终端输入或有效输出')
+      const rows = container.querySelectorAll('.colab-audit tbody tr')
+      expect(rows[0].textContent).toContain('train.py')
+      expect(rows[0].textContent).toContain('00:00:02')
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000)
+      })
+      expect(rows[0].textContent).toContain('00:00:05')
+      expect(rows[1].textContent).toContain('00:01:02')
+      expect(rows[1].textContent).toContain('重试释放')
+      expect(rows[2].querySelector('.colab-script')?.textContent).toBe('—')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
   it('asks for the risk dialog before a host is handed to AI, and turns off at once', async () => {
     await render(<HostOverview />)
     const toggle = () => document.querySelector<HTMLElement>('[aria-label="交给 AI 使用"]')!
@@ -617,4 +780,386 @@ describe('host connection shortcuts', () => {
     )
     expect(container.textContent).toContain('其他 1 个终端、1 个桌面保活')
   })
+})
+
+it('warns about uncertain billing even without an identified endpoint', async () => {
+  const state = { probe: 'PROBE_FAILED', unverified: true, jobs: [], instances: [] }
+  Object.assign(window.cclinkStudio, {
+    colab: { request: async () => ({ ok: true, snapshot: state }), onChanged: () => () => {} },
+  })
+  await render(<ColabBadge />)
+  expect(container.querySelector('.colab-badge')?.textContent).toContain('计费待核实')
+})
+
+describe('Modal GPU short jobs', () => {
+  const job: ModalJob = {
+    id: 'studio-' + 'a'.repeat(24),
+    action: 'run',
+    profile: 'mine',
+    workspaceId: '/repo',
+    gpu: 'T4',
+    minutes: 5,
+    script: 'gpu.py',
+    output: 'results',
+    status: 'running',
+    released: false,
+    fetched: false,
+    cacheReady: false,
+    startedAt: 100,
+    files: [],
+    logs: 'log line',
+  }
+  const current: ModalSnapshot = {
+    profile: 'mine',
+    profiles: ['mine', 'team'],
+    account: 'personal',
+    accountRevision: 'a'.repeat(24),
+    environment: 'main',
+    ready: true,
+    jobs: [],
+  }
+  const request = vi.fn<(input: ModalRequest) => Promise<ModalResponse>>()
+  const dialog = { showMessageBox: vi.fn(), showOpenDialog: vi.fn() }
+  let changed: () => void
+  const show = () =>
+    render(
+      <>
+        <HostsSidebar />
+        <HostOverview />
+        <ModalBadge />
+        <HostAgentBanner />
+      </>,
+    )
+  beforeEach(() => {
+    selectModalTarget()
+    request.mockReset().mockResolvedValue({ ok: true, snapshot: current })
+    dialog.showMessageBox.mockReset()
+    dialog.showOpenDialog.mockReset()
+    Object.assign(window.cclinkStudio, {
+      dialog,
+      modalCompute: {
+        request,
+        onChanged: (fn: () => void) => {
+          changed = fn
+          return () => {}
+        },
+      },
+    })
+    useHostsStore.setState({
+      snapshot: { ...snapshot(host), modal: true, colab: true },
+      selectedId: MODAL_HOST,
+    })
+    useFixedSpacesStore.setState({
+      spaces: {
+        version: 1,
+        company: null,
+        personal: null,
+        legacyDefaultPath: '',
+        hosts: { workspacePath: '/hosts', projectId: 'h' },
+      },
+    })
+    useOpenProjectsStore.setState({
+      openWorkspaceRefs: [
+        localWorkspaceRef('/repo'),
+        localWorkspaceRef('/hosts'),
+        remoteWorkspaceRef({ endpointId: 'server', workspaceId: 'w', path: '/remote' }),
+      ],
+      recentWorkspaceRefs: [localWorkspaceRef('/closed')],
+    })
+  })
+  afterEach(async () => {
+    await render(<></>)
+    selectModalTarget()
+    useOpenProjectsStore.setState(useOpenProjectsStore.getInitialState())
+    useFixedSpacesStore.setState(useFixedSpacesStore.getInitialState())
+  })
+
+  it('shares the cloud list, scopes the quote to an open local project and submits only explicit files', async () => {
+    await show()
+    await click(button('云算力'))
+    expect(container.textContent).toContain('Google Colab GPU')
+    expect(container.textContent).toContain('Modal GPU')
+    expect(button('＋ 开长驻 GPU & SSH')).toBeUndefined()
+    expect(field('本地项目').textContent).toContain('/repo')
+    expect(field('本地项目').textContent).not.toMatch(/\/hosts|\/closed|\/remote/)
+    expect(request).toHaveBeenCalledWith({
+      action: 'refresh',
+      workspaceId: '/repo',
+      profile: undefined,
+    })
+    await click(button('＋ 新建任务'))
+    expect(document.body.textContent).toContain('$0.0450')
+    dialog.showOpenDialog
+      .mockResolvedValueOnce({ filePaths: ['/other/x.py'] })
+      .mockResolvedValueOnce({ filePaths: ['/repo/scripts/run.py'] })
+      .mockResolvedValueOnce({ filePaths: ['/repo/input.csv', '/repo/input.csv'] })
+    await click(button('选择脚本'))
+    expect(field('Python 脚本').value).toBe('')
+    await click(button('选择脚本'))
+    await click(button('添加文件'))
+    expect(document.querySelector('.modal-task pre')?.textContent).toBe('scripts/run.py\ninput.csv')
+    await type(field('最长运行分钟'), '61')
+    expect(button('提交任务').disabled).toBe(true)
+    await type(field('最长运行分钟'), '5')
+    await type(field('GPU 型号'), 'L4')
+    expect(document.body.textContent).toContain('$0.0618')
+    await type(field('本次 GPU 预算'), '0.04')
+    expect(button('提交任务').disabled).toBe(true)
+    await type(field('本次 GPU 预算'), '0.10')
+    await type(field('结果目录'), '../escape')
+    expect(button('提交任务').disabled).toBe(true)
+    await type(field('结果目录'), 'output/new')
+    expect(request).toHaveBeenCalledTimes(1)
+    await click(button('提交任务'))
+    expect(request).toHaveBeenLastCalledWith({
+      action: 'run',
+      accountRevision: current.accountRevision,
+      profile: 'mine',
+      workspaceId: '/repo',
+      script: 'scripts/run.py',
+      uploads: ['input.csv'],
+      output: 'output/new',
+      minutes: 5,
+      gpu: 'L4',
+      keepCache: false,
+      budgetUsd: 0.1,
+    })
+    expect(document.querySelector('.modal-task')).toBeNull()
+  })
+
+  it('discards late reads from a different project or CLI profile, including onChanged', async () => {
+    useOpenProjectsStore.setState({
+      openWorkspaceRefs: [localWorkspaceRef('/repo'), localWorkspaceRef('/b')],
+    })
+    await show()
+    expect(request).not.toHaveBeenCalled()
+    await type(field('本地项目'), '/repo')
+    let late!: (result: ModalResponse) => void
+    request.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          late = resolve
+        }),
+    )
+    await act(async () => changed())
+    expect(request).toHaveBeenLastCalledWith({
+      action: 'snapshot',
+      workspaceId: '/repo',
+      profile: 'mine',
+    })
+    await type(field('本地项目'), '/b')
+    expect(request).toHaveBeenLastCalledWith({
+      action: 'refresh',
+      workspaceId: '/b',
+      profile: 'mine',
+    })
+    const team = { ...current, account: 'team-space', profile: 'team' }
+    request.mockResolvedValue({ ok: true, snapshot: team })
+    await type(field('计费工作区'), 'team')
+    await act(async () => late({ ok: true, snapshot: { ...current, jobs: [job] } }))
+    expect(container.textContent).toContain('team-space')
+    expect(container.textContent).not.toContain('gpu.py')
+    await act(async () => changed())
+    expect(request).toHaveBeenLastCalledWith({
+      action: 'snapshot',
+      workspaceId: '/b',
+      profile: 'team',
+    })
+  })
+
+  it('retains a rejected draft, prevents duplicate submissions on missing receipt and restores by id', async () => {
+    await show()
+    await click(button('＋ 新建任务'))
+    await type(field('Python 脚本'), 'gpu.py')
+    request.mockResolvedValueOnce({ ok: false, error: '请先核对付款方式', snapshot: current })
+    await click(button('提交任务'))
+    expect(document.body.textContent).toContain('请先核对付款方式')
+    expect(field('Python 脚本').value).toBe('gpu.py')
+    request.mockResolvedValueOnce({
+      ok: false,
+      error: '云端回执丢失',
+      snapshot: { ...current, jobs: [{ ...job, status: 'unknown' }] },
+    })
+    await click(button('提交任务'))
+    expect(button('提交任务').disabled).toBe(true)
+    await click(button('取消'))
+    expect(container.textContent).toContain('释放待核实')
+    await render(<ModalBadge />)
+    request.mockResolvedValue({ ok: true, snapshot: { ...current, jobs: [job] } })
+    await show()
+    expect(container.textContent).toContain(job.id)
+    expect(container.textContent).toContain('log line')
+    expect(request.mock.calls.filter(([input]) => input.action === 'run')).toHaveLength(2)
+    await click(button('停止并释放 GPU'))
+    expect(request).toHaveBeenLastCalledWith({
+      action: 'stop',
+      workspaceId: '/repo',
+      profile: 'mine',
+      id: job.id,
+    })
+    expect(container.textContent).not.toContain('GPU 已释放')
+  })
+
+  it('restores only the verified project and profile, then reloads Agent jobs without local workspace ids', async () => {
+    const team = {
+      ...current,
+      account: 'lab',
+      profile: 'team',
+      jobs: [{ ...job, workspaceId: undefined, profile: 'team' }],
+    }
+    await show()
+    request.mockResolvedValue({ ok: true, snapshot: team })
+    await type(field('计费工作区'), 'team')
+    await render(<></>)
+    const saved = restoreModalTarget()
+    expect(saved).toEqual({ workspaceId: '/repo', profile: 'team' })
+    selectModalTarget(saved.workspaceId, saved.profile)
+    request.mockClear()
+    await show()
+    expect(request).toHaveBeenCalledExactlyOnceWith({
+      action: 'refresh',
+      workspaceId: '/repo',
+      profile: 'team',
+    })
+    expect(container.textContent).toContain(job.id)
+    await act(async () =>
+      useOpenProjectsStore.setState({ openWorkspaceRefs: [localWorkspaceRef('/other')] }),
+    )
+    expect(container.textContent).not.toContain(job.id)
+    expect(button('＋ 新建任务').disabled).toBe(true)
+    await act(async () => changed())
+    expect(request).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not treat a CLI error as a verified profile and protects a draft after account changes', async () => {
+    request.mockResolvedValueOnce({
+      ok: false,
+      error: 'CLI 不可用',
+      snapshot: { ready: false, profiles: [], jobs: [] },
+    })
+    await show()
+    expect(container.textContent).toContain('CLI 不可用')
+    expect(button('＋ 新建任务').disabled).toBe(true)
+    await click(button('重新检测'))
+    await click(button('＋ 新建任务'))
+    await type(field('Python 脚本'), 'gpu.py')
+    request.mockResolvedValueOnce({
+      ok: true,
+      snapshot: { ...current, accountRevision: 'b'.repeat(24) },
+    })
+    await act(async () => changed())
+    expect(button('提交任务').disabled).toBe(true)
+    request.mockResolvedValueOnce({ ok: true, snapshot: { ...current, account: 'different' } })
+    await act(async () => changed())
+    expect(button('提交任务').disabled).toBe(true)
+    expect(document.body.textContent).toContain('计费工作区或环境已变化')
+  })
+
+  it('keeps release unverified on IPC failure and accepts the final action after an intermediate notification', async () => {
+    request.mockResolvedValue({ ok: true, snapshot: { ...current, jobs: [job] } })
+    await show()
+    request.mockRejectedValueOnce(Error('断线'))
+    await act(async () => changed())
+    expect(container.textContent).toContain('释放待核实')
+    expect(button('停止并释放 GPU').disabled).toBe(true)
+    let done!: (value: ModalResponse) => void
+    request.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          done = resolve
+        }),
+    )
+    await click(button('重新检测'))
+    await act(async () => changed())
+    await act(async () =>
+      done({
+        ok: true,
+        snapshot: { ...current, jobs: [{ ...job, released: true, status: 'stopped' }] },
+      }),
+    )
+    expect(container.textContent).toContain('GPU 已释放')
+    expect(button('停止并释放 GPU')).toBeUndefined()
+  })
+
+  it('distinguishes the stop request from a confirmed release and never retries run', async () => {
+    request.mockResolvedValue({ ok: true, snapshot: { ...current, jobs: [job] } })
+    await show()
+    let done!: (value: ModalResponse) => void
+    request.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          done = resolve
+        }),
+    )
+    await click(button('停止并释放 GPU'))
+    expect(container.textContent).toContain('等待云端释放回执')
+    expect(container.textContent).not.toContain('GPU 已释放')
+    await act(async () =>
+      done({
+        ok: true,
+        snapshot: { ...current, jobs: [{ ...job, status: 'stopped', released: true }] },
+      }),
+    )
+    expect(container.textContent).toContain('GPU 已释放')
+    expect(container.textContent).not.toContain('等待云端释放回执')
+    expect(request.mock.calls.map(([input]) => input.action)).toEqual(['refresh', 'stop'])
+  })
+
+  it('retries fetch independently and removes a cleaned volume after verification', async () => {
+    const done: ModalJob = { ...job, status: 'succeeded', released: true, error: '下载失败' }
+    request.mockResolvedValue({ ok: true, snapshot: { ...current, jobs: [done] } })
+    await show()
+    expect(button('清理').disabled).toBe(true)
+    request.mockResolvedValue({
+      ok: true,
+      snapshot: {
+        ...current,
+        jobs: [{ ...done, error: undefined, cleaned: true, fetched: true, files: ['result.txt'] }],
+      },
+    })
+    await click(button('重试取回'))
+    expect(request).toHaveBeenLastCalledWith({
+      action: 'fetch',
+      workspaceId: '/repo',
+      profile: 'mine',
+      id: job.id,
+    })
+    expect(container.textContent).toContain('校验通过')
+    expect(container.textContent).toContain('result.txt')
+    expect(button('清理')).toBeUndefined()
+    expect(request.mock.calls.some(([input]) => input.action === 'run')).toBe(false)
+  })
+
+  it.each(['failed', 'stopped'] as const)(
+    'offers confirmed cleanup for a released %s job and locks referenced caches',
+    async (status) => {
+      const previous = { ...job, status, released: true, cacheReady: true, keepCache: true }
+      request.mockResolvedValue({
+        ok: true,
+        snapshot: {
+          ...current,
+          jobs: [previous, { ...job, id: 'studio-' + 'b'.repeat(24), cache: previous.id }],
+        },
+      })
+      await show()
+      expect(button('清理').disabled).toBe(true)
+      request.mockResolvedValue({ ok: true, snapshot: { ...current, jobs: [previous] } })
+      await act(async () => changed())
+      await click(button('复用缓存重跑'))
+      expect(field('挂载持久化卷').value).toBe(previous.id)
+      await click(button('取消'))
+      dialog.showMessageBox
+        .mockResolvedValueOnce({ response: 1 })
+        .mockResolvedValueOnce({ response: 0 })
+      await click(button('清理'))
+      expect(request.mock.calls.some(([input]) => input.action === 'clean')).toBe(false)
+      await click(button('清理'))
+      expect(request).toHaveBeenLastCalledWith({
+        action: 'clean',
+        workspaceId: '/repo',
+        profile: 'mine',
+        id: job.id,
+      })
+    },
+  )
 })

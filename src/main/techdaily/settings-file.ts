@@ -67,7 +67,7 @@ export async function readTechDailySettings(root: string): Promise<TechDailySett
     text = await readText(join(root, TECHDAILY_SETTINGS_PATH))
   } catch (error) {
     const settings = defaultTechDailySettings()
-    if (isMissing(error))
+    if (isMissing(error)) {
       return {
         ...base,
         status: 'missing',
@@ -75,6 +75,7 @@ export async function readTechDailySettings(root: string): Promise<TechDailySett
         revision: null,
         queryCount: countQueries(settings),
       }
+    }
     return {
       ...base,
       status: 'invalid',

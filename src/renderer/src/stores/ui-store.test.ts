@@ -424,7 +424,7 @@ describe('useUIStore', () => {
       }
     })
 
-    it('restores an old 短工作 panel as 写作 and keeps only hideable 做法 in the fold', () => {
+    it('restores an old 历史工作 panel as 写作 and keeps only hideable 做法 in the fold', () => {
       expect(normalizeWorkspaceLayout({ activePanel: 'short-work' }).activePanel).toBe('writing')
       expect(
         normalizeWorkspaceLayout({

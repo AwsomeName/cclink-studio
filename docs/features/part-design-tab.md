@@ -1,6 +1,6 @@
 # 零件设计 Tab
 
-> **2026-12-01**：零件修改已成为短工作的一种方式（[开发计划 W4](./work-modes-development-plan.md)），活动栏里的「零件」临时入口已移除；已打开的零件 Tab 仍能恢复显示。
+> 现行入口见[结构设计](step-product-design.md)。旧零件标签仍可查看。
 
 > **2026-11-30 修订（[ADR 0034](../decisions/0034-work-tab-binds-agent.md)、[工作 Tab](./work-tab.md)）**：零件是第一个工作模式。清单文件由 `零件.json` 改为统一的 `工作.json`（`mode: "part"`），文中出现的 `零件.json` 都指它。入口改为工作 Tab 的统一入口（项目首页、文件树、新建、右键），S1 临时加的「工具 → 零件」按钮和未绑定零件的选择页将移除。Agent 会话按零件编号绑定。**版本改由 Git 管理**：本文中的「版本」「当前版本」「版本列表」「旧版本归组」改为工作目录的 Git 历史（核验通过自动提交，从旧提交继续时新建提交），S1 自建的版本目录、`currentVersionId` 和 `legacy.members` 将被取代；版本列表移到工作 Tab 接管的左侧栏「历史」里。
 
@@ -9,7 +9,7 @@
 
 ## S1 已实现范围与后续边界
 
-[PartService](../../src/main/cad/part/service.ts)、CAD IPC 与零件视图承接单件预览和编辑。当前从「结构设计」短工作进入，磁盘沿用 part-edit。分别核对新建、选择基线、预览候选、保存后重开和放弃修改。后续整机联动与复杂修改按[结构设计](step-product-design.md)实际支持的操作验收，不沿用早期临时导航入口。
+[PartService](../../src/main/cad/part/service.ts)、CAD IPC 与零件视图承接单件预览和编辑。当前从「结构设计」进入，使用 design.json。分别核对新建、选择基线、预览候选、保存后重开和放弃修改。后续整机联动与复杂修改按[结构设计](step-product-design.md)实际支持的操作验收，不沿用早期临时导航入口。
 
 ## 结论
 

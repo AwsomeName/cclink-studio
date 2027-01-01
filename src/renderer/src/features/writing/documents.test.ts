@@ -54,3 +54,15 @@ it('associates observed changes only with the completed reply, retaining its ori
   await rememberManuscript('/docs', '/docs/renamed.md')
   expect(documentList('/docs')[0].changes).toEqual([{ message: 'reply', path: 'book.md' }])
 })
+
+it('keeps a displaced writing conversation for reassignment without binding it to a different file', async () => {
+  const root = '/moved'
+  const old = await rememberManuscript(root, root + '/a.md')
+  const moved = await rememberManuscript(root, root + '/b.md')
+  moveManuscripts(root, moved.path, old.path)
+  expect(documentList(root).find((r) => r.id === old.id)).toMatchObject({ detached: true })
+  expect((await rememberManuscript(root, old.path)).id).toBe(moved.id)
+  moveManuscripts(root, old.path, root + '/c.md')
+  expect((await rememberManuscript(root, root + '/original.md', old.id)).id).toBe(old.id)
+  expect((await rememberManuscript(root, root + '/c.md')).id).toBe(moved.id)
+})

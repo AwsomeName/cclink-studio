@@ -39,7 +39,7 @@ import {
 } from './scheduled-task-run-diagnostic-report'
 import { confirmScheduledTaskAction } from './scheduled-task-confirmation'
 import './scheduled-tasks.css'
-import { openWorkTaskTab } from '../task-tabs/task-actions'
+import { openProjectDocument } from '../task-tabs/task-actions'
 
 const HISTORY_OUTPUT_DIRECTORY = '.cclink-studio/scheduled-task-results'
 const HISTORY_FILE_NAME_TEMPLATE = 'task-{taskId}-{date}-{time}-{runId}.md'
@@ -542,7 +542,7 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
             </button>
           )}
           {duty && (
-            <button type="button" onClick={() => openWorkTaskTab(duty.path, duty.title)}>
+            <button type="button" onClick={() => openProjectDocument(duty.path, duty.title)}>
               去交办 ↗
             </button>
           )}

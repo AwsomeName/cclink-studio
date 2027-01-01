@@ -46,7 +46,8 @@ export async function bindKnowledge(store: MemoryStore, input: Enable, current: 
 function failure(k: State, err: unknown, writing: boolean) {
   k.error = '知识库同步失败，请核对网络、账号与实例配置后重试'
   if (!(err instanceof CloudError)) return
-  if (writing && (['http-402', 'http-507'].includes(err.code) || err.codes.includes(7069))) {
+  if (err.code === 'public') k.error = err.message
+  else if (writing && (['http-402', 'http-507'].includes(err.code) || err.codes.includes(7069))) {
     k.writeBlockedMonth = utcMonth()
     k.error = '写入或存储额度不足，本月暂停上传，仍可撤回'
   } else if (err.code === 'http-429') {
@@ -140,15 +141,16 @@ export async function syncKnowledge(
             return { row, deleted: true }
           }
           const note = data.entries.find((e) => matches(row, e))!
-          const now = await store.read()
-          if (
-            !live() ||
-            !same(now.knowledge, k) ||
-            knowledgePlan(now).versions.get(row.id) !== row.version
-          )
-            return { row }
+          const current = async () => {
+            const now = await store.read()
+            return (
+              live() &&
+              same(now.knowledge, k) &&
+              knowledgePlan(now).versions.get(row.id) === row.version
+            )
+          }
           const remote =
-            found ?? (id ? await client.status(id, row.key) : await client.upload(note))
+            found ?? (id ? await client.status(id, row.key) : await client.upload(note, current))
           return { row, remote }
         } catch (error) {
           return { row, error }
@@ -174,6 +176,7 @@ export async function syncKnowledge(
         }
         if (result.remote) {
           const { id, status } = result.remote
+          if (result.remote.warnings?.length) copy.warning = true
           copy.itemId = id
           copy.at = Date.now()
           copy.status = !versions.has(row.id)

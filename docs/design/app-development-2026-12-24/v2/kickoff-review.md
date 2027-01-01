@@ -1,3 +1,5 @@
+> 已退役 · 本稿中的旧任务流程仅作历史参考，现行文件能力见 ADR 0110。
+
 # Studio App 开发 · 修订稿最终开工评审
 
 2026-12-24 · Claude Opus（`claude-opus-5-6`）和 agy 分别只读审查 [实施方案](implementation.md) 与 [开发计划](development-plan.md)（`f96245d2`）。Codex 对照 [定稿基线](baseline.md)、[原生接入](integration.md) 和本地源码 `e94f4ab9` 复核。

@@ -69,6 +69,8 @@ it('overlays fenced branches including a rebuilt orphan, retries a race and keep
         }))
         const base = seed(main, '', {
           'projects/registry.json': JSON.stringify({ projects }),
+          'products/product/README.md': '产品方向',
+          'projects/other/STUDIO_HOME.md': '现有开发计划',
           'reports/other/old.md': 'old',
         })
         seed(prefix + 'app', base, { 'reports/app/中文.png': image })
@@ -102,6 +104,21 @@ it('overlays fenced branches including a rebuilt orphan, retries a race and keep
       )
     const result = await sync()
     expect(result.archive).toBe('archived')
+    expect(result.revision).toMatch(/^[a-f0-9]{40}$/)
+    expect(
+      (
+        await result.profiles!.find((f) => f.path === 'products/product/README.md')!.read()
+      ).toString(),
+    ).toBe('产品方向')
+    expect(
+      (
+        await result.profiles!.find((f) => f.path === 'projects/other/STUDIO_HOME.md')!.read()
+      ).toString(),
+    ).toBe('现有开发计划')
+    expect(
+      (await result.files.find((f) => f.path === 'reports/other/old.md')!.read()).toString(),
+    ).toBe('old')
+    expect(result.files.some((f) => f.path.endsWith('wrong.md'))).toBe(false)
     expect(result.branches.filter((b) => b.result === 'rejected').map((b) => b.projectId)).toEqual([
       'escape',
       'link',

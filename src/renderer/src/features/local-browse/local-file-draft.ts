@@ -1,5 +1,5 @@
-import { isWorkTaskPath } from '@shared/work-task/work-task-file'
-import { workTaskTitleFromPath } from '../task-tabs/task-actions'
+import { isHistoryPath } from '@shared/history/history-file'
+import { projectDocumentTitle } from '../task-tabs/task-actions'
 import { getFileIcon } from '../../components/sidebar/file-tree-icons'
 import { getTabTypeForFile } from '../../utils/model-files'
 import { fileExtension, fileFormat } from '@shared/file-types'
@@ -22,10 +22,10 @@ export function fileTabDraft(node: FileTreeNode, workspacePath: string | null): 
     }
   }
   if (format === 'html') return buildHtmlBrowserTabDraft(node.path, node.name)
-  if (workspacePath && isWorkTaskPath(node.name)) {
+  if (workspacePath && isHistoryPath(node.name)) {
     return {
-      type: 'work-task',
-      title: workTaskTitleFromPath(node.path),
+      type: 'project-document',
+      title: projectDocumentTitle(node.path),
       icon: '◎',
       filePath: node.path,
     }

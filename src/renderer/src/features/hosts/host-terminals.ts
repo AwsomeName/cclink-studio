@@ -1,3 +1,4 @@
+import { COLAB_HOST, COLAB_TITLE, colabEndpoint } from '@shared/colab-compute'
 import { useMemo } from 'react'
 import { hostIdFromScope, hostScope, LOCAL_HOST_ID } from '@shared/hosts'
 import type { TerminalSessionSnapshot } from '@shared/ipc/terminal'
@@ -35,7 +36,11 @@ function tabsOfHost(tabs: Tab[], id: string): Tab[] {
 }
 
 /** Opens a Tab in the shared local terminal; main turns the host id into the ssh or adb shell command. */
-export async function openHostTerminal(id: string, name: string): Promise<void> {
+export async function openHostTerminal(
+  id: string,
+  name: string,
+  colab?: { endpoint: string; name: string },
+): Promise<void> {
   const local = id === LOCAL_HOST_ID
   const androidSerial = androidSerialFromHostId(id)
   if (androidSerial) {
@@ -45,16 +50,26 @@ export async function openHostTerminal(id: string, name: string): Promise<void> 
       (device) => device.serial === androidSerial && device.state === 'device',
     )
     if (!online) throw new Error('该 Android 设备未在线或未授权，无法打开 ADB Shell')
-  } else if (!local && !useHostsStore.getState().snapshot?.hosts.some((host) => host.id === id)) {
+  } else if (
+    !(id === COLAB_HOST && colab) &&
+    !local &&
+    !useHostsStore.getState().snapshot?.hosts.some((host) => host.id === id)
+  ) {
     throw new Error('这台主机还没有 SSH 信息')
   }
   const ref = await ensureTerminalAvailable()
   if (!isHostsWorkspace(ref)) throw new Error('已离开主机页，请重试')
+  if (colab && (currentHostId() !== COLAB_HOST || id !== COLAB_HOST))
+    throw Error('已离开 Colab 主机')
   selectHost(id, name)
   const draft = buildTerminalTabDraft(ref)
-  if (!local) draft.terminal.runtime = { ...draft.terminal.runtime, hostId: id }
+  if (!local)
+    draft.terminal.runtime = {
+      ...draft.terminal.runtime,
+      hostId: colab ? 'colab:' + colab.endpoint : id,
+    }
   draft.title = terminalTitle(
-    name,
+    colab?.name ?? name,
     tabsOfHost(useTabStore.getState().tabs, id),
     local ? 'local' : androidSerial ? 'android' : 'ssh',
   )
@@ -124,7 +139,14 @@ export function useHostTerminalCounts(): Record<string, number> {
 
 /** Ends the host's processes and closes its Tabs. Stops at the first one that cannot be ended. */
 export async function closeHostTerminals(id: string): Promise<void> {
-  for (const tab of tabsOfHost(useTabStore.getState().tabs, id)) {
+  const tabs = tabsOfHost(useTabStore.getState().tabs, id)
+  if (id === COLAB_HOST) {
+    const { closeTabsWithDraftPolicy } = await import('../../utils/close-tab')
+    if (!(await closeTabsWithDraftPolicy(tabs.map((tab) => tab.id))))
+      throw Error('Colab 终端未全部关闭')
+    return
+  }
+  for (const tab of tabs) {
     if (tab.terminal?.sessionId && !isTerminalFinalStatus(tab.terminal.status)) {
       const result = await window.cclinkStudio.terminal.terminatePty(tab.terminal.sessionId)
       const sessions = result.success ? [] : await window.cclinkStudio.terminal.listSessions()
@@ -144,6 +166,9 @@ export async function restoreHostTerminals(
   const sessions = await window.cclinkStudio.terminal.listSessions()
   if (!sameWorkspaceIdentity(useWorkspaceStore.getState().activeWorkspaceRef, workspaceRef)) return
   const known = new Set(useTabStore.getState().tabs.map((tab) => tab.terminal?.sessionId))
+  const scopeId = (session: TerminalSessionSnapshot) =>
+    colabEndpoint(session.runtime.hostId) ? COLAB_HOST : (session.runtime.hostId ?? LOCAL_HOST_ID)
+  if (window.cclinkStudio.colab) names = { ...names, [COLAB_HOST]: COLAB_TITLE }
   const lost = sessions.filter(
     (session: TerminalSessionSnapshot) =>
       sameWorkspaceIdentity(session.runtime.workspaceRef, workspaceRef) &&
@@ -151,17 +176,17 @@ export async function restoreHostTerminals(
       !isTerminalFinalStatus(session.status) &&
       !session.codeBlockSource &&
       !known.has(session.sessionId) &&
-      (session.runtime.hostId ?? LOCAL_HOST_ID) in names,
+      scopeId(session) in names,
   )
   if (!lost.length) return
   const selected = useHostsStore.getState().selectedId
   for (const session of lost) {
-    const id = session.runtime.hostId ?? LOCAL_HOST_ID
+    const id = scopeId(session)
     selectHost(id, names[id]!)
     useTabStore.getState().openTab({
       ...buildTerminalTabDraftFromSession(session),
       title: terminalTitle(
-        names[id]!,
+        colabEndpoint(session.runtime.hostId) ?? names[id]!,
         tabsOfHost(useTabStore.getState().tabs, id),
         id === LOCAL_HOST_ID ? 'local' : id.startsWith('android:') ? 'android' : 'ssh',
       ),

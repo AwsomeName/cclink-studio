@@ -487,9 +487,19 @@ try {
     await panel.getByText('已写入本次工作记录').waitFor()
     await panel.getByText(/打开试装件/).click()
     await page.locator('.model-viewer-file').filter({ hasText: '试装-' }).first().waitFor()
-    const tasks = join(project, '任务', '短工作')
-    const text = await readFile(join(tasks, (await readdir(tasks))[0]), 'utf8')
-    assert(text.includes('实物试装 · 退回') && text.includes('T01'))
+    const designs = join(project, '产品设计')
+    const records = await Promise.all(
+      (await readdir(designs)).map(async (name) =>
+        JSON.parse(await readFile(join(designs, name, 'design.json'), 'utf8')),
+      ),
+    )
+    assert(
+      records.some((d) =>
+        d.trials.some((t) =>
+          t.results.some((r) => r.outcome === '退回' && r.detail.includes('T01')),
+        ),
+      ),
+    )
     await page
       .getByRole('button', { name: '结构设计 · 修改副本', exact: true })
       .filter({ visible: true })

@@ -26,7 +26,12 @@ export function registerCredentialsIpc(
     error: 'Agent 配置管理尚未就绪，请稍后重试',
   }),
 ): void {
+  const hint = (id: string, fallback: string) =>
+    id.startsWith('extension:google-drive:')
+      ? '请在 设置 → 素材与云服务 → Google Drive 管理'
+      : fallback
   const protectedId = (id: string) =>
+    id.startsWith('extension:google-drive:') ||
     id.startsWith('extension:cloudflare:') ||
     id.startsWith(SEARCH_CREDENTIAL_PREFIX) ||
     id === OPEN_CODE_KEY ||
@@ -69,7 +74,10 @@ export function registerCredentialsIpc(
   )
   const mutate = (id: string, run: () => Promise<CredentialServiceStatus>) =>
     protectedId(id)
-      ? Promise.resolve({ success: false as const, error: '请在服务商与密钥中管理此密钥' })
+      ? Promise.resolve({
+          success: false as const,
+          error: hint(id, '请在服务商与密钥中管理此密钥'),
+        })
       : id === 'agent:default' || id === 'agent:acp:codex'
         ? mutateAgentCredentials(run)
         : operation(run)
@@ -99,7 +107,7 @@ export function registerCredentialsIpc(
     trustedRendererGuard,
     async (_event, id, field): Promise<CredentialFieldResult> => {
       try {
-        if (protectedId(id)) throw Error('模型密钥不支持回显')
+        if (protectedId(id)) throw Error(hint(id, '模型密钥不支持回显'))
         return {
           success: true,
           value: credentialService.revealField(id, field),
@@ -116,7 +124,7 @@ export function registerCredentialsIpc(
     trustedRendererGuard,
     async (_event, id, field): Promise<CredentialOperationResult> =>
       operation(async () => {
-        if (protectedId(id)) throw Error('模型密钥不支持复制')
+        if (protectedId(id)) throw Error(hint(id, '模型密钥不支持复制'))
         credentialService.copyField(id, field)
         return credentialService.getStatus()
       }),

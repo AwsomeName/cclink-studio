@@ -161,7 +161,7 @@ beforeEach(() => {
       listProjectAffairs: async () => ({ success: true, data: [] }),
       onChanged: () => () => {},
     },
-    workTask: { list: async () => ({ success: true, data: [] }), onChanged: () => () => {} },
+    historyFiles: { list: async () => ({ success: true, data: [] }), onChanged: () => () => {} },
     scheduledTasks: { inspect: async () => ({ tasks: [] }), onChanged: () => () => {} },
     git: { getSnapshot: async () => null },
     workspaceState: { listDiaryChanges: async () => [] },

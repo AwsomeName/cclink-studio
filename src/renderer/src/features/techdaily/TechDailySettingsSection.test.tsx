@@ -33,7 +33,11 @@ const status = {
   provider: settings.search_provider,
   dailyCallLimit: settings.daily_call_limit,
   ready: true,
-  providers: { deepseek: { ready: true }, searxng: { ready: true } },
+  providers: {
+    web_search: { ready: true, route: 'Exa → DeepSeek · 跳过 You.com HTTP 429' },
+    deepseek: { ready: true },
+    searxng: { ready: true },
+  },
   nextAuto: { at: today.toISOString(), trigger: 'scheduled' },
   callsToday: 0,
 }
@@ -214,7 +218,10 @@ it('confirms trial cost, keeps all 11 columns and preserves nested samples on re
     }),
   )
   await click('试采一轮')
-  expect(api.collect).toHaveBeenCalledExactlyOnceWith({ workspacePath: workspaceRef.path })
+  expect(api.collect).toHaveBeenCalledExactlyOnceWith({
+    workspacePath: workspaceRef.path,
+    revision: 'v1',
+  })
   const result = node.querySelector('[aria-label="试采结果"]')!
   expect(result.querySelectorAll('.techdaily-table-wrap th')).toHaveLength(11)
   expect(result.querySelector('th:last-child')!.textContent).toBe('无日期')
@@ -443,3 +450,25 @@ it.each([ok({ ...connectionResult, ok: false }), { success: false, error: '连�
     expect(field('使用 DeepSeek 联网搜索').checked).toBe(true)
   },
 )
+
+it('recommends Studio on first save and confirms the real route and budget without a DeepSeek estimate', async () => {
+  api.getSettings.mockResolvedValueOnce(ok({ ...snapshot, status: 'missing', revision: null }))
+  await render()
+  await toggle()
+  expect(field('使用 DeepSeek 联网搜索').checked).toBe(true)
+  expect(button('试采一轮').disabled).toBe(true)
+  expect(node.textContent).toContain('自动和手动生成均仅使用 DeepSeek')
+  await click('跟随 Studio 联网搜索')
+  expect(node.textContent).toContain('跳过 You.com HTTP 429')
+  api.saveSettings.mockResolvedValueOnce(
+    ok({ ...snapshot, settings: { ...settings, search_provider: 'web_search' } }),
+  )
+  api.getStatus.mockResolvedValueOnce(ok({ ...status, provider: 'web_search' }))
+  await click('保存科技日报设置')
+  const confirm = vi.fn(() => false)
+  vi.stubGlobal('confirm', confirm)
+  await click('试采一轮')
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining('单轮最多 5 次上游请求'))
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Exa → DeepSeek'))
+  expect(confirm).not.toHaveBeenCalledWith(expect.stringContaining('$'))
+})

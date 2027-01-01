@@ -261,15 +261,9 @@ export async function bootstrapAgentRuntime(runtime: CclinkStudioRuntimeState): 
       runtime.botSupervisor?.attach(runtime.agentBridge)
       runtime.agentBridge.setRunBindings([
         fileCapabilityBinding(runtime.mediaRenderService?.storyTurns),
-        ...(runtime.workTaskAgentBinding ? [runtime.workTaskAgentBinding] : []),
+        ...(runtime.projectAffairBinding ? [runtime.projectAffairBinding] : []),
         ...(runtime.customCapabilities?.binding ? [runtime.customCapabilities.binding] : []),
       ])
-      if (runtime.workTaskAgentBinding) {
-        runtime.workTaskAgentBinding.setRunCanceller(
-          async (conversationId, runId) =>
-            runtime.agentBridge?.abort(conversationId, runId) ?? null,
-        )
-      }
       startingCclinkAgentService = null
 
       if (runtime.browserManager) {

@@ -33,6 +33,32 @@ beforeEach(() => {
 })
 
 describe('context command execution', () => {
+  it.each(['fileTree.uploadToDrive', 'fileTree.uploadToDriveAndTrash'])(
+    'routes Drive through the shared catalog and rejects a stale activation',
+    async (id) => {
+      const store = useCommandStore.getState()
+      store.registerCommands(commands)
+      expect(contributions.filter((c) => c.commandId === id)).toHaveLength(1)
+      const state = useWorkspaceStore.getState()
+      expect(
+        await store.executeCommand(id, {
+          source: 'context-menu',
+          workspaceTarget: {
+            ref: state.activeWorkspaceRef,
+            generation: state.generation - 1,
+            ownerRevision: 0,
+          },
+          target: {
+            kind: 'file',
+            fileType: 'file',
+            path: '/old',
+            name: 'old',
+            workspaceKey: '/old',
+          },
+        }),
+      ).toMatchObject({ reason: 'stale-target' })
+    },
+  )
   it('rejects a palette or menu captured before A → B → A', async () => {
     const commands = useCommandStore.getState()
     const action = vi.fn()

@@ -14,7 +14,7 @@ import type { ProjectRollupApiContract } from '../shared/ipc/project-rollup'
 import type { TechDailyApiContract } from '../shared/ipc/techdaily'
 import type { DietApiContract } from '../shared/ipc/diet'
 import type { ProjectAffairApiContract } from '../shared/ipc/project-affair'
-import type { WorkTaskApiContract } from '../shared/ipc/work-task'
+import type { HistoryApiContract } from '../shared/ipc/history'
 import type { DiagnosticsApiContract } from '../shared/ipc/diagnostics'
 import type { CredentialsApiContract } from '../shared/ipc/credentials'
 import type { DialogApiContract } from '../shared/ipc/dialog'
@@ -57,6 +57,9 @@ import type {
 export interface CCLinkStudioAPI {
   localCapture: import('../shared/ipc/local-capture').LocalCaptureApi
   remoteDesktop: import('../shared/ipc/remote-desktop').DesktopApi
+  modalCompute?: import('../shared/ipc/modal-compute').ModalApi
+  cloudStorage: import('../shared/ipc/cloud-storage').CloudStorageApi
+  colab?: import('../shared/ipc/colab-compute').ColabApi
   hosts: import('../shared/ipc/hosts').HostsApi
   voiceBar: import('../shared/voice-bar').VoiceBarHostApi
   localTts: import('../shared/local-tts').LocalTtsApi
@@ -92,7 +95,7 @@ export interface CCLinkStudioAPI {
   diet: DietApiContract
   botSupervisor: import('../shared/ipc/bot-supervisor').BotSupervisorApiContract
   projectAffair: ProjectAffairApiContract
-  workTask: WorkTaskApiContract
+  historyFiles: HistoryApiContract
   customCapability: import('../shared/ipc/custom-capability').CustomCapabilityApiContract
   companyWorkspace: CompanyWorkspaceApiContract
 

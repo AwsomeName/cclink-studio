@@ -1,3 +1,6 @@
+import { cloudStorageIpcEvents } from '../../shared/ipc/cloud-storage'
+import { modalIpcEvents } from '../../shared/ipc/modal-compute'
+import { colabIpcEvents } from '../../shared/ipc/colab-compute'
 import { localBackendsIpcEvents } from '../../shared/ipc/local-backends'
 import { voiceBarIpcEvents } from '../../shared/voice-bar'
 import { capabilityViewIpcEvents } from '../../shared/custom-capability/capability-bridge'
@@ -16,7 +19,7 @@ import { studioPairingIpcEvents } from '../../shared/ipc/studio-pairing'
 import { codexHostWorkspaceIpcEvents } from '../../shared/ipc/codexhost-workspace'
 import { customCapabilityIpcEvents } from '../../shared/ipc/custom-capability'
 import { projectAffairIpcEvents } from '../../shared/ipc/project-affair'
-import { workTaskIpcEvents } from '../../shared/ipc/work-task'
+import { historyIpcEvents } from '../../shared/ipc/history'
 import { edaIpcEvents } from '../../shared/ipc/eda'
 import { webAffairsIpcEvents } from '../../shared/web-affairs/web-affair'
 import { webResourcesIpcEvents } from '../../shared/web-resources/web-resource'
@@ -138,6 +141,46 @@ export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
     producerFiles: ['src/main/local-tts/local-tts-runtime.ts'],
     bridgeFiles: ['src/preload/local-tts-api.ts'],
     consumerFiles: ['src/renderer/src/features/local-tts/tts-controller.ts'],
+    payloadBoundary: 'no-payload',
+    evidenceTerms: ['onChanged'],
+  }),
+  ...expandEventGroup({
+    keys: ['changed'],
+    definitions: modalIpcEvents,
+    owner: 'ModalCompute',
+    definitionFile: 'src/shared/ipc/modal-compute.ts',
+    definitionName: 'modalIpcEvents',
+    direction: 'main-to-renderer',
+    producerFiles: ['src/main/modal-compute/runtime.ts'],
+    bridgeFiles: ['src/preload/modal-api.ts'],
+    consumerFiles: ['src/renderer/src/features/hosts/modal-view.ts'],
+    payloadBoundary: 'no-payload',
+    evidenceTerms: ['onChanged'],
+  }),
+  ...expandEventGroup({
+    keys: ['changed'],
+    definitions: cloudStorageIpcEvents,
+    owner: 'CloudStorage',
+    definitionFile: 'src/shared/ipc/cloud-storage.ts',
+    definitionName: 'cloudStorageIpcEvents',
+    direction: 'main-to-renderer',
+    producerFiles: ['src/main/cloud-storage/runtime.ts'],
+    bridgeFiles: ['src/preload/cloud-storage-api.ts'],
+    consumerFiles: ['src/renderer/src/features/cloud-storage/cloud-storage-store.ts'],
+    payloadBoundary: 'no-payload',
+    evidenceTerms: ['onChanged'],
+  }),
+
+  ...expandEventGroup({
+    keys: ['changed'],
+    definitions: colabIpcEvents,
+    owner: 'ColabCompute',
+    definitionFile: 'src/shared/ipc/colab-compute.ts',
+    definitionName: 'colabIpcEvents',
+    direction: 'main-to-renderer',
+    producerFiles: ['src/main/colab-compute/runtime.ts'],
+    bridgeFiles: ['src/preload/colab-api.ts'],
+    consumerFiles: ['src/renderer/src/features/hosts/colab-view.ts'],
     payloadBoundary: 'no-payload',
     evidenceTerms: ['onChanged'],
   }),
@@ -662,14 +705,14 @@ export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
   }),
   ...expandEventGroup({
     keys: ['changed'],
-    definitions: workTaskIpcEvents,
-    owner: 'WorkTask',
-    definitionFile: 'src/shared/ipc/work-task.ts',
-    definitionName: 'workTaskIpcEvents',
+    definitions: historyIpcEvents,
+    owner: 'History',
+    definitionFile: 'src/shared/ipc/history.ts',
+    definitionName: 'historyIpcEvents',
     direction: 'main-to-renderer',
-    producerFiles: ['src/main/work-task/work-task-ipc.ts'],
-    bridgeFiles: ['src/preload/work-task-api.ts'],
-    consumerFiles: ['src/renderer/src/features/work-task/ShortWorkSidebar.tsx'],
+    producerFiles: ['src/main/history/history-ipc.ts'],
+    bridgeFiles: ['src/preload/history-api.ts'],
+    consumerFiles: ['src/renderer/src/features/cad/product-design/design-navigation.ts'],
     payloadBoundary: 'bounded-preload-parser',
     evidenceTerms: ['onChanged'],
   }),

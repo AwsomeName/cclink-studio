@@ -9,12 +9,7 @@ import { projectRollupIpcContracts } from '../../shared/ipc/project-rollup-contr
 import { hash } from './rollup-document'
 import { HubMirror, type Snapshot } from './hub-mirror'
 import { GitExecutor } from '../git-backup/git-executor'
-import {
-  runText,
-  TextRuntimeFailure,
-  type TextResult,
-  type TextRequest,
-} from '../agent/text-runtime'
+import { runText, type TextResult, type TextRequest } from '../agent/text-runtime'
 vi.mock('electron', () => ({ app: { getPath: () => root } }))
 let root: string,
   source: string,
@@ -25,12 +20,26 @@ let root: string,
   report: string,
   dirty: boolean
 const base = '# 手写\n## app\n自由段落'
-const reply = (text: string, extra: object = {}) =>
-  JSON.stringify({ entries: [{ target: null, group: 'app', title: '进度', text, ...extra }] })
+const reply = (text: string) =>
+  JSON.stringify({
+    markdown: '# ' + text,
+    sources: [{ projectId: 'app', targets: [text] }],
+    review: [],
+  })
 const complete = async (input: TextRequest): Promise<TextResult> => {
-  const { markdown } = JSON.parse(input.prompt.split('\n').at(-1)!)
-  // A rewrite keeps everything and only moves on to a new section.
-  const text = markdown ? JSON.stringify({ markdown: markdown + '\n\n## 补充' }) : reply('完成验证')
+  const { markdown, reports } = JSON.parse(input.prompt.split('\n').at(-1)!)
+  const ids = new Set<string>(reports.map((r: { projectId: string }) => r.projectId))
+  const images = reports
+    .flatMap((r: { images: string[] }) => r.images)
+    .map((p: string) => '![图](' + p + ')')
+  const text =
+    input.purpose === 'project-rollup-review'
+      ? '{"issues":[]}'
+      : JSON.stringify({
+          markdown: [markdown.split('## 补充')[0].trim(), '## 补充', ...images].join('\n'),
+          sources: [...ids].map((projectId) => ({ projectId, targets: ['补充'] })),
+          review: [],
+        })
   input.validate(text)
   return { text, engine: { slot: 'agy' as const, ms: 10 }, attempts: [] }
 }
@@ -80,6 +89,10 @@ beforeEach(async () => {
   service = setup()
   const c = await service.context(source)
   today = c.today
+  await c.store.saveState({
+    ...(await c.store.state()),
+    written: { date: today, hash: hash(base) },
+  })
   path = c.docs.path(today)
   await c.docs.create(
     new Date(+new Date(today) - 86400000).toISOString().slice(0, 10),
@@ -113,11 +126,20 @@ it('defaults off, validates IPC and uses a scoped FileService even after a works
   const view = await finish()
   expect(view.state.run?.state, JSON.stringify(view.state.run)).toBe('partial')
   const body = await readFile(path, 'utf8')
-  expect(body).toContain('（report/app）')
-  expect(body).toContain('../../assets/' + hash(image) + '.png')
+  expect(body).toBe(base)
+  await service.apply({
+    source,
+    candidateId: view.candidate!.id,
+    diffHash: view.candidate!.diffHash,
+  })
+  const saved = await readFile(path, 'utf8')
+  expect(saved).not.toContain('report/app')
+  expect(saved).toContain('../../assets/' + hash(image) + '.png')
   expect(await readFile(join(dirname(path), '../../assets', hash(image) + '.png'))).toEqual(image)
   expect(generate.mock.calls[0][0].prompt).toContain('仅写真实进展')
-  expect(view.last?.entries).toMatchObject([{ projectId: 'app', group: 'app', created: true }])
+  expect((await service.getView({ source })).last?.entries).toMatchObject([
+    { projectId: 'app', title: '补充' },
+  ])
 })
 it('persists a draft-safe candidate, requires a fresh diff and consumes only after apply', async () => {
   dirty = true
@@ -133,11 +155,11 @@ it('persists a draft-safe candidate, requires a fresh diff and consumes only aft
   await writeFile(path, base + '新增手写')
   await expect(service.apply(apply)).rejects.toThrow('变化')
   const view = await service.getView({ source })
-  await service.apply({ ...apply, diffHash: view.candidate!.diffHash })
+  await expect(service.apply({ ...apply, diffHash: view.candidate!.diffHash })).rejects.toThrow(
+    '变化',
+  )
   expect(await readFile(path, 'utf8')).toContain('新增手写')
-  expect((await service.getView({ source })).candidate).toBeUndefined()
-  await finish(await service.run({ source, kind: 'incremental' }))
-  expect(generate).toHaveBeenCalledTimes(1)
+  await service.discard({ source, candidateId: pending.id })
 })
 it('stops on shutdown and never auto resends an interrupted run', async () => {
   generate.mockImplementationOnce(
@@ -166,11 +188,11 @@ it('checks late reports without writing and only merges after the manual action'
     expect((await service.getView({ source })).state.late).toEqual(['app']),
   )
   expect(await readFile(path, 'utf8')).toBe(before)
-  expect(generate).toHaveBeenCalledTimes(1)
+  expect(generate).toHaveBeenCalledTimes(2)
   const id = await service.run({ source, kind: 'incremental' })
   expect((await finish(id)).state.late).toEqual([])
-  expect(generate).toHaveBeenCalledTimes(2)
-  expect((await readFile(path, 'utf8')).split('（report/app）')).toHaveLength(2)
+  expect(generate).toHaveBeenCalledTimes(4)
+  expect((await readFile(path, 'utf8')).split('## 补充')).toHaveLength(2)
 })
 it('restores rewrite candidates on restart and requires a second review after an edit', async () => {
   await finish(await service.run({ source, kind: 'rewrite' }))
@@ -179,24 +201,22 @@ it('restores rewrite candidates on restart and requires a second review after an
   const pending = (await service.getView({ source })).candidate!
   expect(pending.mode).toBe('rewrite')
   // The preview already contains today's report, while the document and the ledger do not.
-  expect(pending.diff.join('\n')).toContain('（report/app）')
+  expect(pending.diff.join('\n')).toContain('## 补充')
   expect((await (await service.context()).store.state()).consumed).toEqual([])
-  expect(hash(await readFile(path, 'utf8'))).toBe(hash(base))
+  expect(await readFile(path, 'utf8')).toBe(base)
   const args = { source, candidateId: pending.id, diffHash: pending.diffHash }
   await writeFile(path, base + '编辑')
-  await expect(service.apply(args)).rejects.toThrow('重新核对')
-  expect(await readFile(path, 'utf8')).toBe(base + '编辑')
+  await expect(service.apply(args)).rejects.toThrow('变化')
   const updated = (await service.getView({ source })).candidate!
   expect(updated.changed).toBe(true)
-  await service.apply({ ...args, diffHash: updated.diffHash })
-  const text = await readFile(path, 'utf8')
-  expect(text).toContain('## 补充')
-  expect(text).toContain('（report/app）')
+  await expect(service.apply({ ...args, diffHash: updated.diffHash })).rejects.toThrow('变化')
+  await writeFile(path, base)
+  await service.apply(args)
+  expect(await readFile(path, 'utf8')).toContain('## 补充')
   const { state, last } = await service.getView({ source })
   expect(state.late).toEqual([])
-  expect(last?.entries).toHaveLength(1)
   await service.undo({ source, runId: last!.runId })
-  expect(await readFile(path, 'utf8')).toBe(base + '编辑')
+  expect(await readFile(path, 'utf8')).toBe(base)
 })
 it('waits on scheduler wakes for a late project during catch-up and skips a second firing', async () => {
   await service.close()
@@ -211,11 +231,11 @@ it('waits on scheduler wakes for a late project during catch-up and skips a seco
   const now = Date.now()
   await service.flow.trigger('catch-up', now)
   await vi.waitFor(() => expect(service.flow.nextWakeAt!()).toBeGreaterThanOrEqual(now + 120000))
-  expect(generate).toHaveBeenCalledTimes(1)
+  expect(generate).toHaveBeenCalledTimes(2)
   running = false
   await writeFile(report, '补跑汇报')
   service.flow.onWake!(service.flow.nextWakeAt!()!)
-  await vi.waitFor(() => expect(generate).toHaveBeenCalledTimes(2))
+  await vi.waitFor(() => expect(generate).toHaveBeenCalledTimes(4))
   const result = await finish()
   expect(result.state.run?.state).toBe('succeeded')
   await service.flow.trigger('scheduled', now)
@@ -236,55 +256,10 @@ it('excludes a sensitive report and secret receipt but keeps an unrelated projec
   const view = await finish(await service.run({ source, kind: 'incremental' }))
   expect(view.state.run?.state).toBe('partial')
   expect(JSON.stringify(view)).not.toContain('DoNotSend')
-  expect(generate).toHaveBeenCalledTimes(1)
   expect(generate.mock.calls[0][0].prompt).not.toContain('DoNotSend')
-  expect(await readFile(path, 'utf8')).toContain('（report/device）')
-})
-
-it('keeps both fallback slots per report and commits only successful reports', async () => {
-  const ids = ['app', 'broken', 'third']
-  await writeFile(
-    join(source, 'projects/registry.json'),
-    JSON.stringify({ projects: ids.map((id) => ({ id, scope: id, state: 'active', repo: null })) }),
-  )
-  for (const id of ids.slice(1)) {
-    const dir = join(source, 'reports', id)
-    await mkdir(dir)
-    await writeFile(join(dir, today + '.md'), id)
-  }
-  const synthesize = (input: TextRequest) =>
-    runText(
-      input,
-      async () => {},
-      async (slot) => ({
-        text:
-          slot === 'agy' || input.prompt.includes('"projectId":"broken"') ? '{}' : reply('上线'),
-      }),
-    )
-  for (const _ of ids) generate.mockImplementationOnce(synthesize)
-  const view = await finish(await service.run({ source, kind: 'incremental' }))
-  expect(view.state.run?.state).toBe('partial')
-  expect(view.state.run?.reason?.message).toContain('成功 2 份，失败 1 份')
-  expect(view.state.run?.attempts).toHaveLength(6)
-  expect(view.state.run?.branches[1]).toMatchObject({
-    projectId: 'broken',
-    synthesisFailed: true,
-    reason: expect.stringContaining('校验'),
-  })
-  const written = await readFile(path, 'utf8')
-  expect(written).toContain('report/app')
-  expect(written).toContain('report/third')
-  expect(written).not.toContain('report/broken')
-  const { store } = await service.context()
-  expect((await store.state()).consumed.map((x) => x.projectId).sort()).toEqual(['app', 'third'])
-  generate.mockImplementationOnce(synthesize)
-  expect((await finish(await service.run({ source, kind: 'incremental' }))).state.run?.state).toBe(
-    'failed',
-  )
-  expect((await store.state()).consumed).toHaveLength(2)
-  await finish(await service.run({ source, kind: 'incremental' }))
-  expect(await readFile(path, 'utf8')).toContain('report/broken')
-  expect(generate).toHaveBeenCalledTimes(5)
+  expect(generate.mock.calls[0][0].prompt).toContain('实机验证')
+  expect(await readFile(path, 'utf8')).toBe(base)
+  expect(view.candidate).toBeTruthy()
 })
 it('propagates AbortError without fallback or writing', async () => {
   const invoke = vi.fn().mockRejectedValue(new DOMException('aborted', 'AbortError'))
@@ -379,7 +354,7 @@ it('cancels a queued run in under a second without letting the next run overtake
     await owner
     const { state } = await finish(next)
     expect(state.completed).toBe(today)
-    expect(state.run?.step).toBe('没有新汇报')
+    expect(state.run?.step).toBe('已更新全文')
     expect(starts).toBe(2)
   } finally {
     release()
@@ -530,150 +505,15 @@ async function projects(...ids: string[]) {
     await writeFile(join(source, 'reports', id, today + '.md'), id + ' 汇报')
   }
 }
-/** Answer by project, choosing existing rows by title from the prompt like a model would. */
-function answer(replies: Record<string, (key: (title: string) => string) => object | Error>) {
-  generate.mockImplementation(async (input) => {
-    const data = JSON.parse(input.prompt.split('\n').at(-1)!)
-    const value = replies[data.projectId](
-      (title) => data.items.find((i: { title: string }) => i.title === title).key,
-    )
-    if (value instanceof Error)
-      return runText(input, async () => {}, vi.fn().mockRejectedValue(value))
-    const text = JSON.stringify(value)
-    input.validate(text)
-    return { text, engine: { slot: 'agy', ms: 1 }, attempts: [] }
-  })
-}
-it('updates a manually edited document at once, by meaning, and takes back only its own lines', async () => {
-  await projects('app', 'research', 'quiet')
-  await writeFile(path, table)
-  answer({
-    app: (key) => ({
-      entries: [
-        { target: key('手机端'), text: '语音改完', plan: '真机验证' },
-        { target: key('外壳'), text: '打样回来', plan: '装配' },
-      ],
-    }),
-    research: () => ({
-      entries: [{ target: null, group: '研究', title: '端侧视频', text: '方向调整', plan: '选型' }],
-    }),
-    quiet: () => ({ entries: [], skip: '未见新提交' }),
-  })
-  const view = await finish(await service.run({ source, kind: 'incremental' }))
-  expect(view.state.run).toMatchObject({ state: 'succeeded' })
-  expect(view.candidate).toBeUndefined()
-  expect(view.state.late).toEqual([])
-  expect(view.state.run?.branches.find((b) => b.projectId === 'quiet')).toMatchObject({
-    skipped: true,
-    reason: '未见新提交',
-  })
-  const written = await readFile(path, 'utf8')
-  expect(written).toContain(
-    `| 手机端 | ${today}：语音改完（report/app）<br>旧进展 | 我的计划 |\n| 外壳 | ${today}：打样回来（report/app） | 装配（来源：app） |`,
-  )
-  expect(written).toContain(
-    `| 端侧视频 | ${today}：方向调整（report/research） | 选型（来源：research） |`,
-  )
-  expect(written).not.toContain('待归类')
-  expect(view.last!.entries.map((e) => e.plan?.state).sort()).toEqual([
-    'filled',
-    'filled',
-    'suggested',
-  ])
-
-  const suggested = view.last!.entries.find((e) => e.plan?.state === 'suggested')!
-  await service.adoptPlan({ source, runId: view.last!.runId, entryId: suggested.id })
-  expect(await readFile(path, 'utf8')).toContain('| 我的计划<br>真机验证 |')
-  // Edits made after the update survive the undo, including inside a row it wrote.
-  await writeFile(
-    path,
-    (await readFile(path, 'utf8'))
-      .replace('我的总体判断', '改过的判断')
-      .replace('装配', '我来装配'),
-  )
-  await service.undo({ source, runId: view.last!.runId })
-  const undone = await readFile(path, 'utf8')
-  expect(undone).toContain('改过的判断')
-  expect(undone).toContain('| 手机端 | 旧进展 | 我的计划 |')
-  expect(undone).toContain('打样回来（report/app） | 我来装配')
-  expect(undone).not.toContain('端侧视频')
-  const after = await service.getView({ source })
-  expect(after.last).toMatchObject({ undone: true, kept: ['外壳'] })
-  expect(after.state.late.sort()).toEqual(['quiet', 'research'])
-  await expect(service.undo({ source, runId: view.last!.runId })).rejects.toThrow('变化')
-})
-it('retries one failed project and lets a single undo cover both writes', async () => {
-  await projects('app', 'device')
-  await writeFile(path, table)
-  let broken = true
-  answer({
-    app: (key) => ({ entries: [{ target: key('手机端'), text: '甲' }] }),
-    device: (key) =>
-      broken ? Error('timeout') : { entries: [{ target: key('外壳'), text: '乙' }] },
-  })
-  const first = await finish(await service.run({ source, kind: 'incremental' }))
-  expect(first.state.run?.state).toBe('partial')
-  expect(first.state.late).toEqual(['device'])
-  broken = false
-  const calls = generate.mock.calls.length
-  const next = await finish(
-    await service.run({ source, kind: 'incremental', projectIds: ['device'] }),
-  )
-  expect(generate).toHaveBeenCalledTimes(calls + 1)
-  expect(next.state.run?.state).toBe('succeeded')
-  expect(next.last!.entries.map((e) => e.projectId)).toEqual(['app', 'device'])
-  await service.undo({ source, runId: next.last!.runId })
-  expect(await readFile(path, 'utf8')).toBe(table)
-})
-it('asks for a group once, writes there and offers it as the next default', async () => {
-  await projects('app')
-  await writeFile(path, table)
-  answer({
-    app: () => ({ entries: [{ target: null, group: null, title: '新方向', text: '调整' }] }),
-  })
-  const view = await finish(await service.run({ source, kind: 'incremental' }))
-  expect(await readFile(path, 'utf8')).toBe(table)
-  expect(view.undecided).toMatchObject([{ title: '新方向' }])
-  expect(view.groups).toEqual(['产品', '研究'])
-  const [{ id }] = view.undecided
-  await expect(service.place({ source, id, group: '没有', remember: true })).rejects.toThrow('分组')
-  await service.place({ source, id, group: '研究', remember: true })
-  const placed = await service.getView({ source })
-  expect(placed.undecided).toEqual([])
-  expect(await readFile(path, 'utf8')).toContain('| 新方向 | ' + today + '：调整（report/app） |')
-  await writeFile(report, '第二版')
-  const again = await finish(await service.run({ source, kind: 'incremental' }))
-  expect(generate.mock.calls.at(-1)![0].prompt).toContain('"lastChosenGroup":"研究"')
-  expect(again.undecided[0].suggested).toBe('研究')
-  await service.place({ source, id: again.undecided[0].id, remember: false })
-  expect((await service.getView({ source })).undecided).toEqual([])
-})
-it('asks before replacing an entry the user has edited, and waits for a draft to settle', async () => {
-  await projects('app')
-  await writeFile(path, table)
-  answer({ app: (key) => ({ entries: [{ target: key('外壳'), text: '打样', plan: '装配' }] }) })
-  await finish(await service.run({ source, kind: 'incremental' }))
-  await writeFile(report, '第二版')
-  answer({ app: (key) => ({ entries: [{ target: key('外壳'), text: '装好', plan: '测试' }] }) })
-  // An untouched entry and the plan it filled are refreshed in place.
-  await finish(await service.run({ source, kind: 'incremental' }))
-  const text = await readFile(path, 'utf8')
-  expect(text).toContain(`| 外壳 | ${today}：装好（report/app） | 测试（来源：app） |`)
-  await writeFile(path, text.replace('装好', '装好了，我看过'))
-  await writeFile(report, '第三版')
-  const { candidate } = await finish(await service.run({ source, kind: 'incremental' }))
-  expect(candidate?.conflict).toBe(true)
-  expect(await readFile(path, 'utf8')).toContain('装好了，我看过')
-})
 it('keeps a broken preview discardable and recovers corrupt files', async () => {
   dirty = true
   const { candidate } = await finish(await service.run({ source, kind: 'incremental' }))
   await writeFile(path, '~~~\n## app')
   const invalid = await service.getView({ source })
-  expect(invalid.candidate?.previewError).toContain('代码块')
+  expect(invalid.candidate?.changed).toBe(true)
   await expect(
     service.apply({ source, candidateId: candidate!.id, diffHash: invalid.candidate!.diffHash }),
-  ).rejects.toThrow('重新读取')
+  ).rejects.toThrow('变化')
   await service.discard({ source, candidateId: candidate!.id })
   expect((await service.getView({ source })).candidate).toBeUndefined()
   // Finish the post-discard probe's atomic write before injecting disk corruption.
@@ -693,51 +533,6 @@ it('keeps a broken preview discardable and recovers corrupt files', async () => 
   await writeFile(path, base)
   expect((await finish(await service.run({ source, kind: 'incremental' }))).candidate).toBeTruthy()
 })
-it('never baselines a failed older revision while applying a newer report for the same project', async () => {
-  const yesterday = new Date(Date.parse(today) - 86400000).toISOString().slice(0, 10)
-  const older = join(dirname(report), yesterday + '.md')
-  await writeFile(older, '原版')
-  dirty = true
-  const { candidate } = await finish(await service.run({ source, kind: 'incremental' }))
-  await service.discard({ source, candidateId: candidate!.id })
-  dirty = false
-  await writeFile(older, '修订版')
-  generate.mockImplementationOnce((input) =>
-    runText(
-      input,
-      async () => {},
-      async () => ({ text: '{}' }),
-    ),
-  )
-  const partial = await finish(await service.run({ source, kind: 'incremental' }))
-  expect(partial.state.run?.state).toBe('partial')
-  expect(partial.state.late).toEqual(['app'])
-  const { store } = await service.context()
-  expect((await store.state()).consumed.some((x) => x.blob === hash('修订版'))).toBe(false)
-  await finish(await service.run({ source, kind: 'incremental' }))
-  expect(await readFile(path, 'utf8')).toContain(yesterday + '：完成验证')
-})
-
-it('immediately rolls up new work alongside a project with no new changes', async () => {
-  await service.saveSettings({ source, autoEnabled: true, preferredEngine: 'follow' })
-  await finish(await service.run({ source, kind: 'incremental' }))
-  const context = await service.context()
-  const state = await context.store.state()
-  delete state.completed
-  await context.store.saveState(state)
-  await writeFile(
-    join(source, 'projects/registry.json'),
-    JSON.stringify({
-      projects: ['app', 'second'].map((id) => ({ id, scope: id, state: 'active', repo: null })),
-    }),
-  )
-  await mkdir(join(source, 'reports/second'))
-  await writeFile(join(source, 'reports/second', today + '.md'), '新进展')
-  await service.flow.trigger('catch-up', Date.now())
-  await vi.waitFor(() => expect(generate).toHaveBeenCalledTimes(2))
-  expect((await finish()).state.completed).toBe(today)
-  expect(service.flow.nextWakeAt!()).toBeUndefined()
-})
 it('bounds the catch-up wait even if a reporting job remains active', async () => {
   await service.close()
   service = setup(undefined, () => true)
@@ -750,7 +545,7 @@ it('bounds the catch-up wait even if a reporting job remains active', async () =
     await vi.waitFor(() => expect(service.flow.nextWakeAt!()).toBeGreaterThanOrEqual(now + 120000))
     vi.setSystemTime(now + 900000)
     service.flow.onWake!(Date.now())
-    await vi.waitFor(() => expect(generate).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => expect(generate).toHaveBeenCalledTimes(2))
     expect((await finish()).state.completed).toBe(today)
   } finally {
     vi.useRealTimers()
@@ -784,7 +579,7 @@ it('persists synthesis backoff after two failed engines, then succeeds on a wake
   const second = (await finish()).state
   expect(second.fetchRetry?.at).toBe(second.run!.endedAt! + 600000)
   service.flow.onWake!(second.fetchRetry!.at!)
-  await vi.waitFor(() => expect(generate).toHaveBeenCalledTimes(3))
+  await vi.waitFor(() => expect(generate).toHaveBeenCalledTimes(4))
   expect((await finish()).state.completed).toBe(today)
   expect(service.flow.nextWakeAt!()).toBeUndefined()
 })
@@ -814,7 +609,7 @@ it('continues thirty-minute read-only discovery on a failed day', async () => {
 it('returns discarded projects to late and rechecks immediately', async () => {
   dirty = true
   const { candidate, state } = await finish(await service.run({ source, kind: 'incremental' }))
-  expect(state.late).toEqual([])
+  expect(state.late).toEqual(['app'])
   await service.discard({ source, candidateId: candidate!.id })
   expect((await service.getView({ source })).state.late).toEqual(['app'])
   await vi.waitFor(async () =>
@@ -843,18 +638,6 @@ it.each(['cancel', 'secret', 'rules'])('does not schedule AI retries after %s', 
   } finally {
     vi.restoreAllMocks()
   }
-})
-
-it('accepts one synthesis object wrapped in explanatory sentences', async () => {
-  generate.mockImplementationOnce(async (input) => {
-    const text = '整理如下。\n' + reply('更新成功') + '\n以上是进展。'
-    input.validate(text)
-    return { text, engine: { slot: 'agy', ms: 1 }, attempts: [] }
-  })
-  expect((await finish(await service.run({ source, kind: 'incremental' }))).state.run?.state).toBe(
-    'succeeded',
-  )
-  expect(await readFile(path, 'utf8')).toContain('更新成功')
 })
 
 it('does not overwrite a completed run when a stale view finishes reading after the job exits', async () => {
@@ -888,197 +671,207 @@ it('does not overwrite a completed run when a stale view finishes reading after 
     read.mockRestore()
   }
 })
-it('digests different projects side by side, keeps a failed one apart and writes once', async () => {
-  const ids = ['app', 'b', 'c', 'd', 'e']
-  await writeFile(
-    join(source, 'projects/registry.json'),
-    JSON.stringify({
-      projects: ids.map((id) => ({ id, scope: 'app', state: 'active', repo: null })),
-    }),
-  )
-  for (const id of ids) {
-    await mkdir(join(source, 'reports', id), { recursive: true })
-    await writeFile(join(source, 'reports', id, today + '.md'), id + ' 完成')
-  }
-  let running = 0
-  let peak = 0
-  generate.mockImplementation(async (input) => {
-    const { projectId } = JSON.parse(input.prompt.split('\n').at(-1)!)
-    peak = Math.max(peak, ++running)
-    await new Promise((resolve) => setTimeout(resolve, 30))
-    running--
-    if (projectId === 'c')
-      throw new TextRuntimeFailure([{ slot: 'agy', outcome: 'failed', reason: '执行失败' }])
-    const text = reply(projectId + ' 进展', { title: '同一事项' })
-    input.validate(text)
-    return { text, engine: { slot: 'agy', ms: 1 }, attempts: [] }
+it('reconsiders the full document and all sources even with no new reports, and deduplicates unchanged inputs', async () => {
+  await projects('app', 'other')
+  const profile = join(source, 'products', 'product')
+  await mkdir(profile, { recursive: true })
+  await writeFile(join(profile, 'README.md'), '正式决定：暂缓海外市场')
+  const project = join(source, 'projects', 'app')
+  await mkdir(project)
+  await writeFile(join(project, 'STUDIO_HOME.md'), '研发方向改为线下体验')
+  await writeFile(report, '详'.repeat(51000) + '原始依据末尾')
+  const { store } = await service.context()
+  const state = await store.state()
+  const manual = table + '\n## 待归类进展\n原材料'
+  await writeFile(path, manual)
+  await store.saveState({
+    ...state,
+    undecided: [
+      {
+        id: 'p',
+        projectId: 'app',
+        reportDate: today,
+        reportBlob: 'old',
+        text: '待归档材料',
+        images: [],
+        evidenceRefs: [],
+        target: { kind: 'unclassified' },
+      },
+    ],
   })
-  const view = await finish(await service.run({ source, kind: 'incremental' }))
-  expect(peak).toBe(3)
-  expect(view.state.run).toMatchObject({ state: 'partial' })
-  expect(view.state.late).toEqual(['c'])
-  const text = await readFile(path, 'utf8')
-  for (const id of ['app', 'b', 'd', 'e']) expect(text).toContain(`（report/${id}）`)
-  expect(text).not.toContain('（report/c）')
-  expect(text.match(/\| 同一事项 \|/g)).toHaveLength(1)
+  const body =
+    '# 产品\n## 本周重点\n线下体验\n## 手机端\n保留手写判断，暂缓海外市场\n## 外壳\n样品已到'
+  const sources = [
+    { projectId: 'app', targets: ['手机端', '外壳'] },
+    { projectId: 'other', targets: ['手机端'] },
+  ]
+  const answer = async (input: TextRequest) => {
+    if (input.purpose === 'project-rollup-review') return complete(input)
+    const text = JSON.stringify({ markdown: body, sources, review: [] })
+    input.validate(text)
+    return { text, engine: { slot: 'agy' as const, ms: 1 }, attempts: [] }
+  }
+  generate.mockImplementation(answer)
+  const first = await finish(await service.run({ source, kind: 'incremental' }))
+  const prompt = generate.mock.calls[0][0].prompt
+  for (const fragment of [
+    '研发方向改为线下体验',
+    '原始依据末尾',
+    'other 汇报',
+    '待归档材料',
+    '原材料',
+    '正式决定：暂缓海外市场',
+    '我的计划',
+  ])
+    expect(prompt).toContain(fragment)
+  expect(first.candidate).toBeTruthy()
+  expect(await readFile(path, 'utf8')).toBe(manual)
+  await service.apply({
+    source,
+    candidateId: first.candidate!.id,
+    diffHash: first.candidate!.diffHash,
+  })
+  expect((await store.state()).undecided).toEqual([])
+  expect((await store.last())?.entries).toHaveLength(3)
+  await finish(await service.run({ source, kind: 'incremental' }))
+  expect(generate).toHaveBeenCalledTimes(2)
+  await writeFile(join(profile, 'README.md'), '重新评估渠道')
+  const second = await finish(await service.run({ source, kind: 'incremental' }))
+  expect(second.state.run?.state).toBe('succeeded')
+  expect(generate.mock.calls[2][0].prompt).toContain('重新评估渠道')
+  expect(generate.mock.calls[2][0].prompt).toContain('原始依据末尾')
+  expect((await store.state()).consumed).toHaveLength(2)
+  const replay = await finish(await service.run({ source, kind: 'replay' }))
+  expect(replay.candidate?.mode).toBe('replay')
+  expect(generate.mock.calls[4][0].prompt).toContain('原始依据末尾')
+})
+it('revisits a project without a recent report and ignores future reports', async () => {
+  await writeFile(report, '最近进展')
+  await projects('old')
+  await writeFile(join(source, 'reports/old', today + '.md'), '')
+  await writeFile(join(source, 'reports/old/2020-01-01.md'), '上次有效汇报')
+  await writeFile(join(source, 'reports/old/2099-01-01.md'), '不应提前读取')
+  await finish(await service.run({ source, kind: 'rewrite' }))
+  expect(generate.mock.calls[0][0].prompt).toContain('上次有效汇报')
+  expect(generate.mock.calls[0][0].prompt).not.toContain('不应提前读取')
+})
+it('holds a candidate on semantic review failure, engine failure or concurrent editing', async () => {
+  generate.mockImplementationOnce(complete).mockImplementationOnce(async (input) => {
+    expect(input.purpose).toBe('project-rollup-review')
+    return { text: '{"issues":["丢失了暂缓条件"]}', engine: { slot: 'codex', ms: 1 }, attempts: [] }
+  })
+  const first = await finish(await service.run({ source, kind: 'incremental' }))
+  expect(first.candidate?.warnings[0].message).toContain('暂缓条件')
+  expect(await readFile(path, 'utf8')).toBe(base)
+  await service.discard({ source, candidateId: first.candidate!.id })
+  generate.mockImplementationOnce(complete).mockRejectedValueOnce(Error('timeout'))
+  const second = await finish(await service.run({ source, kind: 'incremental' }))
+  expect(second.candidate?.warnings[0].message).toContain('独立核对')
+  await service.discard({ source, candidateId: second.candidate!.id })
+  generate.mockImplementationOnce(async (input) => {
+    await writeFile(path, '最新手写')
+    return complete(input)
+  })
+  const third = await finish(await service.run({ source, kind: 'incremental' }))
+  expect(third.candidate?.changed).toBe(true)
+  expect(await readFile(path, 'utf8')).toBe('最新手写')
 })
 
-it('replays six already consumed reports through preview, undo and rewrite, keeping plans and images', async () => {
-  const ids = ['app', 'cloud', 'shell', 'desk', 'voice', 'tools']
-  await projects(...ids)
-  const { store } = await service.context()
-  const original = [
-    '# 项目进度与计划',
-    '总体判断：等待试用',
-    '## Studio',
-    '### 开发计划',
-    '- 过期计划',
-    '',
-    '### 本周重点（12 月 21 日起）',
-    '- 确认试用',
-    '',
-    '|事项|进展记录|',
-    '|---|---|',
-    ...ids.map((id) => '|' + id + '|手写|'),
-    '',
-    '## 待归类进展',
-    '- 待合并事项',
-  ].join('\n')
-  await writeFile(path, original)
-  const img = join(dirname(report), 'assets/2026-12')
-  await mkdir(img, { recursive: true })
-  await writeFile(join(img, 'a.png'), Buffer.from('89504e470d0a1a0a00', 'hex'))
-  await writeFile(report, '试用 ![图](assets/2026-12/a.png)')
-  let old = true
-  generate.mockImplementation(async (input) => {
-    const data = JSON.parse(input.prompt.split('\n').at(-1)!)
-    const id = data.projectId
-    const text = JSON.stringify(
-      data.markdown
-        ? {
-            markdown: data.markdown
-              .replace('12 月 21 日', '12 月 28 日')
-              .replace('过期计划', '试用后扩展')
-              .replace('\n## 待归类进展\n- 待合并事项', '')
-              .replace('手写', '已合并事项 · 手写')
-              .replaceAll(/（report\/[a-z]+）/g, ''),
-          }
-        : {
-            entries: [
-              {
-                target: data.items.find((x: { title: string }) => x.title === id).key,
-                text: (old ? '旧版' : '已可试用') + id,
-                plan: old ? null : '跟进' + id,
-              },
-            ],
-            suggestions:
-              id === 'app' && !old
-                ? [{ key: data.sections[0].key, text: '总体判断：等待反馈' }]
-                : [],
-          },
-    )
-    return runText(
-      input,
-      async (slot) => {
-        if (slot === 'agy' && id === 'shell') throw Error('timeout')
-      },
-      async () => ({ text }),
-    )
-  })
-  const start = (kind: 'incremental' | 'replay' | 'rewrite') =>
-    service.run({ source, kind }).then(finish)
-  const read = () => readFile(path, 'utf8')
-  const accept = async (v: Awaited<ReturnType<typeof finish>>) => {
-    expect(v.candidate, v.state.run?.reason?.message).toBeDefined()
-    await service.apply({ source, candidateId: v.candidate!.id, diffHash: v.candidate!.diffHash })
+it('refreshes a carried document on Monday without reports and never consumes a stale rules preview', async () => {
+  const { store, docs } = await service.context(source)
+  const state = await store.state()
+  const monday = '2027-01-04'
+  const previous = '2027-01-03'
+  const manual = '# 文档\n本周重点 2026-12-28\n我决定暂缓采购'
+  await docs.create(previous, manual, () => {})
+  await store.saveState({ ...state, written: { date: previous, hash: hash(manual) } })
+  await writeFile(join(source, 'projects/registry.json'), '{"projects":[]}')
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    vi.setSystemTime(new Date(monday + 'T10:00:00+08:00'))
+    await service.saveSettings({ source, autoEnabled: true, preferredEngine: 'follow' })
+    generate.mockImplementationOnce(async (input) => {
+      const data = JSON.parse(input.prompt.split('\n').at(-1)!)
+      expect(data.weekStart).toBe(monday)
+      expect(data.reports).toEqual([])
+      expect(data.markdown).toBe(manual)
+      const text = JSON.stringify({
+        markdown: manual.replace('2026-12-28', monday),
+        sources: [],
+        review: [],
+      })
+      input.validate(text)
+      return { text, engine: { slot: 'codex', ms: 1 }, attempts: [] }
+    })
+    await service.flow.trigger('scheduled', Date.now())
+    const result = await finish()
+    expect(result.state.run?.state).toBe('succeeded')
+    expect(await docs.read(monday)).toContain('本周重点 ' + monday)
+    expect(await docs.read(previous)).toBe(manual)
+    const { candidate } = await finish(await service.run({ source, kind: 'rewrite' }))
+    await writeFile(docs.rulesPath(), '切换规则')
+    await expect(
+      service.apply({ source, candidateId: candidate!.id, diffHash: candidate!.diffHash }),
+    ).rejects.toThrow('规则已变化')
+  } finally {
+    vi.useRealTimers()
   }
-  await start('incremental')
-  const saved = await read()
-  const consumed = (await store.state()).consumed
-  expect(consumed).toHaveLength(6)
-  old = false
-  await start('incremental')
-  expect(generate).toHaveBeenCalledTimes(6)
-  const preview = await start('replay')
-  expect(preview.candidate?.mode).toBe('replay')
-  expect(
-    preview.state.run?.branches.find((b) => b.projectId === 'shell')?.executions?.[0],
-  ).toMatchObject({ number: 3, engine: { slot: 'codex' } })
-  expect(await read()).toBe(saved)
-  expect((await store.state()).consumed).toEqual(consumed)
-  await service.discard({ source, candidateId: preview.candidate!.id })
-  expect(await read()).toBe(saved)
-  expect((await store.state()).consumed).toEqual(consumed)
-  const retry = await start('replay')
-  await service.close()
-  service = setup()
-  await accept(retry)
-  const replayed = await read()
-  expect(replayed).not.toContain('旧版')
-  expect(replayed.match(/下一步：跟进/g)).toHaveLength(6)
-  expect(replayed.match(/手写/g)).toHaveLength(6)
-  expect((await store.state()).consumed).toHaveLength(6)
-  await service.undo({ source, runId: retry.state.run!.id })
-  expect(await read()).toBe(saved)
-  expect((await store.state()).consumed).toEqual(consumed)
-  await accept(await start('replay'))
-  await accept(await start('replay'))
-  expect(await read()).toBe(replayed)
-  const last = (await service.getView({ source })).last!
-  await service.adoptPlan({
-    source,
-    runId: last.runId,
-    entryId: last.entries.find((x) => x.section)!.id,
-  })
-  expect(await read()).toContain('总体判断：等待反馈')
-  const rewrite = await start('rewrite')
-  expect(rewrite.candidate?.warnings).toEqual([])
-  expect(await read()).toContain('待归类进展')
-  await accept(rewrite)
-  const result = await read()
-  expect(result).toContain('12 月 28 日')
-  expect(result).toContain('试用后扩展')
-  expect(result).not.toMatch(/待归类进展|过期计划|12 月 21 日|（report\//)
-  expect(result.match(/下一步：跟进/g)).toHaveLength(6)
-  expect(result).toContain('../../assets/')
-  expect((await store.state()).consumed).toHaveLength(6)
 })
-it('retains failed and manually edited reports on replay and rejects stale previews', async () => {
-  await projects('app', 'cloud', 'shell')
-  answer(
-    Object.fromEntries(
-      ['app', 'cloud', 'shell'].map((id) => [
-        id,
-        (key: (t: string) => string) => ({
-          entries: [{ target: key('手机端'), text: '完成验证' }],
-        }),
-      ]),
-    ),
-  )
-  await writeFile(path, table)
-  await finish(await service.run({ source, kind: 'incremental' }))
-  const old = (await readFile(path, 'utf8')).replace(
-    '完成验证（report/app）',
-    '手动修改（report/app）',
-  )
-  await writeFile(path, old)
-  answer({
-    cloud: () => Error('timeout'),
-    shell: (key) => ({ entries: [{ target: key('手机端'), text: '替换' }] }),
+
+it.each(['incremental', 'rewrite'] as const)(
+  'revises the full draft once and checks it independently for %s',
+  async (kind) => {
+    const correction = '评审未完成，暂缓采购'
+    const firstIssue = '漏掉了暂缓采购的决定'
+    generate
+      .mockImplementationOnce(complete)
+      .mockImplementationOnce(async () => ({
+        text: JSON.stringify({ issues: [firstIssue] }),
+        engine: { slot: 'agy', ms: 1 },
+        attempts: [],
+      }))
+      .mockImplementationOnce(async (request) => {
+        const data = JSON.parse(request.prompt.split('\n').at(-1)!)
+        expect(data.markdown).toEqual(base)
+        expect(data.draft.markdown).toContain('## 补充')
+        expect(data.concerns).toEqual([firstIssue])
+        const text = reply(correction)
+        request.validate(text)
+        return { text, engine: { slot: 'agy', ms: 1 }, attempts: [] }
+      })
+    const view = await finish(await service.run({ source, kind }))
+    expect(generate).toHaveBeenCalledTimes(4)
+    const review = JSON.parse(generate.mock.calls[3][0].prompt.split('\n').at(-1)!)
+    expect(review.markdown).toBe(base)
+    expect(review.candidate).toContain(correction)
+    expect(review.concerns).toBeUndefined()
+    if (kind === 'rewrite') {
+      expect(view.candidate?.diff.join('')).toContain(correction)
+      expect(await readFile(path, 'utf8')).toBe(base)
+    } else {
+      expect(view.candidate).toBeUndefined()
+      expect(await readFile(path, 'utf8')).toContain(correction)
+    }
+  },
+)
+it('never writes an unresolved second draft or starts a third draft', async () => {
+  const issue = async () => ({
+    text: '{"issues":["错误的上线时间"]}',
+    engine: { slot: 'agy' as const, ms: 1 },
+    attempts: [],
   })
-  const replay = async () => finish(await service.run({ source, kind: 'replay' }))
-  const v = await replay()
-  expect(v.candidate?.warnings.map((x) => x.message).join()).toMatch(/原记录已改动/)
-  const apply = (p: NonNullable<typeof v.candidate>) =>
-    service.apply({ source, candidateId: p.id, diffHash: p.diffHash })
-  await writeFile(path, old + '\n补写')
-  await expect(apply((await service.getView({ source })).candidate!)).rejects.toThrow('正文已变化')
-  await service.discard({ source, candidateId: v.candidate!.id })
-  await apply((await replay()).candidate!)
-  const text = await readFile(path, 'utf8')
-  expect(text).toContain('手动修改（report/app）')
-  expect(text).toContain('完成验证（report/cloud）')
-  expect(text).toContain('替换（report/shell）')
-  expect(text).toContain('补写')
-  expect(text.match(/（report\//g)).toHaveLength(3)
+  generate
+    .mockImplementationOnce(complete)
+    .mockImplementationOnce(issue)
+    .mockImplementationOnce(async () => ({
+      text: reply('修订稿'),
+      engine: { slot: 'agy', ms: 1 },
+      attempts: [],
+    }))
+    .mockImplementationOnce(issue)
+  const view = await finish(await service.run({ source, kind: 'incremental' }))
+  expect(generate).toHaveBeenCalledTimes(4)
+  expect(view.candidate?.warnings[0].message).toContain('错误的上线时间')
+  expect(view.candidate?.diff.join('')).toContain('修订稿')
+  expect(await readFile(path, 'utf8')).toBe(base)
 })

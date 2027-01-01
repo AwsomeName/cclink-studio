@@ -1,5 +1,6 @@
 export const WEB_SEARCH_TOOL_NAMES = ['web_search', 'web_fetch'] as const
 export const SEARCH_IDS = ['deepseek', 'you', 'tavily', 'exa', 'doubao'] as const
+export const DEFAULT_SEARCH_ORDER = ['you', 'exa', 'tavily', 'doubao', 'deepseek'] as const
 export type SearchProviderId = (typeof SEARCH_IDS)[number]
 export const SEARCH_NAMES = {
   deepseek: 'DeepSeek',
@@ -22,11 +23,17 @@ export interface SearchPolicy {
 }
 export const DEFAULT_POLICY: SearchPolicy = {
   strategy: 'priority',
-  single: 'deepseek',
-  order: [...SEARCH_IDS],
+  single: 'you',
+  order: [...DEFAULT_SEARCH_ORDER],
   concurrency: 2,
 }
+export function searchTier(id: SearchProviderId, keyless: boolean) {
+  if (id === 'you') return keyless ? '免费优先' : '账户计费'
+  return id === 'deepseek' ? '按量付费' : '含免费额度'
+}
+export type SearchCooldown = Readonly<{ status: 429 | 402; until: number }>
 export interface SearchProviderStatus {
+  readonly cooldown?: SearchCooldown
   id: SearchProviderId
   enabled: boolean
   configured: boolean
@@ -99,6 +106,9 @@ export interface WebSearchMonthUsage {
   byProvider?: Partial<
     Record<SearchProviderId, { search: number; fetch: number; failed: number; credits?: number }>
   >
+  bySourceAndProvider?: Partial<
+    Record<WebSearchSource, Partial<Record<SearchProviderId, { search: number; fetch: number }>>>
+  >
   bySource: Partial<Record<WebSearchSource, { search: number; fetch: number }>>
 }
 
@@ -111,6 +121,7 @@ export type WebSearchState =
   | 'missing-key'
   /** Monthly cap reached; calls are refused until next month or a higher cap. */
   | 'limit-reached'
+  | 'cooldown'
 
 export interface WebSearchStatus {
   policy: SearchPolicy
@@ -140,7 +151,7 @@ export interface WebSearchSettingsInput {
 }
 
 export type GlobalSearchQuery =
-  | { source: 'web'; query: string; provider?: SearchProviderId }
+  | { source: 'web'; query: string; provider?: SearchProviderId; requestId?: number }
   | { source: 'github' | 'arxiv'; query: string }
 export type GlobalSearchHit = Pick<WebSearchResultItem, 'title' | 'url' | 'snippet'>
 

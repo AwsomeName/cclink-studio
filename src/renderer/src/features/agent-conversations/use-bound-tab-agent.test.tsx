@@ -238,8 +238,8 @@ it('isolates identical project IDs and refuses filtered history', async () => {
 
 it.each([
   { type: 'article-publishing', articlePublishing: { affairId: null, fromPromotion: true } },
-  { type: 'work-task', workTaskDraft: { resources: [] } },
-  { type: 'work-task', filePath: '/project/unbound.work.md' },
+  { type: 'project-document', affairDraft: { kind: 'affair' } },
+  { type: 'project-document', filePath: '/project/unbound.work.md' },
 ] as const)('restores O on an unbound $type form before opening a file', async (form) => {
   await activate('A', a)
   await activate('form', undefined, '新建', form as Partial<Tab>)

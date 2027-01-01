@@ -35,7 +35,6 @@ export type ActivityPanel =
   | 'handoffs'
   | 'project-bot'
   | 'scheduled-tasks'
-  | 'short-work'
   | 'writing'
   | 'product-shape'
   | 'custom-capability'
@@ -43,6 +42,7 @@ export type ActivityPanel =
 
 /** Workbench Tab 类型 */
 export type TabType =
+  | 'cloud-storage'
   | 'project-hub'
   | 'frontend-hosting'
   | 'backend-hosting'
@@ -78,7 +78,9 @@ export type TabType =
   | 'media-production'
   | 'company-accounts'
   | 'company-workspace'
-  | 'work-task'
+  | 'product-design'
+  | 'production-board'
+  | 'project-document'
 
 export type ConversationSurface = 'assistant-panel' | 'workbench-tab'
 
@@ -202,6 +204,18 @@ export interface Tab {
   manuscriptId?: string
   manuscriptRequest?: string
   manuscriptGoal?: string
+  designView?: {
+    section?: string
+    version?: string
+    fitOpen?: boolean
+    picked?: { x: number; y: number; z: number } | null
+  }
+  directoryGoal?: string
+  boardView?: {
+    section?: string
+    selected?: string | null
+    zoom?: { scale: number; x: number; y: number }
+  }
   writing?: import('@shared/promotion-writing').WritingTabRef
   productSelection?: string
   /** The object whose reference is being read, when the selection was not opened at its source. */
@@ -213,12 +227,8 @@ export interface Tab {
   pinned?: boolean
   /** Tab 所属工作空间；设置页等全局 Tab 可省略。 */
   workspaceRef?: WorkspaceRef
-  /** 工作表单的初始资源和交办的未保存编辑。 */
-  workTaskDraft?: {
-    resources: Array<{ path: string; access: 'read' | 'write' }>
-    mode?: import('@shared/work-task/work-task-file').WorkTaskMode
-    /** Opened from a 工作模式 entry: the 做法 is fixed and the form does not offer others. */
-    lockMode?: boolean
+  /** 交办的未保存编辑。 */
+  affairDraft?: {
     /** Task form or Markdown project affair. */
     kind?: 'affair'
     affair?: {
@@ -305,6 +315,7 @@ export interface Tab {
   hostingEntryUrl?: string
   hostingNarrow?: boolean
   frontendId?: string
+  driveView?: import('@shared/cloud-storage').DriveView
   hostingTarget?: import('@shared/backend-hosting').HostingTarget
   capabilityId?: string
   /** 设置页目标分组 */

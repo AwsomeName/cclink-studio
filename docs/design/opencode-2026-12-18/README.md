@@ -1,3 +1,5 @@
+> 已退役 · 本稿中的旧任务流程仅作历史参考，现行文件能力见 ADR 0110。
+
 # 在 Studio 使用本机 OpenCode
 
 新版提案见[Studio 设置与凭证复用](../studio-connections-2026-12-19/README.md)与[可操作原型](../studio-connections-2026-12-19/index.html)。OpenCode 的 Go 订阅和 DeepSeek 直连目前仅有设计及离线原型。

@@ -326,6 +326,7 @@ exec "${realGit}" -c "url.${bare}.insteadOf=https://github.com/test/hub.git" "$@
       const { reports, issues } = await readReports(
         snapshot,
         recent(snapshot, '2026-12-30'),
+        '2026-12-30',
         await JournalDocuments.at(root, 'a'.repeat(16)),
         () => {},
       )
@@ -387,7 +388,7 @@ exec "${realGit}" -c "url.${bare}.insteadOf=https://github.com/test/hub.git" "$@
       expect(evidence).toContain('已省略敏感差异块')
       expect(evidence).toContain('featureB = 1')
       expect(evidence).toContain('featureB = 2')
-      expect(evidence).toContain('本区已截断')
+      expect(evidence).toContain('详细进展'.repeat(12000))
       expect(evidence).toContain('疑似敏感记录')
       expect(evidence).not.toContain('abc123456789')
       const merged = git('-C', bare, 'show', 'report/app:reports/app/2026-12-30.md')

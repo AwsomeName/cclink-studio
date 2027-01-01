@@ -10,7 +10,6 @@ import {
   type CadScriptWorkerSuccess,
 } from '../../../shared/cad/cad-script'
 import {
-  savedSteps,
   type DesignAction,
   type DesignJob,
   type DesignResult,
@@ -34,7 +33,7 @@ interface Context {
   root: string
   dir: string
   assembly: AssemblyInstance[]
-  records: { text: string }[]
+  versions: import('../../../shared/cad/product-design/design-data').AdoptedVersion[]
   action: Request
   signal: AbortSignal
   execute: CadScriptExecutor
@@ -120,7 +119,7 @@ function remember(tasks: DesignDocuments, value: Preview) {
 export async function designOuterForm(ctx: Context): Promise<DesignResult> {
   const { files, tasks, root, dir, assembly, action, signal, execute } = ctx
   const { form, path, expectedHash } = action
-  const history = savedSteps(ctx.records)
+  const history = ctx.versions
   const last = history.at(-1)
   const jobDir = await mkdtemp(join(tmpdir(), 'studio-outer-'))
   const snapshots: AuthorizedFileSnapshot[] = []
@@ -152,7 +151,7 @@ export async function designOuterForm(ctx: Context): Promise<DesignResult> {
       ? cadScriptRevision.parse(JSON.parse(await readFile(meta.snapshotPath, 'utf8')))
       : null
     if (
-      parent?.id !== last?.revision ||
+      (parent && parent.id !== last?.revision) ||
       (parent && (parent.outputHash !== working.hash || parent.previewHash !== preview.hash)) ||
       (last && (working.hash !== last.hash || (await take(last.file)).hash !== last.hash))
     )
@@ -347,7 +346,8 @@ export async function designOuterForm(ctx: Context): Promise<DesignResult> {
     if (action.proof !== proof || hash(step) !== digest)
       throw Error('CAD 结果已变化，请重新核对结构')
     const id = randomUUID()
-    const file = 'V' + (assemblyBaseline(assembly) + history.length + 1) + '.step'
+    const file =
+      'V' + (last ? Number(last.file.slice(1, -5)) + 1 : assemblyBaseline(assembly) + 1) + '.step'
     const code = '// 已采纳的 Blender 外形与原内部结构已固化至 base.step\nreturn base\n'
     const brief = [
       report.rise &&
@@ -439,12 +439,12 @@ export async function designOuterForm(ctx: Context): Promise<DesignResult> {
       if (files.getCurrentAccessRoot() !== root) throw Error('已切换工作空间')
       await lid?.verifyUnchanged()
       await frame?.verifyUnchanged()
-      await tasks.adoptManualStep(
-        path,
-        root,
-        expectedHash,
-        brief + ' · 采纳零件 ' + file + ' · ' + id + ' · ' + digest,
-      )
+      await tasks.adopt(path, root, expectedHash, {
+        file,
+        revision: id,
+        hash: digest,
+        detail: brief,
+      })
       if (previews.get(tasks)?.value.key === key)
         remember(tasks, { ...selection, exterior, candidate: undefined })
       committed = true

@@ -1010,12 +1010,12 @@ export class AgentBridge {
           return result?.run
         }),
       )
-      const workTask = boundRun?.kind === 'work-task' ? boundRun : undefined
+      const discussion = boundRun?.kind === 'affair-discussion' ? boundRun : undefined
       signal.throwIfAborted()
       const sendPlan = this.resolveSendPlan(
         conversationId,
         context,
-        workTask ? undefined : startedRun.permissionMode,
+        discussion ? undefined : startedRun.permissionMode,
       )
       const noTools = isTextOnlyTurn(context)
       if (sendPlan.browserTabId && noTools)
@@ -1053,11 +1053,11 @@ export class AgentBridge {
         sendPlan.browserTabId,
         sendPlan.workspaceKey,
         runId,
-        interactiveChat && !workTask,
+        interactiveChat && !discussion,
       )
       const syncPath = syncAddressPath(conversationId, context, {
         getScopeKind: () => this.runtime.getScope(conversationId).kind,
-        hasWorkTask: !!workTask,
+        hasDiscussion: !!discussion,
         hasBrowserTask: !!browserTask,
       })
       const syncAddress =
@@ -1065,12 +1065,12 @@ export class AgentBridge {
           ? await wait(this.deps.syncAddressContext?.(syncPath).catch(() => undefined))
           : undefined
       const studioContext =
-        workTask?.contextText ??
+        discussion?.contextText ??
         ([syncAddress, capability?.contextText].filter(Boolean).join('\n\n') || undefined)
       preparation?.controller.signal.throwIfAborted()
       // Use the same mode for the grant, executor and every approval, even after async preparation.
       const grant =
-        workTask || dispatch ? undefined : retainMachineAccess(conversationId, context, !!worker)
+        discussion || dispatch ? undefined : retainMachineAccess(conversationId, context, !!worker)
       const machineAccess =
         grant?.automaticProject &&
         (startedRun.permissionMode !== 'auto' ||
@@ -1095,7 +1095,7 @@ export class AgentBridge {
       }
       const terminalMounts = planTerminalMounts(conversationId, context, {
         getScopeKind: () => this.runtime.getScope(conversationId).kind,
-        hasWorkTask: !!workTask,
+        hasDiscussion: !!discussion,
       })
       const personal =
         ordinaryAgentChat(conversationId) && this.deps.personalMemory
@@ -1105,7 +1105,7 @@ export class AgentBridge {
                 planPersonalMemory(context, {
                   ordinaryLocalTools,
                   getScopeKind: () => this.runtime.getScope(conversationId).kind,
-                  hasWorkTask: !!workTask,
+                  hasDiscussion: !!discussion,
                   hasBrowserTask: !!browserTask,
                   runtime: effectiveRuntime,
                   sendOptions: sendPlan.options,
@@ -1122,9 +1122,13 @@ export class AgentBridge {
                 '[AgentBridge] 个人记忆准备失败',
                 error instanceof Error ? error.constructor.name : typeof error,
               )
-              return { reset: false, prompt: '' }
+              return { reset: false, prompt: '', current: undefined, unavailable: true }
             })
           : undefined
+      if (personal?.unavailable)
+        console.warn(
+          '[AgentBridge] 本轮个人记忆不可用，已跳过注入与记忆工具，请检查本机项目身份和记忆库',
+        )
       if (personal?.reset) {
         // Commit revocation even if Stop arrived while prepare was reading memory.
         const retiredSessionId =
@@ -1134,6 +1138,7 @@ export class AgentBridge {
         try {
           // Unlike ordinary resets, revocation cannot roll trust back on a failed write.
           await this.runtimeStateStore.clearConversation(conversationId, runId)
+          await this.deps.personalMemory?.confirmReset?.(conversationId)
         } catch {
           throw this.resetPersistenceFailure(conversationId, runId, signal.aborted)
         } finally {
@@ -1161,7 +1166,7 @@ export class AgentBridge {
         .join('\n')
       const suggestionKey = promptSuggestionWorkspaceKey(conversationId, context, {
         workspaceKey,
-        hasWorkTask: !!workTask,
+        hasDiscussion: !!discussion,
         hasBrowserTask: !!browserTask,
         runtime: effectiveRuntime,
         enabled: settings.promptSuggestions,
@@ -1174,8 +1179,8 @@ export class AgentBridge {
               ? 'automatic'
               : context.workspaceRef?.kind !== 'local' || !workspaceKey
                 ? 'non-local-workspace'
-                : workTask
-                  ? 'work-task'
+                : discussion
+                  ? 'affair-discussion'
                   : browserTask
                     ? 'browser-task'
                     : context.articlePublishingPolicy ||
@@ -1225,14 +1230,14 @@ export class AgentBridge {
           automaticRuntime: usesAutomaticMessageContext(
             conversationId,
             context,
-            !!workTask,
+            !!discussion,
             !!worker,
           ),
           disableBuiltinTools: context?.disableBuiltinTools,
           allowedTools: context?.allowedTools,
           articlePublishingPolicy: context?.articlePublishingPolicy,
           imageResearchPolicy: context?.imageResearchPolicy,
-          reviewContext: reviewContextFor(conversationId, context, !!workTask),
+          reviewContext: reviewContextFor(conversationId, context, !!discussion),
           skills: resolvedSkills.map((skill) => ({
             skillId: skill.skillId,
             version: skill.version,
@@ -1301,7 +1306,7 @@ export class AgentBridge {
             ? { onlyImageAttachments: true as const }
             : {}),
           externalInput: hasExternalInput(context, resourceContext),
-          ...(workTask ? { workTaskPolicy: workTask.policy } : {}),
+          ...(discussion ? { affairDiscussion: discussion.policy } : {}),
           ...(machineAccess ? { machineAccess } : {}),
           studioInstructions: STUDIO_INSTRUCTIONS,
         },
@@ -1318,6 +1323,7 @@ export class AgentBridge {
         this.resumeDispatches.set(conversationId, attempt)
       }
       signal.throwIfAborted()
+      if (personal?.current && !personal.current()) throw Error('个人记忆授权已变化，请重新发送')
       this.finishRunPreparation(conversationId, preparation, true)
       await this.runtime.sendMessage(...args)
       if (attempt) {
@@ -2819,6 +2825,7 @@ export class AgentBridge {
     try {
       const failed = terminalEvent.type === 'error' || this.isErrorResult(terminalEvent.data)
       const id = event.conversationId
+      if (!failed) this.confirmMemorySent(id, terminalEvent.runId!)
       const reply = this.claudeReplies.get(id)
       this.claudeReplies.delete(id)
       const data = terminalEvent.data as
@@ -2863,6 +2870,12 @@ export class AgentBridge {
     if (terminal) this.forwardRunStatus(terminal)
   }
 
+  private confirmMemorySent(conversationId: string, runId: string) {
+    void this.deps.personalMemory
+      ?.confirmSent?.(conversationId, runId)
+      ?.catch(() => console.warn('[AgentBridge] 个人记忆发送回执写入失败，下轮将重新核对'))
+  }
+
   private deliverRuntimeEvent(event: AgentRuntimeEvent): void {
     const { type, runId, data, conversationId } = event
     if (type === 'stream' && runId) {
@@ -2877,7 +2890,7 @@ export class AgentBridge {
         message?: { content?: { type?: string; tool_use_id?: string }[] }
       } | null
       const event = stream?.event
-      if (
+      const visible =
         event?.type === 'tool' ||
         ((event?.type === 'text-delta' || event?.type === 'thought-delta') && event.text) ||
         (event?.type === 'content_block_delta' && (event.delta?.text || event.delta?.thinking)) ||
@@ -2885,8 +2898,10 @@ export class AgentBridge {
           (event.content_block?.type === 'tool_use' || event.content_block?.text)) ||
         (stream?.type === 'user' &&
           stream.message?.content?.some((b) => b.type === 'tool_result' && b.tool_use_id))
-      )
-        this.runsWithVisibleOutput.add(conversationId + '\0' + runId)
+      const key = conversationId + '\0' + runId
+      if ((visible || stream?.type === 'assistant') && !this.runsWithVisibleOutput.has(key))
+        this.confirmMemorySent(conversationId, runId)
+      if (visible) this.runsWithVisibleOutput.add(key)
     }
     for (const listener of this.runtimeListeners) listener(event)
     const taskId = this.resolveBrowserTaskIdForEvent(event)

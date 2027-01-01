@@ -1,3 +1,5 @@
+import { MODAL_HOST } from '../../shared/modal-compute'
+import { COLAB_HOST } from '../../shared/colab-compute'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { accessSync, constants, existsSync, readFileSync } from 'node:fs'
@@ -108,6 +110,8 @@ export interface HostServiceOptions {
   /** Read-only projection of paired CodexHost machines (never tokens). */
   codexHostMachines?: () => Array<{ id: string; name: string; originKind?: string }>
   onAccessChanged?: (machineId: string, conversationId?: string) => void
+  modal?: () => boolean
+  colab?: () => boolean
   /** Read-only lookup of the currently active Android serial for focus context hints. */
   activeAndroidSerial?: () => string | null
 }
@@ -463,6 +467,8 @@ export class HostService implements HostAgentExposure {
       ...this.hosts.flatMap((host) => host.links.codexhost ?? []),
     ])
     return {
+      ...(this.options.modal?.() ? { modal: true } : {}),
+      ...(this.options.colab?.() ? { colab: true } : {}),
       hosts: this.hosts.map((host) => this.project(host)),
       sshpass: { available: this.find('sshpass') !== null },
       codexHostPolicies: Object.fromEntries(
@@ -927,6 +933,10 @@ export class HostService implements HostAgentExposure {
   }
 
   private focusLine(hostId: string): string {
+    if (hostId === MODAL_HOST && this.options.modal?.())
+      return '用户正在查看 Modal GPU。请在目标项目对话中先用 modal_status 核对工作区。仅询价用 modal_estimate。'
+    if (hostId === COLAB_HOST && this.options.colab?.())
+      return '用户正在主机页查看 Google Colab GPU，可按本轮授权使用 colab_* 工具。'
     if (hostId === LOCAL_HOST_ID) return '用户当前在「主机」页查看的是本机。'
     if (hostId.startsWith('android:')) {
       const serial = hostId.slice('android:'.length)

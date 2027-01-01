@@ -1,10 +1,7 @@
 import { projectAffairIpcContracts } from '../../shared/ipc/project-affair-contract'
 import { projectAffairIpcEvents } from '../../shared/ipc/project-affair'
 import type { TaskResult } from '../../shared/ipc/task-common'
-import type {
-  ProjectAffairItem,
-  ProjectAffairSnapshot,
-} from '../../shared/project-affair/project-affair'
+import type { ProjectAffairSnapshot } from '../../shared/project-affair/project-affair'
 import {
   registerTrustedIpcContract,
   type TrustedRendererGuard,
@@ -22,7 +19,6 @@ export function registerProjectAffairIpc({
   affairs,
   files,
   binding,
-  catalog,
 }: {
   guard: TrustedRendererGuard
   inWorkspace: <T>(
@@ -36,36 +32,20 @@ export function registerProjectAffairIpc({
     getSession(snapshot: ProjectAffairSnapshot): Promise<string | null>
     bindSession(snapshot: ProjectAffairSnapshot, root: string, id: string): Promise<void>
   }
-  catalog: (
-    root: string,
-    native: ProjectAffairItem[],
-    warn: (message: string) => void,
-  ) => Promise<ProjectAffairItem[]>
 }) {
   registerTrustedIpcContract(
     projectAffairIpcContracts.listProjectAffairs,
     guard,
     async (event, nativeRoot?: string) => {
-      const warnings = new Set<string>()
-      const warn = (message: string) => {
-        warnings.add(message)
-      }
       const result = await inWorkspace(
         event,
         async (root) => {
           if (nativeRoot && nativeRoot !== root) throw Error('交办所属项目已切换')
-          const native = await affairs.list(root)
-          if (nativeRoot) return native
-          try {
-            return await catalog(root, native, warn)
-          } catch (e) {
-            warn(e instanceof Error ? e.message : '任务文件读取失败')
-            return native
-          }
+          return affairs.list(root)
         },
         false,
       )
-      return warnings.size ? { ...result, warning: [...warnings].join('，') } : result
+      return result
     },
   )
   registerTrustedIpcContract(projectAffairIpcContracts.readProjectAffair, guard, (event, input) =>

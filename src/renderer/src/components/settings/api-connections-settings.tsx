@@ -1,4 +1,5 @@
 import { revealSettingsItem } from './settings-navigation'
+import { GoogleDriveSettings } from './GoogleDriveSettings'
 import { CloudflareSettings } from './CloudflareSettings'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
@@ -97,6 +98,14 @@ const SERVICES = [
     usage: '项目管理只需汇总仓库的内容读取权限。Git 备份另需目标仓库的写入权限。',
   },
   {
+    id: 'google-drive',
+    name: 'Google Drive',
+    group: '云服务',
+    credential: 'extension:google-drive:default',
+    description: '连接个人云盘。',
+    usage: '浏览项目与云端素材。',
+  },
+  {
     id: 'cloudflare',
     name: 'Cloudflare',
     group: '云服务',
@@ -115,7 +124,13 @@ const SERVICES = [
 ] as const
 export type ConnectionServiceId = (typeof SERVICES)[number]['id']
 
-export const MEDIA_CLOUD_SERVICE_IDS = ['meshy', 'jimeng', 'pexels', 'cloudflare'] as const
+export const MEDIA_CLOUD_SERVICE_IDS = [
+  'meshy',
+  'jimeng',
+  'pexels',
+  'cloudflare',
+  'google-drive',
+] as const
 export type MediaCloudServiceId = (typeof MEDIA_CLOUD_SERVICE_IDS)[number]
 
 export function isMediaCloudService(value: unknown): value is MediaCloudServiceId {
@@ -246,7 +261,15 @@ export function ApiConnectionsSettings(props: Props): React.ReactElement {
           })}
         </nav>
         <div className="mc-detail">
-          {activeService === 'cloudflare' ? (
+          {activeService === 'google-drive' ? (
+            <GoogleDriveSettings
+              busy={busy}
+              writable={props.storageStatus?.status === 'ready'}
+              setBusy={props.onBusyChange}
+              setDirty={props.onDirtyChange}
+              refresh={props.onRefresh}
+            />
+          ) : activeService === 'cloudflare' ? (
             <CloudflareSettings
               busy={busy}
               writable={props.storageStatus?.status === 'ready'}
@@ -286,7 +309,10 @@ type Feedback = {
 }
 
 export interface ServiceConnectionFormProps {
-  service: Exclude<ConnectionServiceId, 'opencode' | 'web-search' | 'cloudflare' | 'datasource'>
+  service: Exclude<
+    ConnectionServiceId,
+    'opencode' | 'web-search' | 'cloudflare' | 'google-drive' | 'datasource'
+  >
   busy: boolean
   settings: AppSettings
   metadata: CredentialMetadata[]

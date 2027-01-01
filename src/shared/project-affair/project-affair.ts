@@ -5,8 +5,7 @@ export function isProjectAffairPath(path?: string): boolean {
 }
 
 export interface ProjectAffairItem {
-  kind?: 'work' | 'longterm'
-  mode?: import('../task-modes').WorkTaskMode
+  kind?: 'longterm'
   path: string
   title: string
   id: string | null

@@ -1,13 +1,7 @@
 import { capabilityCatalog } from '@shared/file-capabilities'
 import { sameWorkspaceIdentity, type WorkspaceRef } from '@shared/workspace-ref'
 import type { ComponentType } from 'react'
-import type { WorkTaskListItemDto } from '@shared/ipc/work-task'
-import {
-  type WorkModeEntry,
-  WORK_MODE_ENTRIES,
-  countWorkByMode,
-} from '../../features/work-task/work-modes'
-import { openWorkTaskTab } from '../../features/task-tabs/task-actions'
+import { type WorkModeEntry, WORK_MODE_ENTRIES } from '../../features/history/work-modes'
 import { useAgentStore } from '../../stores/agent-store'
 import { useUIStore } from '../../stores/ui-store'
 import type { ActivityPanel } from '../../types'
@@ -20,7 +14,6 @@ import type { Capability } from './capability-grid'
 
 export function useWorkCapabilities(
   root: WorkspaceRef,
-  jobs: WorkTaskListItemDto[],
   icons: Record<WorkModeEntry['mode'], ComponentType<{ size?: number }>>,
   openPanel: (id: ActivityPanel, destination?: 'existing-work') => void,
   workspaceType: string,
@@ -33,8 +26,6 @@ export function useWorkCapabilities(
   const selected = useCapabilities((s) => s.selected)
   const confirmations = useAgentStore((s) => s.pendingConfirmations)
   if (root.kind === 'global') return []
-  const legacyJobs = jobs.filter((j) => j.mode === 'part-edit' || j.mode === 'board-check')
-  const counts = countWorkByMode(legacyJobs)
   const custom = catalogRoot && sameWorkspaceIdentity(catalogRoot, root) ? items : []
   const result: Capability[] = []
   for (const definition of capabilityCatalog(custom, root.kind === 'local')) {
@@ -42,11 +33,10 @@ export function useWorkCapabilities(
       const entry = WORK_MODE_ENTRIES.find((m) => m.panel === definition.sidebar)
       if (!entry) continue
       const { panel, mode, label, hint } = entry
-      const count = counts[mode]
       result.push({
         id: panel,
         label,
-        hint: hint + (count.open ? ' · ' + count.open + ' 件未完成' : ''),
+        hint,
         Icon: icons[mode],
         panel: true,
         active: active === panel,
@@ -55,8 +45,6 @@ export function useWorkCapabilities(
           (mode === 'ai-video' && !standardGeneral) ||
           mode === 'writing' ||
           (workspaceType === 'electronics' && (mode === 'part-edit' || mode === 'board-check')),
-        unfinished: count.open,
-        waiting: count.waiting,
         open: () => openPanel(panel),
       })
       continue
@@ -86,21 +74,6 @@ export function useWorkCapabilities(
       active: active === 'custom-capability' && selected === item.id,
       open: () => openCapability(root, item),
     })
-  }
-  if (root.kind === 'remote') return result
-  const byMode = new Map(result.map((e) => [e.id, e]))
-  for (const job of legacyJobs) {
-    const id = WORK_MODE_ENTRIES.find((m) => m.mode === (job.mode ?? 'writing'))?.panel
-    if (!id) continue
-    const show = () => {
-      openPanel(id, 'existing-work')
-      openWorkTaskTab(job.path, job.title)
-    }
-    const entry = byMode.get(id)
-    if (entry && job.status === 'waiting') {
-      entry.pending ??= []
-      entry.pending.push({ path: job.path, title: job.title, open: show })
-    }
   }
   return result
 }

@@ -15,7 +15,14 @@ import { formFrame, rebuildForm } from './outer-form'
 import { motionBlocked } from '../../../shared/cad/hinge'
 import type { FormReport } from '../../../shared/cad/outer-form'
 import { inspectMotion } from './hinge-motion'
-import { references, buildPocket, section, checkContact, locateSurface } from './speaker-geometry'
+import {
+  references,
+  buildPocket,
+  sectionsAlong,
+  section,
+  checkContact,
+  locateSurface,
+} from './speaker-geometry'
 import type { DesignJob } from '../../../shared/cad/speaker-fit'
 
 const require = createRequire(import.meta.url)
@@ -237,6 +244,28 @@ export async function runCadScript(
         throw Error('需要一个有效封闭单件，请从装配中导出单件 STEP')
       }
       const common = { ok: true as const, measurements, engine, logs }
+      if (job.design.kind === 'verify') {
+        const wall = job.design.wall
+        if (wall) {
+          const hit = locateSurface(r, base, wall.point)
+          const interval = sectionsAlong(r, base, hit.point, hit.normal).find(
+            ([a, b]) => a <= 0.001 && b >= -0.001,
+          )
+          if (!interval) throw Error('选点处无法测得实体壁厚，请重新选点')
+          const thickness = interval[1] - interval[0]
+          if (thickness < wall.minimum)
+            throw Error('选点处壁厚 ' + thickness + ' mm，低于下限 ' + wall.minimum + ' mm')
+        }
+        for (const path of job.design.references) {
+          const ref = await r.importSTEP(new Blob([await readFile(path)]))
+          const volume = Math.abs(r.measureVolume(base.clone().intersect(ref)))
+          if (!Number.isFinite(volume) || volume > 0.0001)
+            throw Error(
+              '装配干涉，请检查参考件与候选件位置。重叠体积 ' + volume.toFixed(4) + ' mm³',
+            )
+        }
+        return common
+      }
       if (job.design.kind === 'formFrame') {
         const d = job.design
 

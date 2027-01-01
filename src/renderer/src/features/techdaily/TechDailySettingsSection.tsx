@@ -120,6 +120,7 @@ function CollectResult({ result }: { result: TechDailyCollectResult }): React.Re
     <div className="techdaily-collect" aria-label="试采结果">
       <p role="status">
         {TECHDAILY_PROVIDER_LABELS[result.provider]} · {result.requests} 次搜索
+        {result.upstreamRequests !== undefined && `（上游请求 ${result.upstreamRequests} 次）`}
         {result.failedRequests ? `（失败 ${result.failedRequests}）` : ''} ·{' '}
         {(result.durationMs / 1000).toFixed(0)} 秒 → 原始 {total('raw')} 条，留下 {result.articles}{' '}
         篇（带日期 {datedPct}%），本机库新增 {result.inserted}、再次出现 {result.updated}
@@ -259,6 +260,23 @@ export function TechDailySettingsSection({
   }, [load])
 
   const details = useRef<HTMLDetailsElement>(null)
+  useEffect(() => {
+    if (busy || !snapshot) return
+    let active = true
+    const version = readVersion.current
+    const refresh = async () => {
+      if (!details.current?.open || document.hidden) return
+      const next = await unwrap(api.getStatus({ workspacePath })).catch(() => 'failed' as const)
+      if (active && version === readVersion.current) setStatus(next)
+    }
+    const timer = window.setInterval(refresh, 10000)
+    window.addEventListener('focus', refresh)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+      window.removeEventListener('focus', refresh)
+    }
+  }, [api, busy, snapshot, workspacePath])
   const searxngPanel = useRef<HTMLDivElement>(null)
   const warning = snapshot && summaryWarning(snapshot, status)
   const invalid = snapshot?.status === 'invalid' || status?.autoOff === 'invalid-settings'
@@ -332,6 +350,10 @@ export function TechDailySettingsSection({
     options.daily_call_limit > 0 ? Math.min(queryCount, options.daily_call_limit) : queryCount
   const provider: TechDailyProvider = options.search_provider
   const deepseek = status?.providers.deepseek
+  const studio = status?.providers.web_search
+  const budget = options.daily_call_limit
+    ? `单轮最多 ${options.daily_call_limit} 次上游请求`
+    : '单轮上游请求不限'
 
   const run = async (kind: typeof busy, work: () => Promise<void>) => {
     // A full read started before this action can no longer replace its result.
@@ -389,17 +411,19 @@ export function TechDailySettingsSection({
 
   const startCollect = () => {
     const cost =
-      provider === 'deepseek'
-        ? `约 ${plannedCalls} 次 DeepSeek 搜索，约 $${(plannedCalls * WEB_SEARCH_PRICE_PER_CALL_USD).toFixed(3)}`
-        : `约 ${plannedCalls} 次 SearXNG 搜索，每次间隔 3.5 秒，约 ${Math.ceil((plannedCalls * 3.5) / 60)} 分钟`
+      provider === 'web_search'
+        ? `跟随 Studio 联网搜索，当前路由为 ${studio?.route ?? '已启用渠道'}。实际按发送时的配置和冷却状态顺延，各渠道可能计费`
+        : provider === 'deepseek'
+          ? `约 ${plannedCalls} 次 DeepSeek 搜索，约 $${(plannedCalls * WEB_SEARCH_PRICE_PER_CALL_USD).toFixed(3)}`
+          : `约 ${plannedCalls} 次 SearXNG 搜索，每次间隔 3.5 秒，约 ${Math.ceil((plannedCalls * 3.5) / 60)} 分钟`
     if (
       !window.confirm(
-        `试采一轮：按词表每个搜索词搜一次，只过滤和合并网址，不生成日报。\n${cost}。继续？`,
+        `试采一轮：最多搜索 ${plannedCalls} 个词，只过滤和合并网址，不生成日报。\n${cost}。\n${budget}，含失败顺延与重试。继续？`,
       )
     )
       return
     void run('collect', async () => {
-      const result = await unwrap(api.collect({ workspacePath }))
+      const result = await unwrap(api.collect({ workspacePath, revision: snapshot.revision }))
       setCollect(result)
       if (result.stoppedReason && details.current) details.current.open = true
       await refreshStatus()
@@ -483,6 +507,40 @@ export function TechDailySettingsSection({
 
       <fieldset>
         <legend>搜索服务</legend>
+        {snapshot.status === 'missing' && (
+          <small>
+            尚未保存设置，自动和手动生成均仅使用 DeepSeek。保存后才会应用下方选择并开放试采。
+          </small>
+        )}
+        <label className="techdaily-radio">
+          <input
+            type="radio"
+            name="techdaily-provider"
+            aria-label="跟随 Studio 联网搜索"
+            checked={provider === 'web_search'}
+            onChange={() => set('search_provider', 'web_search')}
+          />
+          <span>
+            <strong>
+              跟随 Studio 联网搜索 <span className="techdaily-new">推荐</span>
+            </strong>
+            <small>
+              搜索和读取原文沿用全局设置。单家不换家，其他策略按序尝试，首次命中即停。各渠道可能计费。
+            </small>
+            <small className={studio?.ready ? 'techdaily-ok' : 'techdaily-bad'}>
+              {studio
+                ? studio.ready
+                  ? `✓ 可用 · ${studio.route ?? ''}`
+                  : `✗ ${studio.reason}`
+                : '正在读取渠道状态…'}{' '}
+              {provider === 'web_search' && (
+                <button type="button" onClick={openWebSearch}>
+                  打开联网搜索设置
+                </button>
+              )}
+            </small>
+          </span>
+        </label>
         <label className="techdaily-radio">
           <input
             type="radio"
@@ -493,7 +551,8 @@ export function TechDailySettingsSection({
           />
           <span>
             <strong>
-              DeepSeek 联网搜索 <Merged>沿用 Studio 设置 · 联网搜索的 Key 与每月上限</Merged>
+              DeepSeek 联网搜索 · 旧版兼容{' '}
+              <Merged>沿用 Studio 设置 · 联网搜索的 Key 与每月上限</Merged>
             </strong>
             <small>
               沿用“Studio 设置 · API Key 与连接 · 联网搜索”的 Key 和每月上限，不另填。每次搜索约 $
@@ -653,16 +712,16 @@ export function TechDailySettingsSection({
             />
           </label>
           <label>
-            一次最多搜索
+            单轮上游请求预算
             <input
-              aria-label="一次最多搜索次数"
+              aria-label="单轮上游请求预算"
               type="number"
               min={0}
               max={500}
               value={options.daily_call_limit}
               onChange={(e) => set('daily_call_limit', Number(e.target.value))}
             />
-            <small>0 = 只受联网搜索每月上限约束</small>
+            <small>含失败顺延、重试和读取原文。0 表示不限单轮，Studio 渠道仍受每月上限约束。</small>
           </label>
         </div>
         <label>
@@ -717,17 +776,31 @@ export function TechDailySettingsSection({
         </button>
         <button
           type="button"
-          disabled={!!busy || dirty || snapshot.status !== 'saved' || !status?.ready}
-          title={dirty ? '先保存设置' : status?.ready ? '' : status?.reason}
+          disabled={
+            !!busy ||
+            dirty ||
+            snapshot.status !== 'saved' ||
+            !!warning ||
+            !status?.ready ||
+            status.collecting ||
+            (provider === 'searxng' && searxngDirty)
+          }
+          title={
+            warning ??
+            (dirty || (provider === 'searxng' && searxngDirty)
+              ? '先保存设置'
+              : status?.ready
+                ? ''
+                : status?.reason)
+          }
           onClick={startCollect}
         >
           {busy === 'collect' ? '正在试采…' : '试采一轮'}
         </button>
       </div>
       <small>
-        试采：按词表每个搜索词搜一次（约 {plannedCalls} 次），只做过滤和网址合并，存进本机库，不调用
-        AI、不生成日报。
-        {status ? ` 今天已用 ${status.callsToday} 次。` : ''}
+        试采：最多搜索 {plannedCalls} 个词，只做过滤和网址合并，存进本机库，不调用 AI、不生成日报。
+        {status ? ` 今天已用 ${status.callsToday} 次上游请求。` : ''}
       </small>
       {busy === 'collect' && (
         <p role="status">

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { WorkspaceStateService } from '../../../workspace/workspace-state-service'
 import { MediaAssetService } from '../../../media-production/media-asset-service'
 import { MediaProjectService } from '../../../media-production/media-project-service'
-import { workTaskDenialFor } from '../../../agent-core/tools/work-task-write-policy'
+import { discussionDenialFor } from '../../../agent-core/tools/affair-discussion'
 import { FileService } from '../../../fs/file-service'
 import { VideoToolModule } from '.'
 import { applyCut } from './recording-tools'
@@ -360,27 +360,27 @@ describe('video_update_storyboard', () => {
     ).rejects.toThrow('不是视频工程文件夹')
   })
 
-  it('is limited to the short work’s writable project folder', () => {
+  it('prevents project discussions from editing even the selected video', () => {
     const context = {
-      workTaskPolicy: {
-        origin: 'work-task' as const,
+      affairDiscussion: {
+        origin: 'affair-discussion' as const,
         taskId: 't',
         title: '样机视频',
-        taskPath: '/p/任务/短工作/样机视频.work.md',
+        taskPath: '/p/交办/样机/事务.md',
         workspaceRoot: '/p',
-        writablePaths: ['/p/视频/样机'],
-        writableLabels: ['视频/样机'],
       },
     }
     const write = { readOnlyHint: false, destructiveHint: false }
     const tool = 'mcp__cclink_studio__video_update_storyboard'
-    expect(workTaskDenialFor(context, tool, { projectDir: '视频/样机' }, write)).toBeNull()
-    expect(workTaskDenialFor(context, tool, { projectDir: '视频/别的' }, write)).toContain(
-      '不在可写资源里',
+    expect(discussionDenialFor(context, tool, { projectDir: '视频/样机' }, write)).toContain(
+      '交办方案讨论',
+    )
+    expect(discussionDenialFor(context, tool, { projectDir: '视频/别的' }, write)).toContain(
+      '交办方案讨论',
     )
     expect(
-      workTaskDenialFor(context, 'Write', { file_path: '/p/视频/样机/video-project.json' }),
-    ).toContain('不在可写资源里')
+      discussionDenialFor(context, 'Write', { file_path: '/p/视频/样机/video-project.json' }),
+    ).toContain('交办方案讨论')
   })
 
   it('auto-syncs ai-inferred outline chapters to newly cut scene IDs in applyCut', () => {

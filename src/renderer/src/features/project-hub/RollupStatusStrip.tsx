@@ -50,7 +50,7 @@ function engines(run: RollupRun) {
         handoffLabels[slot],
     )
   }
-  if (run.trigger === 'rewrite' && run.engine && run.state !== 'failed')
+  if ((!results.length || run.trigger === 'rewrite') && run.engine && run.state !== 'failed')
     notes.push('全文重写使用' + handoffLabels[run.engine.slot])
   return notes.join('，')
 }
@@ -65,6 +65,7 @@ function status(v: RollupView, name: (id: string) => string) {
     return { tone: 'running', text: collecting }
   }
   const total = run?.branches.flatMap((b) => b.executions ?? []).filter((e) => e.engine).length ?? 0
+  if (v.candidate?.input) return { tone: 'warning', text: '已综合编写全文，请核对差异后写入' }
   if (v.candidate)
     return {
       tone: 'warning',
@@ -84,6 +85,12 @@ function status(v: RollupView, name: (id: string) => string) {
         '已撤销本次写入 · ' +
         waiting +
         (last.kept?.length ? '。你改过的「' + last.kept.join('」「') + '」没有动' : ''),
+    }
+  if (run?.endedAt && run.state === 'succeeded' && last?.runId === run.id && last.diff)
+    return {
+      tone: 'done',
+      text:
+        clock(last.at, v.date) + (run.trigger === 'replay' ? ' 已重新汇总今日汇报' : ' 已更新全文'),
     }
   if (run?.endedAt && (run.trigger === 'replay' || run.trigger === 'rewrite')) {
     const label = run.trigger === 'replay' ? '重新汇总' : '按规则重写'

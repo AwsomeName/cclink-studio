@@ -9,10 +9,12 @@ import './hosts.css'
 export function HostDialog({
   title,
   busy = false,
+  close = () => openHostDialog(null),
   children,
   footer,
 }: {
   title: string
+  close?: () => void
   busy?: boolean
   children: ReactNode
   footer: ReactNode
@@ -20,7 +22,7 @@ export function HostDialog({
   const heading = useRef<HTMLHeadingElement>(null)
   useFloatingSurfaceRegistration(true)
   useEscapeDismiss(true, () => {
-    if (!busy) openHostDialog(null)
+    if (!busy) close()
   })
   useEffect(() => {
     const dialog = heading.current?.closest('[role="dialog"]')

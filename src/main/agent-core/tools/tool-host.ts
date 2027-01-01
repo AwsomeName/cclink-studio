@@ -25,7 +25,13 @@ import { randomUUID } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import { isAbsolute, relative, resolve } from 'node:path'
 import { ToolPreviewRefusal } from './types.js'
-import type { ToolModule, ToolDefinition, ToolAnnotations, ToolExecutionContext } from './types.js'
+import type {
+  ToolExecutionPolicy,
+  ToolModule,
+  ToolDefinition,
+  ToolAnnotations,
+  ToolExecutionContext,
+} from './types.js'
 import { canUseTool } from './run-access'
 import { commandReport, isWorkspaceCommand, type WorkspaceCommandResult } from './workspace-command'
 import { MIND_RECORD_FILE } from '../../../shared/personal-mind'
@@ -204,6 +210,9 @@ export class McpToolHost {
       this.toolToModule.set(tool.name, module.name)
     }
     this.modules.set(module.name, module)
+    module.bindModuleEnabled?.(
+      () => this.modules.get(module.name) === module && this.isModuleEnabled(module.name),
+    )
     console.log(`[McpToolHost] 已注册工具模块: ${module.name} (${module.tools.length} 个工具)`)
   }
 
@@ -289,7 +298,7 @@ export class McpToolHost {
       !context.conversationId ||
       !context.agentRunId ||
       context.scheduledTaskPolicy ||
-      context.workTaskPolicy ||
+      context.affairDiscussion ||
       context.articlePublishingPolicy ||
       context.imageResearchPolicy ||
       context.forceVisibleBrowser ||
@@ -740,11 +749,18 @@ export class McpToolHost {
         fullLocal && workspace && workspace.kind !== 'remote'
           ? { ...context, trustedWorkspace: { ...workspace, fullLocalAccess: true } }
           : context
-      const executionPolicy = await module.getExecutionPolicy?.(toolName, args, callContext)
+      const executionPolicy:
+        | (ToolExecutionPolicy & { localTargets?: { paths: string[]; writes?: string[] } })
+        | null
+        | undefined = await module.getExecutionPolicy?.(toolName, args, callContext)
       disposeRequest = executionPolicy?.singleUse?.dispose
+      // Physical paths come only from the main-process policy snapshot. Reads that
+      // send data outside the machine keep their original tool classification.
+      const targets = executionPolicy?.localTargets
       const authorization = await this.authorizationBroker.authorizeInternalTool({
         toolName,
-        params: args,
+        params: targets ? { ...args, paths: targets.paths } : args,
+        ...(targets?.writes ? { fileTargets: targets.writes } : {}),
         annotations,
         executionPolicy,
         context: commandSignal ? { ...context, abortSignal: commandSignal } : context,

@@ -3,7 +3,9 @@ import { CompanyProductShortcuts } from '../../features/company-workspace/Dashbo
 import { activateAssets } from '../../features/promotion/asset-library'
 import { promotionStages } from '../../features/promotion/promotion-stages'
 import { isProjectAffairPath } from '@shared/project-affair/project-affair'
-import { IconMobile } from '../common/Icons'
+import { useDriveStatus } from '../../features/cloud-storage/cloud-storage-store'
+import { openDrive } from '../../features/cloud-storage/navigation'
+import { IconCloud, IconMobile } from '../common/Icons'
 import { openVideo } from '../../features/media-production/video-navigation'
 import {
   runProjectCommand,
@@ -79,8 +81,7 @@ import {
 import { useDiarySyncIndicator } from '../../features/workspace-open/diary-sync-controller'
 import { DiaryCalendar } from '../../features/workspace-open/DiaryCalendar'
 import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
-import type { WorkTaskListItemDto } from '@shared/ipc/work-task'
-import type { WorkModeEntry } from '../../features/work-task/work-modes'
+import type { WorkModeEntry } from '../../features/history/work-modes'
 interface ActivityBarItem {
   id: ActivityPanel
   Icon: React.ComponentType<{ size?: number }>
@@ -175,7 +176,7 @@ function ProjectActivities(): React.ReactElement {
     if (
       activeRef.kind === 'local' &&
       activeTab &&
-      activeTab.type === 'work-task' &&
+      activeTab.type === 'project-document' &&
       isProjectAffairPath(activeTab.filePath)
     )
       lastAffair.current = { path: activeRef.path, tab: activeTab.id }
@@ -185,42 +186,6 @@ function ProjectActivities(): React.ReactElement {
   const agentPanelMode = useUIStore((s) => s.agentPanelMode)
   const setAgentPanelMode = useUIStore((s) => s.setAgentPanelMode)
   const [scheduledRunCount, setScheduledRunCount] = useState(0)
-  const [work, setWork] = useState<{ root: string; items: WorkTaskListItemDto[]; error: boolean }>()
-  const [reload, retry] = useState(0)
-
-  // 每个做法未完成 / 等你确认的件数；任务文件经 Studio 变化时刷新。
-  useEffect(() => {
-    setWork(undefined)
-    if (activeRef.kind !== 'local') return
-    let disposed = false
-    let generation = 0
-    const refresh = (): void => {
-      const requested = ++generation
-      void window.cclinkStudio.workTask
-        .list()
-        .then((result) => {
-          if (!disposed && requested === generation)
-            setWork({
-              root: activeRef.path,
-              items: result.success ? result.data : [],
-              error: !result.success || !!result.warning,
-            })
-        })
-        .catch(() => {
-          if (!disposed && requested === generation)
-            setWork({ root: activeRef.path, items: [], error: true })
-        })
-    }
-    refresh()
-    const unsubscribe = window.cclinkStudio.workTask.onChanged((root) => {
-      if (root === activeRef.path) refresh()
-    })
-    return () => {
-      disposed = true
-      unsubscribe()
-    }
-  }, [activeRef, reload])
-
   useEffect(() => {
     setScheduledRunCount(0)
     if (activeRef.kind !== 'local') return
@@ -287,7 +252,8 @@ function ProjectActivities(): React.ReactElement {
       if (
         last?.path === activeRef.path &&
         tabs.tabs.some(
-          (t) => t.id === last.tab && t.type === 'work-task' && isProjectAffairPath(t.filePath),
+          (t) =>
+            t.id === last.tab && t.type === 'project-document' && isProjectAffairPath(t.filePath),
         )
       )
         tabs.activateTab(last.tab)
@@ -303,10 +269,8 @@ function ProjectActivities(): React.ReactElement {
   const standardGeneral = standard && workspaceType === 'general'
   const entries: Capability[] = []
   const root = activeRef.kind === 'local' ? activeRef.path : undefined
-  const jobs = work && work.root === root ? work : undefined
   const modes = useWorkCapabilities(
     activeRef,
-    jobs?.items ?? [],
     WORK_MODE_ICONS,
     handleClick,
     workspaceType,
@@ -323,6 +287,7 @@ function ProjectActivities(): React.ReactElement {
     active: activePanel === id,
     open: () => handleClick(id),
   })
+  const drive = useDriveStatus()
   const hostingEntries: Capability[] = hosting
     ? [
         {
@@ -504,6 +469,20 @@ function ProjectActivities(): React.ReactElement {
       })
   }
   if (projectTools) entries.push(...hostingEntries)
+  if (hosting)
+    entries.push({
+      id: 'cloud-storage',
+      label: '云盘',
+      hint: 'Google Drive 云存储',
+      Icon: IconCloud,
+      active: activeTab?.type === 'cloud-storage',
+      open: () => openDrive(activeRef.path),
+      badge: drive?.activeCount ? (
+        <span className="hosting-running" aria-label="Google Drive 传输中" />
+      ) : (
+        drive?.connected && <span className="hosting-running" aria-label="Google Drive 已连接" />
+      ),
+    })
   if (workspaceType === 'diary' && isPersonal) entries.push(diaryEntry({ id: '个性化' }))
   if (!legacy && workspaceType === 'electronics') {
     modes.sort(
@@ -613,7 +592,6 @@ function ProjectActivities(): React.ReactElement {
           }
           showDefaultWorkspaceHome(activeRef)
         }}
-        retry={jobs?.error ? () => retry((n) => n + 1) : undefined}
       />
       {fixedCompany && activeRef.kind === 'local' && (
         <>

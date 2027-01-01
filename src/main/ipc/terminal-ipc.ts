@@ -1,3 +1,5 @@
+import { stripVTControlCharacters } from 'node:util'
+import { colabEndpoint } from '../../shared/colab-compute'
 import { workspaceRefKey } from '../../shared/workspace-ref'
 import {
   sameTerminalRuntime,
@@ -53,6 +55,8 @@ export function registerTerminalIpc(
   webContents?: WebContents,
   terminalSessionStore?: TerminalSessionStore,
   hostLaunch?: (hostId: string) => HostTerminalLaunch | Promise<HostTerminalLaunch>,
+  hostActivity?: (hostId?: string, source?: 'output') => void,
+  hostExit?: (hostId: string) => void,
 ): () => void {
   const handle = <Args extends unknown[], Result>(
     contract: IpcInvokeContract<Args, Result>,
@@ -160,6 +164,7 @@ export function registerTerminalIpc(
     const current = captureForegroundWorkspace(trustedRendererGuard, _event)
     const result = await terminalCommandOrchestrator.submitCommand(normalized, current)
     if (result.success && result.status === 'accepted') {
+      hostActivity?.(terminalSessionRegistry?.get(normalized.terminalSessionId)?.runtime.hostId)
       await terminalSessionStore?.appendCommand(
         normalized.terminalSessionId,
         normalized.command,
@@ -227,6 +232,17 @@ export function registerTerminalIpc(
       const { hostId } = input.runtime
       if (hostId && !hostLaunch) throw new Error('主机服务未就绪，无法打开远程终端')
       const host = hostId ? await hostLaunch?.(hostId) : undefined
+      if (hostId) {
+        // A host probe may outlive the Tab that requested it.
+        const session = terminalSessionRegistry.get(input.terminalSessionId)
+        if (
+          !session ||
+          session.runtime !== live.runtime ||
+          isTerminalFinalStatus(session.status) ||
+          !current(input.runtime.workspaceRef)
+        )
+          return { success: false, error: '工作空间或 Terminal 已变化，请重试' }
+      }
       const result = await terminalExecutionAdapter.start({
         sessionId: input.terminalSessionId,
         runtime: input.runtime,
@@ -298,6 +314,8 @@ export function registerTerminalIpc(
         data: input.data,
         actor: 'user',
       })
+      if (input.data)
+        hostActivity?.(terminalSessionRegistry?.get(input.terminalSessionId)?.runtime.hostId)
       return { success: true }
     } catch (error) {
       return {
@@ -383,7 +401,29 @@ export function registerTerminalIpc(
     return { success: true }
   })
 
+  // Limit activity reports per PTY without a timer or retaining any output.
+  const lastOutput = new WeakMap<TerminalRuntimeRef, number>()
   function publishExecutionEvent(event: TerminalExecutionEvent) {
+    if (event.kind === 'output' && event.data && hostActivity) {
+      const runtime = terminalSessionRegistry?.get(event.sessionId)?.runtime
+      if (runtime && colabEndpoint(runtime.hostId)) {
+        const now = performance.now()
+        const last = lastOutput.get(runtime)
+        if (
+          (last === undefined || now - last >= 1000) &&
+          /[^\s\p{Cc}]/u.test(stripVTControlCharacters(event.data))
+        ) {
+          lastOutput.set(runtime, now)
+          hostActivity(runtime.hostId, 'output')
+        }
+      }
+    } else if (event.kind === 'started' || event.kind === 'exit' || event.kind === 'error') {
+      const hostId = terminalSessionRegistry?.get(event.sessionId)?.runtime?.hostId
+      if (hostId) {
+        if (event.kind === 'started') hostActivity?.(hostId)
+        else hostExit?.(hostId)
+      }
+    }
     const synced = syncTerminalExecutionEvent(
       event,
       terminalSessionRegistry,

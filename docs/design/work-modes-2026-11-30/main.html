@@ -54,7 +54,7 @@
 .ovl{position:absolute;background:rgba(30,31,34,.88);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:12px}
 </style>
 </head>
-<body>
+<body><aside style="position:fixed;bottom:0;right:0;z-index:2147483647;background:#422;color:#fff;padding:4px 8px;font:12px sans-serif;pointer-events:none">已退役 · 本稿中的旧任务流程仅作历史参考，现行文件能力见 ADR 0110。</aside>
 <div class="app" id="app"></div>
 <script>
 const s = new URLSearchParams(location.search).get('screen') || 'part'

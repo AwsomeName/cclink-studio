@@ -145,7 +145,7 @@ export abstract class AcpChatBackend implements IAgentBackend {
       (ordinaryAgentChat(o.conversationId) ||
         (o.verifiedBotWorker && workerId.safeParse(o.conversationId).success)) &&
       o.runId &&
-      !o.workTaskPolicy &&
+      !o.affairDiscussion &&
       !o.scheduledTaskPolicy &&
       !o.imageResearchPolicy &&
       !o.articlePublishingPolicy &&

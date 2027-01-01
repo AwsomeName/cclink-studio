@@ -12,6 +12,7 @@ export type Manuscript = {
   path: string
   time: number
   hidden?: boolean
+  detached?: boolean
   changes?: { message: string; path: string }[]
 }
 const key = (root: string) =>
@@ -74,7 +75,7 @@ export async function rememberManuscript(root: string, path: string, replace?: s
   )
   if (key(root) !== owner) throw Error('工作空间已切换')
   const list = documentList(root)
-  const existing = list.find((r) => r.path === path)
+  const existing = list.find((r) => !r.detached && r.path === path)
   if (replace && (!list.some((r) => r.id === replace) || (existing && existing.id !== replace)))
     throw Error('该文稿已有其他会话，或原会话已变化')
   const changes = list.find((r) => r.id === (replace ?? existing?.id))?.changes
@@ -90,14 +91,22 @@ export function hideManuscript(root: string, id: string) {
 }
 export function moveManuscripts(root: string, from: string, to: string) {
   const rows = documentList(root)
-  const moved = rows.filter((r) => r.path === from || r.path.startsWith(from + '/'))
+  const moved = rows.filter(
+    (r) => !r.detached && (r.path === from || r.path.startsWith(from + '/')),
+  )
   if (!moved.length) return
-  const next = moved
-    .map((r) => ({ ...r, path: to + r.path.slice(from.length) }))
-    .filter((r) => valid(root, r.path))
+  const movedIds = new Set(moved.map((r) => r.id))
+  const next = moved.map((r) => {
+    const path = to + r.path.slice(from.length)
+    return valid(root, path) ? { ...r, path } : { ...r, detached: true }
+  })
+  // An externally removed destination can still own a conversation. Keep it
+  // available for explicit reassignment without attaching it to the new file.
+  const targets = new Set(next.filter((r) => !r.detached).map((r) => r.path))
+  const retained = rows.filter((r) => !movedIds.has(r.id))
   save(root, [
     ...next,
-    ...rows.filter((r) => !next.some((n) => n.id === r.id || n.path === r.path)),
+    ...retained.map((r) => (targets.has(r.path) ? { ...r, detached: true } : r)),
   ])
 }
 
@@ -110,7 +119,7 @@ export function noteWritingChange(
 ) {
   if (!before || !after || before === after) return
   const rows = documentList(root)
-  const current = rows.find((r) => r.id === row.id && r.path === row.path)
+  const current = rows.find((r) => !r.detached && r.id === row.id && r.path === row.path)
   if (!current) return
   const changes = [
     { message, path: row.path.slice(root.length + 1) },

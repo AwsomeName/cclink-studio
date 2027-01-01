@@ -25,6 +25,7 @@ export const scheduledSearchReport = z
     succeeded: providers,
     reason: z
       .enum([
+        'cooldown',
         'off',
         'changed',
         'unavailable',
@@ -40,6 +41,7 @@ export const scheduledSearchReport = z
   .strict()
 export type ScheduledSearchReport = z.infer<typeof scheduledSearchReport>
 export const searchReasons = {
+  cooldown: '所选搜索服务冷却中',
   off: '未允许联网搜索',
   changed: '任务内容已变化，请核对后重新授权',
   unavailable: '联网搜索暂不可用',
@@ -65,13 +67,23 @@ export function scheduledSearchSummary(status?: WebSearchStatus): {
   const visible = enabledSearchProviders(policy, rows)
   const plan = planSearch(policy, rows)
   if (!plan.providers.length)
-    return { visible: [], reason: policy.strategy === 'single' ? 'single' : 'disabled' }
+    return {
+      visible: [],
+      reason: plan.cooling.length
+        ? 'cooldown'
+        : policy.strategy === 'single'
+          ? 'single'
+          : 'disabled',
+    }
   const separator = policy.strategy === 'priority' ? ' → ' : '、'
   return {
     visible,
     summary:
       SEARCH_STRATEGIES[policy.strategy] +
       ' · ' +
-      plan.providers.map((id) => SEARCH_NAMES[id]).join(separator),
+      plan.providers.map((id) => SEARCH_NAMES[id]).join(separator) +
+      (plan.cooling.length
+        ? ' · 冷却跳过 ' + plan.cooling.map((r) => SEARCH_NAMES[r.id]).join('、')
+        : ''),
   }
 }

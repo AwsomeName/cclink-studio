@@ -7,6 +7,7 @@ import {
 export class WebSearchError extends Error {
   constructor(
     readonly code:
+      | 'COOLDOWN'
       | 'DISABLED'
       | 'MISSING_KEY'
       | 'LIMIT_REACHED'
@@ -16,9 +17,45 @@ export class WebSearchError extends Error {
       | 'CANCELLED',
     message: string,
     readonly status?: number,
+    readonly retryAfterMs?: number,
+    readonly routeUnavailable = code === 'COOLDOWN' || [401, 402, 403, 429].includes(status ?? 0),
   ) {
     super(message)
   }
+}
+
+export function retryAfterMs(value: string | null, now: number) {
+  if (!value?.trim()) return undefined
+  const raw = value.trim()
+  let ms: number
+  if (/^\d+$/.test(raw)) ms = Number(raw) * 1000
+  else {
+    // Date.parse alone accepts arbitrary prefixes, local dates and overflowing days.
+    const date = new Date(raw.endsWith('GMT') ? raw : raw + ' GMT')
+    if (!Number.isFinite(date.getTime())) return undefined
+    const utc = date.toUTCString()
+    const day = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][
+      date.getUTCDay()
+    ]
+    const rfc850 = day + ', ' + utc.slice(5, 11).replace(' ', '-') + '-' + utc.slice(14)
+    const asctime =
+      utc.slice(0, 3) +
+      ' ' +
+      utc.slice(8, 11) +
+      ' ' +
+      String(date.getUTCDate()).padStart(2) +
+      ' ' +
+      utc.slice(17, 25) +
+      ' ' +
+      utc.slice(12, 16)
+    if (raw === asctime || raw === utc || raw === rfc850) ms = date.getTime() - now
+    else return undefined
+  }
+  return Math.min(86400000, Math.max(1000, ms))
+}
+
+export function canTryNext(error: unknown): error is WebSearchError {
+  return error instanceof WebSearchError && ['UPSTREAM', 'TIMEOUT', 'COOLDOWN'].includes(error.code)
 }
 
 type Query = { query: string; count: number; needContent: boolean }
@@ -236,6 +273,7 @@ export async function callProvider(
   key: string,
   input: Payload,
   signal?: AbortSignal,
+  now: () => number = Date.now,
 ) {
   const name = SEARCH_NAMES[id]
   const { url, headers, body } = request(id, key, input)
@@ -249,6 +287,7 @@ export async function callProvider(
       body,
       signal: abort,
     })
+    if (signal?.aborted) throw new WebSearchError('CANCELLED', '已取消')
     if (!res.ok) {
       const reason: Record<number, string> = {
         401: 'Key 无效或已失效',
@@ -261,10 +300,12 @@ export async function callProvider(
         'UPSTREAM',
         name + ' ' + (reason[res.status] ?? '请求失败') + '（HTTP ' + res.status + '）',
         res.status,
+        retryAfterMs(res.headers.get('retry-after'), now()),
       )
     }
     // Do not pass upstream errors or echoed credentials to a caller.
     const text = await boundedBody(res)
+    if (signal?.aborted) throw new WebSearchError('CANCELLED', '已取消')
     const parsed = parseBody(id, key ? text.replaceAll(key, '[redacted]') : text)
     const credits = id === 'tavily' ? obj(parsed.usage).credits : undefined
     return {

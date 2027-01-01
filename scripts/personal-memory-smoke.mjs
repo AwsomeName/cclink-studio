@@ -424,13 +424,16 @@ esac
   // AI Search-only account. The mock sees every Cloudflare request in this disposable profile.
   await session.app.evaluate(() => {
     const original = globalThis.fetch
+    let knowledgeInstance
     globalThis.fetch = async (url, init) => {
       if (!String(url).startsWith('https://api.cloudflare.com/')) return original(url, init)
       const path = new URL(url).pathname
       if (!path.includes('/ai-search/')) return new Response(null, { status: 403 })
       const ok = (result) => Response.json({ success: true, result })
       if (path.endsWith('/instances'))
-        return ok(init.method === 'POST' ? JSON.parse(init.body) : [])
+        return ok(init.method === 'POST' ? (knowledgeInstance = JSON.parse(init.body)) : [])
+      if (knowledgeInstance && path.endsWith('/' + knowledgeInstance.id))
+        return ok(knowledgeInstance)
       if (path.endsWith('/items') && init.method === 'POST')
         return ok({ id: 'fixture-item', key: init.body.get('file').name, status: 'completed' })
       if (path.endsWith('/items/fixture-item') && init.method === 'DELETE') {

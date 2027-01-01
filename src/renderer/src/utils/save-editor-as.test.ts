@@ -326,7 +326,7 @@ it('promotes an external work document to the project view on Save As', async ()
   expect(await saveEditorAs({ tabId: 'a', filePath: path })).toBe(true)
   expect(tab('a')).toMatchObject({
     filePath: dest,
-    type: 'work-task',
+    type: 'project-document',
     icon: '◎',
     localExternal: undefined,
   })
@@ -373,7 +373,7 @@ it('reuses an already open work task across NFC spellings and retains edits made
   const dest = '/p/é.work.md'
   const task = {
     ...editorTab('existing', dest.normalize('NFD')),
-    type: 'work-task' as const,
+    type: 'project-document' as const,
     workspaceRef: { kind: 'local' as const, path: '/p' },
   }
   const source = { ...editorTab('a', path), localExternal: true as const }

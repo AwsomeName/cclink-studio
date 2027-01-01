@@ -844,3 +844,16 @@
     transition: none;
   }
 }
+
+.ws-usage-switch {
+  margin: 16px 0 6px;
+}
+.web-search-usage .ws-usage-switch button[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.web-search-usage .ws-paid {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  background: color-mix(in srgb, var(--status-warning, #cca700) 10%, transparent);
+}

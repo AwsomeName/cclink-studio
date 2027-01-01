@@ -84,58 +84,25 @@ it('undoes one write line by line around later edits', () => {
   )
 })
 
-it('normalizes model decorations and escapes ordinary progress safely in the table', async () => {
-  const { synthesis } = await import('./rollup-synthesis')
-  const request = synthesis('进展带日期', base, [], {
-    projectId: 'app',
-    reportDate: block.reportDate,
-    images: [],
-    body: '汇报',
-    file: { path: 'reports/app/d.md', blob: 'v1', read: async () => Buffer.alloc(0) },
-  })
-  const encode = (text: string) => JSON.stringify({ entries: [{ target: item.key, text }] })
-  expect(request.prompt).toContain('优先于规则文件中的格式描述')
-  const raw = encode(
-    '2026-12-30：冷启动 <100ms | 修复 List<String> 解析，接口 https://a.b 上线，完成 report/foo 分支推送 [文档](http://a.b) <script>（report/app）',
-  )
-  expect(request.validate(raw)).toBe(true)
-  const result = mergeBlocks(base, request.parse(raw).blocks, [], block.reportDate).consumed[0]
-    .inserted
-  expect(result).toBe(
-    '2026-12-30：冷启动 <100ms \\| 修复 List\\<String> 解析，接口 ［链接］ 上线，完成 foo 分支推送 文档 \\<script>（report/app）',
-  )
-  for (const invalid of [
-    '{',
-    '{}',
-    encode('2026-12-30：'),
-    encode('password=DoNotSend123456'),
-    encode('https://user:password@a.b'),
-  ])
-    expect(() => request.parse(invalid)).toThrow()
-})
-
-it('keeps next steps without plan columns and only adopts suggestions on the original paragraph', async () => {
+it('still supports pending plans created before full-document synthesis', async () => {
   const doc =
     '# 进度\n总体判断：等待\n## Studio\n### 开发计划\n- 旧计划\n\n### 进展\n|事项|进展记录|\n|---|---|\n|语音|—|'
-  const { synthesis } = await import('./rollup-synthesis')
-  const req = synthesis('请更新判断和开发计划', doc, [], {
-    projectId: 'app',
-    reportDate: block.reportDate,
-    images: [],
-    body: '试用后扩大范围',
-    file: { path: 'x', blob: 'v1', read: async () => Buffer.alloc(0) },
-  })
-  const { sections, items } = JSON.parse(req.prompt.split('\n').at(-1)!)
-  expect(sections.map((s: { title: string }) => s.title)).toEqual(['总体判断', '开发计划'])
-  const { blocks } = req.parse(
-    JSON.stringify({
-      entries: [{ target: items[0].key, text: '开始试用', plan: '扩大范围' }],
-      suggestions: [
-        { key: sections[0].key, text: '总体判断：可以试用' },
-        { key: sections[1].key, text: '- 试用后扩大范围' },
-      ],
-    }),
-  )
+  const { adviceSections } = await import('./rollup-sections')
+  const sections = adviceSections(doc)
+  const blocks: InsertBlock[] = [
+    {
+      ...block,
+      target: { kind: 'item', key: catalog(doc).find((i) => i.table)!.key },
+      text: '开始试用',
+      plan: '扩大范围',
+      suggestions: sections.map(({ key, digest, title }, i) => ({
+        key,
+        digest,
+        title,
+        text: i ? '- 试用后扩大范围' : '总体判断：可以试用',
+      })),
+    },
+  ]
   const first = mergeBlocks(doc, blocks, [], block.reportDate)
   expect(first.text).toContain('开始试用。下一步：扩大范围（report/app）')
   expect(first.text).toContain('- 旧计划')

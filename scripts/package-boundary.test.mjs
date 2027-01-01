@@ -311,13 +311,9 @@ test('development checks use isolated view drivers without debugging endpoints',
     'smoke:agent-reply-image',
     'smoke:cad-script-real',
     'smoke:part-tab-real',
-    'smoke:work-task-real',
-    'smoke:work-task-board-real',
     'smoke:scheduled-task-archive-real',
     'smoke:browser-host-slot',
-    'smoke:work-task-part-real',
     'smoke:video-project-folder',
-    'smoke:work-task-video-real',
     'smoke:altium-preview',
     'smoke:xlsx-preview',
     'smoke:media-production',
@@ -330,6 +326,19 @@ test('development checks use isolated view drivers without debugging endpoints',
   ]
   const portDriver =
     /DevToolsActivePort|DevTools listening|\bconnectOverCDP\b|\/json\/version|remote-debugging-(port|pipe)|waitForCdpPort|runRestart|scripts\/(?:dev|restart)\.sh/
+  for (const name of [
+    'file-capabilities',
+    'board-capability',
+    'design-capability',
+    'project-affair-compat',
+  ]) {
+    const [, file] = assertNodeCommand(packageJson.scripts['smoke:' + name])
+    const script = source(file)
+    assert.doesNotMatch(script, portDriver, name)
+    assert.match(script, /makeHome\(root,/, name)
+    assert.match(script, /finally \{/, name)
+    assert.match(script, /await s\.launch\(/, name)
+  }
   for (const name of commands) {
     const [, file] = assertNodeCommand(packageJson.scripts[name])
     const script = source(file)

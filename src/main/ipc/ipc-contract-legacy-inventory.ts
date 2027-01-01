@@ -1,3 +1,6 @@
+import { cloudStorageIpc } from '../../shared/ipc/cloud-storage'
+import { modalIpc } from '../../shared/ipc/modal-compute'
+import { colabIpc } from '../../shared/ipc/colab-compute'
 import { localBackendsIpc } from '../../shared/ipc/local-backends'
 import { voiceBarIpc } from '../../shared/voice-bar'
 import { botSupervisorIpc } from '../../shared/ipc/bot-supervisor'
@@ -19,7 +22,7 @@ import { personalAppIpc } from '../../shared/ipc/personal-app'
 import { personalizationIpc } from '../../shared/ipc/personalization'
 import { customCapabilityIpc } from '../../shared/ipc/custom-capability'
 import { projectAffairIpc } from '../../shared/ipc/project-affair'
-import { workTaskIpc } from '../../shared/ipc/work-task'
+import { historyIpc } from '../../shared/ipc/history'
 import { localTtsIpc } from '../../shared/local-tts'
 import { voiceInputIpc } from '../../shared/voice-input'
 import { articlePublishingIpc } from '../../shared/article-publishing/article-publishing'
@@ -132,6 +135,31 @@ export const ipcInvokeContractInventory: readonly IpcInvokeContractInventory[] =
     definitions: promotionTopicsIpc,
     handlerFiles: ['src/main/promotion/topic-ipc.ts', 'src/main/promotion/remote-ipc.ts'],
     preloadFiles: ['src/preload/index.ts'],
+  }),
+  ...expandInvokeGroup({
+    owner: 'ModalCompute',
+    definitionFile: 'src/shared/ipc/modal-compute.ts',
+    definitionName: 'modalIpc',
+    definitions: modalIpc,
+    handlerFiles: ['src/main/modal-compute/runtime.ts'],
+    preloadFiles: ['src/preload/modal-api.ts'],
+  }),
+  ...expandInvokeGroup({
+    owner: 'CloudStorage',
+    definitionFile: 'src/shared/ipc/cloud-storage.ts',
+    definitionName: 'cloudStorageIpc',
+    definitions: cloudStorageIpc,
+    handlerFiles: ['src/main/cloud-storage/cloud-storage-ipc.ts'],
+    preloadFiles: ['src/preload/cloud-storage-api.ts'],
+  }),
+
+  ...expandInvokeGroup({
+    owner: 'ColabCompute',
+    definitionFile: 'src/shared/ipc/colab-compute.ts',
+    definitionName: 'colabIpc',
+    definitions: colabIpc,
+    handlerFiles: ['src/main/colab-compute/runtime.ts'],
+    preloadFiles: ['src/preload/colab-api.ts'],
   }),
   ...expandInvokeGroup({
     owner: 'Hosts',
@@ -517,12 +545,12 @@ export const ipcInvokeContractInventory: readonly IpcInvokeContractInventory[] =
     preloadFiles: ['src/preload/custom-capability-api.ts'],
   }),
   ...expandInvokeGroup({
-    owner: 'WorkTask',
-    definitionFile: 'src/shared/ipc/work-task.ts',
-    definitionName: 'workTaskIpc',
-    definitions: workTaskIpc,
-    handlerFiles: ['src/main/work-task/work-task-ipc.ts'],
-    preloadFiles: ['src/preload/work-task-api.ts'],
+    owner: 'History',
+    definitionFile: 'src/shared/ipc/history.ts',
+    definitionName: 'historyIpc',
+    definitions: historyIpc,
+    handlerFiles: ['src/main/history/history-ipc.ts'],
+    preloadFiles: ['src/preload/history-api.ts'],
   }),
 
   ...expandInvokeGroup({

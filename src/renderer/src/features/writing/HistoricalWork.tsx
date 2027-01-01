@@ -1,7 +1,9 @@
+import { MigrateDesign } from '../cad/product-design/DesignView'
+import { openDirectory } from '../agent-conversations/directory-capability'
 import { useEffect, useState } from 'react'
 import { create } from 'zustand'
-import type { WorkTaskDocument } from '@shared/work-task/work-task-file'
-import { WORK_TASK_STATUS_LABEL } from '@shared/work-task/work-task-file'
+import type { HistoryDocument } from '@shared/history/history-file'
+import { HISTORY_STATUS_LABEL } from '@shared/history/history-file'
 import { useTabStore } from '../../stores/tab-store'
 import { useAgentStore } from '../../stores/agent-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
@@ -52,13 +54,15 @@ registerAgentPanelSurface({
 export function HistoricalWork({
   path,
   raw,
+  hash,
   document,
   affair,
   issue,
 }: {
   path: string
+  hash: string
   raw: string
-  document: WorkTaskDocument | null
+  document: HistoryDocument | null
   affair: WebAffair | null
   issue?: string | null
 }) {
@@ -78,7 +82,7 @@ export function HistoricalWork({
     useTabStore.getState().getActiveTab()?.filePath === path &&
     useWorkspaceStore.getState().activeWorkspaceRef === ref
   const original = async () => {
-    const result = await window.cclinkStudio.workTask.getSession({ path })
+    const result = await window.cclinkStudio.historyFiles.getSession({ path })
     if (!current()) return
     if (!result.success) throw Error(result.error)
     const chat = result.data && useAgentStore.getState().conversations[result.data]
@@ -97,9 +101,9 @@ export function HistoricalWork({
     if (current()) await openVideo(ref.path, { id, title: props!.title })
   }
   return (
-    <div className="work-task-view">
+    <div className="history-view">
       <div className="history-bar">
-        历史工作 · {props ? WORK_TASK_STATUS_LABEL[props.status] : '格式有误'}
+        历史工作 · {props ? HISTORY_STATUS_LABEL[props.status] : '格式有误'}
         {props && <button onClick={() => void original().catch(writingError)}>打开原会话</button>}
         {!!targets.length && props?.mode === 'writing' && (
           <button
@@ -108,6 +112,33 @@ export function HistoricalWork({
             用写作能力继续
           </button>
         )}
+        {props?.mode === 'board-check' &&
+          props.resources
+            .filter((r) => r.access === 'read')
+            .map((r) => (
+              <button
+                key={r.path}
+                title={r.path}
+                onClick={() =>
+                  void (async () => {
+                    const path = ref.path + '/' + r.path
+                    const stat = await window.cclinkStudio.fs.stat(path)
+                    if (current())
+                      openDirectory(
+                        ref.path,
+                        stat.type === 'directory' ? path : path.slice(0, path.lastIndexOf('/')),
+                        'production-board',
+                        document?.goal,
+                      )
+                  })().catch(writingError)
+                }
+              >
+                用硬件生产继续
+                {props.resources.filter((t) => t.access === 'read').length > 1
+                  ? ' · ' + r.path
+                  : ''}
+              </button>
+            ))}
         {props?.mode === 'ai-video' && (
           <button onClick={() => void video().catch(writingError)}>打开视频工程</button>
         )}
@@ -131,6 +162,9 @@ export function HistoricalWork({
           </div>
         )}
       </div>
+      {props?.mode === 'part-edit' && !source && (
+        <MigrateDesign key={hash} root={ref.path} path={path} hash={hash} />
+      )}
       <div className="history-source">
         {source || !document ? (
           <pre style={{ whiteSpace: 'pre-wrap' }}>{raw}</pre>

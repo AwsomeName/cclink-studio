@@ -17,7 +17,7 @@ import {
   type SpeakerFit,
 } from '@shared/cad/speaker-fit'
 import { useAgentStore, useTabStore, useWorkspaceStore } from '../../../stores'
-import { showWorkTaskConversation } from '../../task-tabs/task-actions'
+import { designConversation } from './design-navigation'
 import { editMessageBody } from '@shared/message-parts'
 import { base64ToArrayBuffer } from '../../../components/workbench/three-stage'
 import {
@@ -137,7 +137,7 @@ export function useSpeakerFit(input: {
   picked: Point | null
   disabled: boolean
 }) {
-  const { taskPath: path, title, hash: expectedHash, records, picked, disabled } = input
+  const { taskPath: path, hash: expectedHash, records, picked, disabled } = input
   const trials = useMemo(() => trialFits(records), [records])
   const history = useMemo(() => benchHistory(records), [records])
   const latest = trials[0]
@@ -408,7 +408,7 @@ export function useSpeakerFit(input: {
         setConfirmed(false)
       }
       if (v.kind === 'trial') {
-        setMessage('已写入本次工作记录')
+        setMessage('已写入本次试装记录')
         setNote('')
       }
     } catch (e) {
@@ -424,7 +424,7 @@ export function useSpeakerFit(input: {
   const agent = async (read: boolean, analysis = false, cableOnly = false, benchSummary = '') => {
     setError('')
     try {
-      const id = await showWorkTaskConversation(path, title, { create: true })
+      const id = designConversation(path)
       if (!id) throw Error('无法打开会话')
       const store = useAgentStore.getState()
       const convo = store.conversations[id]

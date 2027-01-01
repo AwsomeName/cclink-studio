@@ -9,7 +9,7 @@ import { isOwnerConversationId } from '../../../shared/legacy-owner'
 export function isScopedRun(c: ToolExecutionContext) {
   return !!(
     c.scheduledTaskPolicy ||
-    c.workTaskPolicy ||
+    c.affairDiscussion ||
     c.articlePublishingPolicy ||
     c.imageResearchPolicy ||
     c.webSearchSource ||
@@ -57,6 +57,19 @@ export function isInteractiveRun(c?: ToolExecutionContext) {
 /** Interactive tools that only work inside a host-bound local project, in any permission mode. */
 export function isLocalProjectRun(c?: ToolExecutionContext) {
   return c?.trustedWorkspace?.kind === 'local' && isInteractiveRun(c)
+}
+
+// Colab writes use the broker in all three modes. directTools would hide them outside full.
+export function colabWorkspace(c?: ToolExecutionContext) {
+  if (
+    c?.trustedWorkspace?.kind === 'local' &&
+    c.agentRunId &&
+    c.conversationId &&
+    !c.abortSignal?.aborted &&
+    !c.sessionEndSignal?.aborted
+  )
+    return c.trustedWorkspace
+  return undefined
 }
 
 // These operations previously had only a user-facing entry. Other modes retain

@@ -96,7 +96,7 @@ describe('preload API surface', () => {
     const api = exposeInMainWorld.mock.calls[0][1]
     expect(Object.keys(api).filter((k) => k.startsWith('owner'))).toEqual([])
     expect(api.projectAffair.listProjectAffairs).toBeTypeOf('function')
-    expect(api.workTask.listProjectAffairs).toBeUndefined()
+    expect(api.historyFiles.listProjectAffairs).toBeUndefined()
     expect(api.projectAffair.migrateProjectAffair).toBeUndefined()
     expect(api.botSupervisor.snapshot).toBeTypeOf('function')
   })

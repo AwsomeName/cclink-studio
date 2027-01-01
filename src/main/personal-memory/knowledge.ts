@@ -6,12 +6,23 @@ import { deployment, type Note } from '../../shared/personal-memory'
 const item = z.object({
   id: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/),
   key: z.string(),
+  warnings: z.array(z.unknown()).nullish(),
   source_id: z.literal('builtin').nullish(),
   status: z
     .enum(['queued', 'running', 'completed', 'error', 'outdated', 'skipped'])
     .default('queued'),
 })
+const endpoint = z.object({
+  public_endpoint_params: z.object({ enabled: z.literal(false) }).nullish(),
+  public_endpoint: z.union([z.literal(false), z.object({ enabled: z.literal(false) })]).nullish(),
+  public_endpoint_enabled: z.literal(false).nullish(),
+})
+function assertPrivate(value: unknown) {
+  if (!endpoint.safeParse(value).success)
+    throw new CloudError('public', '请关闭知识库公开端点，已停止上传，仍可撤回')
+}
 const config = {
+  public_endpoint_params: { enabled: false },
   cache: false,
   rewrite_query: false,
   reranking: false,
@@ -56,32 +67,31 @@ export class KnowledgeClient {
     const body = { id: this.instance, ...config }
     const id = z.object({ id: z.literal(this.instance) })
     try {
-      await this.call('', id, body)
+      assertPrivate(await this.call('', id.passthrough(), body))
     } catch (e) {
       if (!(e instanceof CloudError && e.code === 'http-400' && e.codes.includes(7022))) throw e
       const match = await this.call(
         '/' + this.instance,
-        id.extend({
-          cache: z.literal(false),
-          rewrite_query: z.literal(false),
-          reranking: z.literal(false),
-          index_method: z.object({ vector: z.literal(true), keyword: z.literal(true) }),
-          indexing_options: z.object({
-            keyword_tokenizer: z.literal('trigram'),
-            file_summary: z.literal(false),
-            use_ocr: z.literal(false),
-          }),
-          custom_metadata: z
-            .array(z.object({ field_name: z.string(), data_type: z.literal('text') }))
-            .length(2),
-          source: z.null().optional(),
-          type: z.enum(['builtin', 'managed']).nullish(),
-          public_endpoint: z
-            .union([z.literal(false), z.object({ enabled: z.literal(false) })])
-            .nullish(),
-          public_endpoint_enabled: z.literal(false).nullish(),
-        }),
+        id
+          .extend({
+            cache: z.literal(false),
+            rewrite_query: z.literal(false),
+            reranking: z.literal(false),
+            index_method: z.object({ vector: z.literal(true), keyword: z.literal(true) }),
+            indexing_options: z.object({
+              keyword_tokenizer: z.literal('trigram'),
+              file_summary: z.literal(false),
+              use_ocr: z.literal(false),
+            }),
+            custom_metadata: z
+              .array(z.object({ field_name: z.string(), data_type: z.literal('text') }))
+              .length(2),
+            source: z.null().optional(),
+            type: z.enum(['builtin', 'managed']).nullish(),
+          })
+          .passthrough(),
       )
+      assertPrivate(match)
       if (
         !config.custom_metadata.every((x) =>
           match.custom_metadata.some((y) => x.field_name === y.field_name),
@@ -89,6 +99,14 @@ export class KnowledgeClient {
       )
         throw new CloudError('config', '同名知识库配置不一致，已停止')
     }
+  }
+  private async verifyPrivate() {
+    assertPrivate(
+      await this.call(
+        '/' + this.instance,
+        z.object({ id: z.literal(this.instance) }).passthrough(),
+      ),
+    )
   }
   private get items() {
     return '/' + this.instance + '/items'
@@ -101,7 +119,9 @@ export class KnowledgeClient {
     if (rows.length && rows[0].key !== key) throw new CloudError('item', '知识库文件名不匹配')
     return rows[0]
   }
-  async upload(e: Note) {
+  async upload(e: Note, current: () => Promise<boolean>) {
+    await this.verifyPrivate()
+    if (!(await current())) return
     const key = knowledgeKey(e)
     const body = new FormData()
     body.append(
@@ -145,7 +165,7 @@ export class KnowledgeClient {
   async search(query: string, workspace: string, agent: string, signal?: AbortSignal) {
     const result = await this.call(
       '/' + this.instance + '/search',
-      z.object({ chunks: z.array(z.object({ item: z.object({ key: z.string() }) })) }),
+      z.object({ chunks: z.array(z.unknown()) }),
       {
         query,
         ai_search_options: {
@@ -165,6 +185,10 @@ export class KnowledgeClient {
       },
       { signal, timeoutMs: 3000 },
     )
-    return result.chunks.map((c) => c.item.key)
+    const chunk = z.object({ item: z.object({ key: z.string().min(1) }) })
+    return result.chunks.flatMap((c) => {
+      const parsed = chunk.safeParse(c)
+      return parsed.success ? [parsed.data.item.key] : []
+    })
   }
 }

@@ -45,6 +45,13 @@ export class CredentialService {
   private message: string | undefined
   private legacyEncryptedFiles: string[] = []
   private loaded = false
+  private readonly listeners = new Set<(ids: string[] | null) => void>()
+  onMutation(listener: (ids: string[] | null) => void) {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
   private pendingMutation: Promise<void> = Promise.resolve()
   // null covers changes to the whole store, including a reload of identical bytes.
   private readonly mutations = new Map<string | null, { revision: number; pending: number }>()
@@ -298,6 +305,13 @@ export class CredentialService {
       await this.enqueueMutation(operation)
     } finally {
       for (const state of states) state.pending--
+      for (const listener of this.listeners) {
+        try {
+          listener(this.state === 'conflict' || id === null ? null : Array.isArray(id) ? id : [id])
+        } catch {
+          /* Consumers cannot fail a committed mutation. */
+        }
+      }
     }
   }
 
@@ -320,6 +334,7 @@ function cloneRecords(
 }
 
 function consumersFor(id: string, connection?: string): string[] {
+  if (id.startsWith('extension:google-drive:')) return ['Google Drive 云存储']
   if (id.startsWith(linkPrefix)) {
     try {
       const item = storedConnection.parse(JSON.parse(connection ?? 'null'))

@@ -22,6 +22,7 @@ import { revealCurrentWorkspaceWorkbench } from '../../stores/app-page-store'
 import { openWorkspaceRef } from '../workspace-open/workspace-open-controller'
 import { findLocalTab, localFileDraft } from './local-file-draft'
 import { workspaceRefKey } from '@shared/workspace-ref'
+import { isWorkspaceFile } from '@shared/tab-workspace'
 
 import { folderTitle, revealTabScope, useTabStore } from '../../stores/tab-store'
 
@@ -45,6 +46,11 @@ function fileName(path: string) {
 
 function reportError(error: unknown) {
   useToastStore.getState().show(error instanceof Error ? error.message : String(error), 'error')
+}
+
+function checkFileIdentity(before: LocalFileInfo, after: LocalFileInfo) {
+  if (after.path !== before.path || after.workspacePath !== before.workspacePath)
+    throw Error('文件或所属项目已变化，请重新打开')
 }
 
 type RestoreHtmlView = 'editor' | 'browser'
@@ -150,7 +156,7 @@ export async function openLocalFile(
     current?: () => boolean
     restoreHtmlView?: RestoreHtmlView
     switchToMatchedWorkspace?: boolean
-    workspaceOnly?: boolean
+    workspaceOnly?: boolean | 'include-linked-directories'
     retryTabId?: string
   } = {},
 ): Promise<string | undefined> {
@@ -160,9 +166,18 @@ export async function openLocalFile(
   const failures: OpenFailure[] = []
   const previous = target.ref
   const current = previous.kind === 'local' ? previous.path : null
-  const checkScope = (info: LocalFileInfo) => {
-    if (workspaceOnly && !isCurrentProjectFile(info.path, current, info.workspacePath))
-      throw Error('文件不在会话所属工作空间内')
+  const checkScope = (requested: string, info: LocalFileInfo) => {
+    if (!workspaceOnly || isCurrentProjectFile(info.path, current, info.workspacePath)) return
+    // FileService only follows an external directory to an ordinary file. Keep its actual
+    // ownership and external-save rules, and still reject direct paths to other projects.
+    if (
+      workspaceOnly === 'include-linked-directories' &&
+      current &&
+      isWorkspaceFile(requested, current) &&
+      !isWorkspaceFile(info.path, current)
+    )
+      return
+    throw Error('文件不在会话所属工作空间内')
   }
   const unchecked = new Set<LocalFileInfo>()
   // Only an explicit HTML restore requires the exact view. Finder still prefers a preview.
@@ -174,11 +189,13 @@ export async function openLocalFile(
   const checkExisting = useTabStore.getState().tabs.some((tab) => tab.filePath && !tab.remoteFile)
   for (const path of paths) {
     try {
+      let identity: LocalFileInfo | undefined
       // Resolve identities before switching. Only sample new files in the destination.
       if (checkExisting || switchToMatchedWorkspace || workspaceOnly) {
         const info = await window.cclinkStudio.fs.resolveLocalFile(path, 'identity')
         if (!isWorkspaceTargetCurrent(target)) return
-        checkScope(info)
+        checkScope(path, info)
+        if (workspaceOnly === 'include-linked-directories') identity = info
         const existing = lookupTab(workspaceRefKey(previous), info.path)
         const switches =
           switchToMatchedWorkspace && info.workspacePath && info.workspacePath !== current
@@ -187,14 +204,16 @@ export async function openLocalFile(
             ? await window.cclinkStudio.fs.resolveLocalFile(path, 'availability')
             : info
           if (!isWorkspaceTargetCurrent(target)) return
-          checkScope(verified)
+          if (identity) checkFileIdentity(identity, verified)
+          checkScope(path, verified)
           files.set(verified.path.normalize('NFC'), verified)
           unchecked.add(verified)
           continue
         }
       }
       const info = await window.cclinkStudio.fs.resolveLocalFile(path)
-      checkScope(info)
+      if (identity) checkFileIdentity(identity, info)
+      checkScope(path, info)
       files.set(info.path.normalize('NFC'), info)
     } catch (error) {
       failures.push({ path, error })
@@ -221,8 +240,7 @@ export async function openLocalFile(
       if ((!existing || existing.localOpenError) && unchecked.has(info)) {
         try {
           checked = await window.cclinkStudio.fs.resolveLocalFile(path)
-          if (checked.path !== path || checked.workspacePath !== info.workspacePath)
-            throw Error('文件或所属项目已变化，请重新打开')
+          checkFileIdentity(info, checked)
         } catch (error) {
           if (!isWorkspaceTargetCurrent(destination)) return
           failures.push({ path, error })
@@ -251,7 +269,7 @@ export async function openLocalFile(
         // Preserve the editor (including HTML source), its identity and any pending changes.
         const replace =
           existing.localOpenError ||
-          existing.type === 'work-task' ||
+          existing.type === 'project-document' ||
           existing.type === 'hardware-gerber'
         const draft = replace
           ? {

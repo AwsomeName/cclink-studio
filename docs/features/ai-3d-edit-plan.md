@@ -90,7 +90,7 @@
 | 3 点得准、少打扰 | 点选能对上面、孔；AI 有只读测量工具，不再多弹确认                   | 点选连接件的一个孔改孔径，只弹一次写入确认                      | 2–3 天 |
 | 4 收尾           | 旧入口消失，旧文件还能看                                            | 打开旧项目，旧模型预览正常                                      | 1–2 天 |
 
-主要改动位置：`src/main/cad/cad-script/`、`src/main/work-task/`、`src/main/mcp/modules/cad/`、`src/renderer/src/features/work-task/`、文件右键菜单、默认 STEP 预览设置。
+主要改动位置：`src/main/cad/cad-script/`、`src/main/cad/product-design/`、`src/main/mcp/modules/cad/`、`src/renderer/src/features/cad/product-design/`、文件右键菜单、默认 STEP 预览设置。
 
 ## 什么时候能说“可用”
 
@@ -102,7 +102,7 @@
 
 ## 架构约束
 
-- 任务状态仍归短工作服务，核验由主进程执行，界面只显示结果。
+- 版本和试装归零件目录的 design.json，核验由主进程执行，界面只显示结果。
 - 不新建版本库，历史交给 Git。
 - 停用 Blender 和旧零件版本、改为输出新文件，需要先有一份 ADR。
 

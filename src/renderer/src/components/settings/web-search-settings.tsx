@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { planSearch } from '@shared/web-search/search-plan'
 import {
+  DEFAULT_SEARCH_ORDER,
   SEARCH_NAMES,
   webSearchBackendEnabled,
   SEARCH_STRATEGIES,
@@ -217,17 +218,26 @@ export function WebSearchConnectionForm({
   const showConcurrency = policy.strategy === 'parallel' || policy.strategy === 'agent'
   const limitReached = status.state === 'limit-reached'
 
-  const routeSummary = !readyNames.length
-    ? policy.strategy === 'single' && hasReadyProvider
-      ? `仅用服务「${SEARCH_NAMES[policy.single]}」尚未验证或已停用，请先启用该渠道或改选其他服务。`
-      : '当前策略没有可用服务，请先在上方验证并启用渠道。'
-    : policy.strategy === 'single'
-      ? `仅使用：${readyNames[0]}（不可用时直接停止）`
-      : policy.strategy === 'priority'
-        ? `按序执行：${readyNames.join(' → ')}`
-        : policy.strategy === 'parallel'
-          ? `并发执行：${readyNames.join(' + ')}（单次最多 ${policy.concurrency} 家）`
-          : `Agent 可选：${readyNames.join('、')}（单次最多并发 ${policy.concurrency} 家）`
+  const recommended = policy.order.every((id, i) => id === DEFAULT_SEARCH_ORDER[i])
+  const freeEnabled = status.providers.some(
+    (r) => r.id === 'you' && r.keyless && r.enabled && r.verifiedAt,
+  )
+  const routeSummary =
+    !readyNames.length && ready.cooling.length
+      ? policy.strategy === 'single'
+        ? '指定渠道冷却中，不自动换家。'
+        : '可用渠道均在冷却中。'
+      : !readyNames.length
+        ? policy.strategy === 'single' && hasReadyProvider
+          ? `仅用服务「${SEARCH_NAMES[policy.single]}」尚未验证或已停用，请先启用该渠道或改选其他服务。`
+          : '当前策略没有可用服务，请先在上方验证并启用渠道。'
+        : policy.strategy === 'single'
+          ? `仅使用：${readyNames[0]}（不可用时直接停止）`
+          : policy.strategy === 'priority'
+            ? `按序执行：${readyNames.join(' → ')}`
+            : policy.strategy === 'parallel'
+              ? `并发执行：${readyNames.join(' + ')}（单次最多 ${policy.concurrency} 家）`
+              : `Agent 可选：${readyNames.join('、')}（单次最多并发 ${policy.concurrency} 家）`
 
   return (
     <fieldset disabled={!!busy} className="search-config">
@@ -254,6 +264,21 @@ export function WebSearchConnectionForm({
         </div>
       )}
 
+      {(!recommended || !freeEnabled) && (
+        <div className="ws-guidance">
+          <span>
+            {!freeEnabled && 'You.com 免密钥需手动验证启用。'}
+            {policy.order.indexOf('deepseek') < policy.order.length - 1 &&
+              'DeepSeek 排在部分含免费额度的渠道前，可能增加费用。'}
+            {!recommended && '仅调整顺序，保存全局设置后生效。'}
+          </span>
+          {!recommended && (
+            <button type="button" onClick={() => configure({ order: [...DEFAULT_SEARCH_ORDER] })}>
+              一键应用免费优先排序
+            </button>
+          )}
+        </div>
+      )}
       <SearchProviderTable
         status={status}
         order={policy.order}
@@ -376,7 +401,21 @@ export function WebSearchConnectionForm({
             </div>
 
             <div className="ws-route-preview">
-              <b>{routeSummary}</b>
+              <b>
+                {status.state === 'disabled' && hasReadyProvider
+                  ? '联网搜索未启用。'
+                  : limitReached
+                    ? '本月已达上限，暂停调用。'
+                    : routeSummary}
+              </b>
+              {ready.cooling.length > 0 && (
+                <small>
+                  {policy.strategy === 'single' ? '已暂停' : '跳过'} · {ready.skipped.join('，')}
+                </small>
+              )}
+              {showConcurrency && (
+                <small>全局搜索与跟随 Studio 的科技日报按序尝试，首次命中即停。</small>
+              )}
               <small>
                 任务可指定“只用 Exa”“优先
                 Tavily”或“尽量都搜”。停用后不能点名调用。搜索词和网址会发送到所选服务，各家分别计费，余额以服务商为准。

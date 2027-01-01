@@ -313,6 +313,9 @@ describe('registerTerminalIpc', () => {
     )
 
     expect(await request({ hostId: '-oProxyCommand=x' })).toMatchObject({ success: false })
+    expect(await request({ hostId: 'colab:--help' })).toMatchObject({ success: false })
+    expect(await request({ hostId: 'colab:ep-test' })).toMatchObject({ success: true })
+    expect(hostLaunch).toHaveBeenCalledWith('colab:ep-test')
     expect(await request({ hostId: 'android:-oEvil' })).toMatchObject({ success: false })
     expect(await request({ hostId: 'android:192.168.31.104:41927' })).toMatchObject({
       success: true,
@@ -519,6 +522,107 @@ describe('registerTerminalIpc', () => {
     expect(services.sessionStore.upsertSession).not.toHaveBeenCalled()
   })
 
+  it('throttles useful Colab PTY output separately from user input and exit', async () => {
+    const registry = new TerminalSessionRegistry()
+    const input = vi.fn(),
+      exit = vi.fn()
+    let emit!: (event: unknown) => void
+    const adapter = {
+      start: vi.fn(async () => ({ processId: 1 })),
+      onEvent: (listener: typeof emit) => {
+        emit = listener
+        return () => {}
+      },
+    }
+    const hostId = 'colab:ep1',
+      sessionId = 'terminal-1'
+    const start = () =>
+      mockIpcMain.handlers.get('terminal:startPty')!(
+        {},
+        { terminalSessionId: sessionId, runtime: { ...terminalRuntime, hostId } },
+      )
+    const launch = vi.fn(async () => ({ command: 'colab', args: ['ssh', '-s', 'dev'], env: {} }))
+    registerTerminalIpc(
+      null,
+      undefined,
+      registry,
+      undefined,
+      adapter,
+      undefined,
+      undefined,
+      launch,
+      input,
+      exit,
+    )
+    expect(await start()).toMatchObject({ success: true })
+    expect(input).not.toHaveBeenCalled()
+    emit({ kind: 'started', sessionId, timestamp: 1 })
+    const now = vi.spyOn(performance, 'now').mockReturnValue(100)
+    const output = (data: string, id = sessionId) =>
+      emit({ kind: 'output', sessionId: id, timestamp: 1, data, stream: 'stdout' })
+    try {
+      for (const data of ['', '\0\0', '\r\n\t', '\x1b[0m\x07']) output(data)
+      expect(input.mock.calls).toEqual([[hostId]])
+      for (let i = 0; i < 100; i++) output('training progress')
+      now.mockReturnValue(1099)
+      output('1%')
+      expect(input).toHaveBeenCalledTimes(2)
+      now.mockReturnValue(1100)
+      output('2%')
+      registry.register({
+        sessionId: 'other',
+        runtime: { ...registry.get(sessionId)!.runtime, hostId: 'colab:ep2' },
+      })
+      output('epoch 1', 'other')
+      registry.register({
+        sessionId: 'local',
+        runtime: { ...registry.get(sessionId)!.runtime, hostId: undefined },
+      })
+      output('local', 'local')
+      expect(input.mock.calls).toEqual([
+        [hostId],
+        [hostId, 'output'],
+        [hostId, 'output'],
+        ['colab:ep2', 'output'],
+      ])
+    } finally {
+      now.mockRestore()
+    }
+    emit({ kind: 'exit', sessionId, timestamp: 2 })
+    expect(exit.mock.calls).toEqual([[hostId]])
+    expect(registry.get(sessionId)?.status).toBe('exited')
+    registry.remove(sessionId)
+    launch.mockImplementationOnce(async () => {
+      registry.remove(sessionId)
+      return { command: 'colab', args: [], env: {} }
+    })
+    expect(await start()).toMatchObject({ success: false })
+    expect(adapter.start).toHaveBeenCalledTimes(1)
+  })
+  it('reports only a Colab endpoint after accepted PTY input', async () => {
+    const input = vi.fn()
+    const write = vi.fn().mockRejectedValueOnce(Error('closed')).mockResolvedValue(undefined)
+    registerTerminalIpc(
+      null,
+      undefined,
+      { get: () => ({ runtime: { ...terminalRuntime, hostId: 'colab:ep1' } }) },
+      undefined,
+      { write, onEvent: () => () => {} },
+      undefined,
+      undefined,
+      undefined,
+      input,
+    )
+    const send = () =>
+      mockIpcMain.handlers.get('terminal:writePty')!(
+        {},
+        { terminalSessionId: 'terminal-1', data: 'private keystrokes' },
+      )
+    expect(await send()).toMatchObject({ success: false })
+    expect(input).not.toHaveBeenCalled()
+    expect(await send()).toMatchObject({ success: true })
+    expect(input.mock.calls).toEqual([['colab:ep1']])
+  })
   it('does not persist raw PTY input such as passwords', async () => {
     const terminalExecutionAdapter = {
       onEvent: vi.fn(),

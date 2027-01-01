@@ -1,4 +1,4 @@
-import { isLongtermPath, parseLongtermFile } from '@shared/work-task/longterm-task-file'
+import { isLongtermPath, parseLongtermFile } from '@shared/history/longterm-task-file'
 import type { ContextTarget } from '../context-actions/context-target'
 import type { ScheduledTaskSnapshot } from '@shared/scheduled-task/scheduled-task-types'
 import type { TaskPrefill } from './scheduled-task-draft-registry'

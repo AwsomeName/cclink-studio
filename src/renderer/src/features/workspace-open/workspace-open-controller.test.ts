@@ -1,4 +1,4 @@
-import { showWorkTaskConversation } from '../task-tabs/task-actions'
+import { showAffairDiscussion } from '../task-tabs/task-actions'
 import { askAi } from './diary-ai'
 import { closeProjectView } from './close-project'
 import { openReminderWorkspace } from '../reminders/reminder-navigation'
@@ -343,7 +343,7 @@ describe('workspace-open-controller', () => {
     expect(useTabStore.getState().getActiveTab()?.conversation?.sessionId).toBe(id)
   })
 
-  it('keeps a work file conversation in its source when creating and revisiting it', async () => {
+  it('keeps an affair discussion in its source when creating and revisiting it', async () => {
     const api = window.cclinkStudio.workspaceState
     const root = '/workspace/hub'
     api.resolveFixedSpace = vi.fn(async () => ({ success: true, workspacePath: root }))
@@ -356,7 +356,7 @@ describe('workspace-open-controller', () => {
     useAppPageStore.setState({ hubSource: '/source-a' })
     let bound: string | null = null
     Object.assign(window.cclinkStudio, {
-      workTask: {
+      projectAffair: {
         getSession: async () => ({ success: true, data: bound }),
         bindSession: async ({ conversationId }: { conversationId: string }) => {
           bound = conversationId
@@ -364,7 +364,7 @@ describe('workspace-open-controller', () => {
         },
       },
     })
-    const open = () => showWorkTaskConversation(root + '/demo.work.md', 'demo', { create: true })
+    const open = () => showAffairDiscussion(root + '/交办/demo/事务.md', 'demo', { create: true })
     const id = await open()
     expect(id).toBeTruthy()
     expect(useAgentStore.getState().conversations[id!].hubSource).toBe('/source-a')

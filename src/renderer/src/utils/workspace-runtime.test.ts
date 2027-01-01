@@ -172,6 +172,22 @@ describe('workspace-runtime', () => {
       useUIStore.setState(previous, true)
     }
   })
+  it('restores a Drive locator only in its local workspace', () => {
+    const tab = {
+      id: 'drive',
+      type: 'cloud-storage',
+      title: '云盘',
+      icon: '☁',
+      workspaceRef: { kind: 'local', path: '/workspace/a' },
+      driveView: { scope: 'drive', folderId: 'shared' },
+    }
+    hydrateRuntimeSections(
+      workspaceSnapshot('/workspace/a', { tabs: { tabs: [tab], activeTabId: 'drive' } }),
+    )
+    expect(useTabStore.getState().getActiveTab()?.driveView).toEqual(tab.driveView)
+    hydrateRuntimeSections(workspaceSnapshot('/workspace/b', {}))
+    expect(useTabStore.getState().getActiveTab()?.type).not.toBe('cloud-storage')
+  })
   it('恢复旧会话时移除已关闭网页，保留尚未加载的标签及后台工作空间挂载', () => {
     const snapshot = legacyConversationSnapshot('旧会话', 10)
     const saved = snapshot.conversations as Record<string, Record<string, unknown>>

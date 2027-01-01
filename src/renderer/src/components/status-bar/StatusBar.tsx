@@ -1,3 +1,7 @@
+import { UploadDialog } from '../../features/cloud-storage/UploadDialog'
+import { cloudSize } from '@shared/cloud-storage'
+import { openDrive } from '../../features/cloud-storage/navigation'
+import { useDriveStatus } from '../../features/cloud-storage/cloud-storage-store'
 import { useRemoteWorkspaceStatus } from '../../features/workspace-open/use-remote-workspace-status'
 import { isAutomaticInstallPhase } from '@shared/update'
 import { useImageDownloadNotifications } from '../../features/browser/image-download-notifications'
@@ -11,6 +15,8 @@ import {
 import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
 import { openDiarySync } from '../../features/workspace-open/open-diary-sync'
 import { RunningWork } from './RunningWork'
+import { ModalBadge } from '../../features/hosts/ModalHostOverview'
+import { ColabBadge } from '../../features/hosts/ColabHostOverview'
 import { HostStatusItem } from '../../features/hosts/HostStatusItem'
 import { ProjectSyncStatus, useProjectSyncPath } from '../../features/project-sync/ProjectSyncCard'
 import { useGitFetchSchedule } from '../../features/project-sync/git-remote-updates'
@@ -65,6 +71,7 @@ export function StatusBar(): React.ReactElement {
   useImageDownloadNotifications()
   const bar = useStatusBarLayout()
   const activeTab = useTabStore((s) => s.tabs.find((t) => t.id === s.activeTabId))
+  const drive = useDriveStatus()
   const activeWorkspaceRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const activeWorkspaceName = useRemoteProjectName(activeWorkspaceRef)
   const projectSettings = useWorkspaceStore((s) => s.settingsSnapshot)
@@ -242,6 +249,8 @@ export function StatusBar(): React.ReactElement {
             </span>
           </span>
 
+          <ColabBadge />
+          <ModalBadge />
           <HostStatusItem />
           {projectSettings?.settings.type === 'diary' && <AiStatusBarItem />}
           {activeWorkspaceRef.kind === 'remote' ? (
@@ -294,6 +303,17 @@ export function StatusBar(): React.ReactElement {
         </div>
 
         <div className="status-bar-right">
+          <UploadDialog />
+          {(drive?.connected || !!drive?.activeCount) && workspacePath && (
+            <button
+              className="status-item"
+              title="打开 Google Drive 云盘"
+              onClick={() => openDrive(workspacePath)}
+            >
+              ☁ {drive.activeCount ? drive.activeCount + ' 项传输 · ' : ''}
+              {cloudSize(drive.usage)} / {cloudSize(drive.limit)}
+            </button>
+          )}
           <div id="status-local-quota" />
           <TtsStatusPlayer />
           <VoiceBarTopbarEntry status />

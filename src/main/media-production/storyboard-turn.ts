@@ -1,6 +1,10 @@
 import { createHash } from 'node:crypto'
 import type { MediaProject } from '../../shared/media-production/media-project-types'
-import { sceneChanges, type StoryReview } from '../../shared/media-production/storyboard-review'
+import {
+  sceneChanges,
+  type SceneChange,
+  type StoryReview,
+} from '../../shared/media-production/storyboard-review'
 
 type Turn = {
   runId: string
@@ -8,6 +12,16 @@ type Turn = {
   after?: MediaProject
   latest?: MediaProject
   prior?: StoryReview
+  segments?: Map<string, SceneChange>
+}
+function collectChanges(turn: Turn, before: MediaProject, after: MediaProject) {
+  const changes = turn.segments ?? new Map<string, SceneChange>()
+  for (const change of sceneChanges(before, after)) {
+    const previous = changes.get(change.sceneId)
+    if (previous) change.parts = [...previous.parts, ...change.parts]
+    changes.set(change.sceneId, change)
+  }
+  return changes
 }
 type Preview = { controller: AbortController; review: StoryReview }
 function conversation(project: MediaProject) {
@@ -43,6 +57,12 @@ export class StoryTurns {
       active.controller.abort()
     }
     if (turn && owner === id && changed) {
+      // A manual save between tool calls ends the previous Agent-only diff.
+      // Start the next one at the actual input to this save.
+      if (turn.before && turn.after && sceneChanges(turn.after, before).length) {
+        turn.segments = collectChanges(turn, turn.before, turn.after)
+        turn.before = before
+      }
       turn.before ??= before
       turn.after = after
       turn.latest = after
@@ -56,13 +76,13 @@ export class StoryTurns {
       if (t.runId !== runId) continue
       this.turns.delete(id)
       if (!t.before || !t.after || !t.latest) return
-      const changes = sceneChanges(t.before, t.after)
+      const changes = [...collectChanges(t, t.before, t.after).values()]
       const review = changes.length
         ? {
             changes,
             runId,
             revision: t.after.revision,
-            manual: sceneChanges(t.after, t.latest).length > 0,
+            manual: !!t.segments || sceneChanges(t.after, t.latest).length > 0,
           }
         : t.prior
       if (review) return this.render(t.latest, review)

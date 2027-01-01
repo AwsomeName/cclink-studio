@@ -938,7 +938,7 @@ describe('useTabStore', () => {
         {
           tabs: [
             { ...old, filePath },
-            { ...old, id: 'draft', workTaskDraft: { kind: 'longterm', resources: [] } },
+            { ...old, id: 'draft', affairDraft: { kind: 'longterm', resources: [] } },
           ],
           activeTabId: 'old',
         },
@@ -949,7 +949,7 @@ describe('useTabStore', () => {
         type: 'editor',
         filePath,
       })
-      expect(useTabStore.getState().tabs.some((t) => t.type === 'work-task')).toBe(false)
+      expect(useTabStore.getState().tabs.some((t) => t.type === 'project-document')).toBe(false)
     })
     it('restores a legacy remote settings tab as project information with the same selected id', () => {
       const workspaceRef = {

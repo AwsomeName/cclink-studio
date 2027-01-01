@@ -14,13 +14,13 @@
 import { pinSidebarEntries, selectCapability } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { makeRoot, makeHome, firstUse } from './diary-acceptance-lib.mjs'
+import { tmpdir } from 'node:os'
+import { makeHome, firstUse } from './diary-acceptance-lib.mjs'
 
 const tz = 'Asia/Shanghai'
-const shots = resolve('docs/design/techdaily-2026-11-25/acceptance')
-await mkdir(shots, { recursive: true })
+
 const hm = (epoch) =>
   new Intl.DateTimeFormat('en-GB', {
     timeZone: tz,
@@ -34,7 +34,9 @@ const nowHm = hm(Date.now())
 if (nowHm < '00:05' || nowHm > '23:30') throw new Error(`现在 ${nowHm}，请在 00:05–23:30 之间运行`)
 
 let counter = 0
-const server = createServer((req, res) => {
+const server = createServer(async (req, res) => {
+  // Keep the three local requests observable across the day view's 10-second polling interval.
+  await new Promise((resolve) => setTimeout(resolve, 4000))
   const q = new URL(req.url, 'http://x').searchParams.get('q') ?? ''
   const n = ++counter
   res.writeHead(200, { 'content-type': 'application/json' }).end(
@@ -51,8 +53,12 @@ const server = createServer((req, res) => {
 await new Promise((r) => server.listen(0, '127.0.0.1', r))
 const base = `http://127.0.0.1:${server.address().port}`
 
-const root = await makeRoot('.cclink-techdaily-auto-')
-const s = await makeHome(root, 'auto')
+const root = await mkdtemp(join(tmpdir(), 'cclink-techdaily-auto-'))
+console.log('TechDaily auto smoke profile', root)
+const shots = resolve(root, 'shots')
+await mkdir(shots, { recursive: true })
+const s = await makeHome(root, 'auto', { background: true, browserAutomationMode: 'legacy-cdp' })
+const launch = () => s.launch({ HOME: s.home, CODEX_HOME: join(root, 'codex') })
 const step = (name) => console.log(`PASS [${hm(Date.now())}] ${name}`)
 const runPath = () => join(s.profile, 'techdaily', 'runs', today, 'run.json')
 const readRunFile = async () => JSON.parse(await readFile(runPath(), 'utf8').catch(() => 'null'))
@@ -71,7 +77,7 @@ const expectNoNewRun = async (previousRunId) => {
 }
 
 try {
-  let page = await s.launch()
+  let page = await launch()
   const space = await firstUse(s)
   await pinSidebarEntries(s.page, '科技日报')
 
@@ -102,30 +108,40 @@ try {
   }, base)
 
   // 1. Settings page: generation time two minutes from now, catch-up on.
-  const at = hm(Date.now() + 2 * 60_000)
+  const epoch = Date.now() + 2 * 60_000
+  const at = hm(epoch)
+  const localTime = new Date(epoch).toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  })
   await page.getByRole('button', { name: '项目设置', exact: true }).first().click()
   const section = page.getByLabel('科技日报设置')
+  await section.locator(':scope > summary').click()
   await section.getByRole('group', { name: '什么时候生成' }).waitFor()
   assert.equal(await section.getByLabel('每天生成时间').inputValue(), '06:10')
   assert(await section.getByLabel('那时 Studio 没开，打开时补生成当天的').isChecked())
   await section.getByLabel('开启科技日报').check()
   await section.getByLabel('使用 SearXNG 远程服务').check()
-  await section.getByLabel('一次最多搜索次数').fill('3')
+  await section.getByLabel('单轮上游请求预算').fill('3')
   await section.getByLabel('每天生成时间').fill(at)
   await section.getByRole('button', { name: '保存科技日报设置' }).click()
   await section.getByText('已保存到 科技日报/设置.yaml', { exact: false }).waitFor()
   const yaml = await readFile(join(space, '科技日报', '设置.yaml'), 'utf8')
   assert(new RegExp(`^generate_at: ['"]?${at}['"]?$`, 'm').test(yaml), yaml.slice(0, 1500))
   assert(/^catch_up: true$/m.test(yaml))
-  await section.getByText(`下一次：今天 ${at}`, { exact: false }).waitFor()
+  await section
+    .locator(':scope > summary')
+    .getByText(`下一次：今天 ${localTime}`, { exact: false })
+    .waitFor()
   await section.getByRole('group', { name: '什么时候生成' }).scrollIntoViewIfNeeded()
   await page.screenshot({ path: join(shots, 'A1-auto-settings.png') })
-  step(`settings: 每天 ${at} + 补生成 saved to 设置.yaml; page shows 下一次：今天 ${at}`)
+  step(`settings: 每天 ${at} + 补生成 saved to 设置.yaml; page shows 下一次：今天 ${localTime}`)
 
   // 2. Studio stays open: the run starts at that time by itself.
   if (['completed', 'empty'].includes(first.status)) await rm(runPath())
   view = await openToday(page)
-  await view.getByText(`今天 ${at} 自动生成。`).waitFor()
+  await view.getByText(`今天 ${localTime} 自动生成。`).waitFor()
   const line = view.getByLabel('执行详情')
   await line.getByText('定时 · 正在生成').waitFor({ timeout: 200_000 })
   assert.equal((await readRunFile())?.trigger, 'scheduled')
@@ -144,7 +160,7 @@ try {
 
   // 3. Restart: today stopped or done → nothing starts.
   await s.close()
-  page = await s.launch()
+  page = await launch()
   await expectNoNewRun(stopped.runId)
   step(`restart after a ${stopped.status} run: no automatic run`)
 
@@ -152,7 +168,7 @@ try {
   await s.close()
   await rm(runPath())
   await rm(reportPath(space), { force: true })
-  page = await s.launch()
+  page = await launch()
   view = await openToday(page)
   await view.getByText(/今天的生成时间已过，.* 自动补生成。/).waitFor({ timeout: 20_000 })
   await page.screenshot({ path: join(shots, 'A3-auto-catch-up-pending.png') })
@@ -183,7 +199,7 @@ try {
     await mkdir(join(reportPath(space), '..'), { recursive: true })
     await writeFile(reportPath(space), '# 科技日报（另一台电脑同步来的）\n')
   }
-  page = await s.launch()
+  page = await launch()
   await expectNoNewRun(finished.runId)
   step('restart with today’s report present: no automatic run')
 
@@ -196,7 +212,7 @@ try {
     file,
     (await readFile(file, 'utf8')).replace(/^catch_up: true$/m, 'catch_up: false'),
   )
-  page = await s.launch()
+  page = await launch()
   view = await openToday(page)
   await view.getByText(`下一次自动生成：`, { exact: false }).waitFor({ timeout: 20_000 })
   await expectNoNewRun(null)
@@ -210,4 +226,6 @@ try {
   await s.fail(error)
 } finally {
   server.close()
+  await s.close()
+  await rm(root, { recursive: true, force: true })
 }

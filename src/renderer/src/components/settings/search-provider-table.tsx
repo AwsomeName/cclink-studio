@@ -1,15 +1,17 @@
 import { useId, useState, type ReactNode } from 'react'
 import {
   SEARCH_NAMES,
+  searchTier,
   type ProviderAction,
   type SearchProviderId,
   type WebSearchStatus,
 } from '@shared/web-search/web-search-types'
+import { cooldownLabel, enabledSearchProviders } from '@shared/web-search/search-plan'
 import { adjacentMonth, countingNote, summarizeUsage } from './use-web-search-usage'
 
 const hints: Record<SearchProviderId, string> = {
-  deepseek: '按字数或 token 计费，可共用已保存密钥',
-  you: '可先免密钥验证，有 Key 时优先用 Key',
+  deepseek: '按成功请求计费，可共用已保存密钥',
+  you: '免密钥需显式验证启用，使用 Key 时按账户计费',
   tavily: 'AI 搜索，按查询计费',
   exa: '语义和内容检索，按次计费',
   doubao: '火山方舟 Web Search，按次计费',
@@ -111,7 +113,8 @@ export function SearchProviderTable({
   const current = status.usage.month
   const data = failed ? null : summarizeUsage(status.usage, status)
   const blocked = dirty || Object.values(keys).some((v) => Boolean(v?.trim()))
-  const readyCount = status.providers.filter((r) => r.enabled && r.verifiedAt).length
+  const readyCount =
+    status.state === 'ready' ? enabledSearchProviders(status.policy, status.providers).length : 0
 
   return (
     <section className="ws-services" aria-label="搜索服务">
@@ -147,6 +150,9 @@ export function SearchProviderTable({
               if (!row) return null
               const name = SEARCH_NAMES[id]
               const free = id === 'you' && (mode ? mode === 'free' : !row.configured)
+              const tier = searchTier(id, free)
+              const cooldown =
+                row.cooldown && row.cooldown.until > Date.now() ? row.cooldown : undefined
               const key = keys[id]?.trim()
               const changed = !!key || (id === 'you' && !!row.verifiedAt && free !== row.keyless)
               const used = data?.providers[id]
@@ -201,6 +207,9 @@ export function SearchProviderTable({
 
                   <th scope="row" className="ws-channel" title={hints[id]}>
                     {name}
+                    <span className="ws-tier" data-tier={tier}>
+                      {tier}
+                    </span>
                   </th>
                   <td>
                     <button
@@ -213,6 +222,11 @@ export function SearchProviderTable({
                     >
                       {row.verifiedAt ? (row.enabled ? '已启用' : '已停用') : '未验证'}
                     </button>
+                    {cooldown && (
+                      <span className="ws-cooling" title={cooldownLabel(cooldown)}>
+                        {cooldown.status} 冷却 {Math.ceil((cooldown.until - Date.now()) / 1000)}s
+                      </span>
+                    )}
                   </td>
                   <td>
                     <div className="ws-input">
@@ -268,11 +282,7 @@ export function SearchProviderTable({
                         disabled={verifyDisabled}
                         onClick={() => {
                           if (id === 'deepseek') void action(id)
-                          else if (
-                            !free ||
-                            !row.configured ||
-                            window.confirm('切换到免密钥模式？验证成功后将移除本机 You.com 密钥。')
-                          )
+                          else
                             void action({
                               id,
                               action: 'verify',
@@ -317,8 +327,7 @@ export function SearchProviderTable({
                             className="mc-remove"
                             aria-label={'清除 ' + name}
                             onClick={() => {
-                              if (window.confirm('清除 ' + name + ' 本机连接并停用？'))
-                                void action({ id, action: 'clear' })
+                              void action({ id, action: 'clear' })
                             }}
                           >
                             清除

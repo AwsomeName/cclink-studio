@@ -65,7 +65,7 @@ function visible(c?: ToolExecutionContext) {
     !c.ownerExecutionId &&
     !c.scheduledTaskPolicy &&
     !c.articlePublishingPolicy &&
-    !c.workTaskPolicy &&
+    !c.affairDiscussion &&
     !c.imageResearchPolicy
   )
 }

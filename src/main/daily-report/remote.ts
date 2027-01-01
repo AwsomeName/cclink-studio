@@ -192,7 +192,7 @@ export async function github(
     throw invalid
   if (!preview) return last
   const body = (await get(last.reportDate + '.md')).toString()
-  if (body.length > 48000 || hasActualDocumentSecret(body)) throw Error()
+  if (Buffer.byteLength(body) > 512 * 1024 || hasActualDocumentSecret(body)) throw Error()
   const images: string[] = []
   for (const [, path, ext] of body.matchAll(
     /!\[[^\]]*\]\((assets\/\d{4}-\d\d\/[a-f0-9]{64}\.(jpg|png))\)/g,

@@ -1,3 +1,5 @@
+> 已退役 · 本稿中的旧任务流程仅作历史参考，现行文件能力见 ADR 0110。
+
 # CAD 与 Blender 双向设计开发计划
 
 2026-12-20 · 已按确认的原型开发 STEP 工作入口与装配，开发版增加局部外壁的 Blender 往返和 CAD 回读。[使用步骤与限制](../../features/step-product-design.md#选中镜腿在-cad-和-blender-之间切换)。[产品方案](README.md) · [工作模式全流程原型](work-mode.html)

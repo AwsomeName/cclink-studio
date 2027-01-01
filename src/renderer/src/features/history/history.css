@@ -1,0 +1,126 @@
+.history-empty {
+  padding: 12px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.history-empty p {
+  margin: 0 0 8px;
+}
+
+.history-error {
+  color: var(--error-foreground, #f48771);
+}
+
+.history-view {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+}
+
+.history-view button.primary,
+.history-form button.primary,
+.history-source button,
+.history-form-actions button,
+.history-empty button:not(.history-link) {
+  padding: 3px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.history-view button.primary,
+.history-form button.primary {
+  border-color: var(--accent-color, #3794ff);
+  background: var(--accent-color, #3794ff);
+  color: #fff;
+}
+
+.history-view button:disabled,
+.history-form button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.history-form {
+  max-width: 680px;
+  height: 100%;
+  overflow: auto;
+  padding: 20px 28px;
+  color: var(--text-primary);
+}
+
+.history-form h2 {
+  margin: 0 0 4px;
+  font-size: 18px;
+}
+
+.history-form .muted,
+.history-view .muted {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.history-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 14px 0 0;
+  padding: 0;
+  border: 0;
+  font-size: 13px;
+}
+
+.history-field > span,
+.history-field > legend {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.history-form input,
+.history-form textarea {
+  padding: 5px 8px;
+  border: 1px solid var(--input-border, var(--border-color));
+  border-radius: 4px;
+  background: var(--input-background, var(--bg-secondary));
+  color: var(--input-foreground, var(--text-primary));
+  font: inherit;
+}
+
+.history-form-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+.project-history-notice {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 10;
+  padding: 10px 14px;
+  max-height: 42%;
+  overflow: auto;
+  max-width: min(420px, 90%);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+.project-history-notice button {
+  display: block;
+  color: var(--text-link, var(--accent-color));
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+.project-history-notice summary {
+  margin-top: 5px;
+  cursor: pointer;
+}

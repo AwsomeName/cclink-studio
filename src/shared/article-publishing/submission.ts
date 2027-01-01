@@ -3,9 +3,9 @@ import { hasCsdnRetryAuthorization } from './csdn-retry'
 import type { ArticlePublishingState } from './article-publishing-types'
 import type { WorkspaceRef } from '../workspace-ref'
 import { isMarkdownDocumentPath } from '../markdown-document'
-import { isLongtermPath } from '../work-task/longterm-task-file'
+import { isLongtermPath } from '../history/longterm-task-file'
 import { isProjectAffairPath } from '../project-affair/project-affair'
-import { isWorkTaskPath } from '../work-task/work-task-file'
+import { isHistoryPath } from '../history/history-file'
 
 export const submissionPlatforms = [
   'csdn',
@@ -26,7 +26,7 @@ export type ManuscriptPlatform = (typeof manuscriptPlatforms)[number]
 export function isManuscript(path: string) {
   return (
     isMarkdownDocumentPath(path) &&
-    !isWorkTaskPath(path) &&
+    !isHistoryPath(path) &&
     !isLongtermPath(path) &&
     !isProjectAffairPath(path)
   )

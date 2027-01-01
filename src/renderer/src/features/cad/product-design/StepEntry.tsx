@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type { FsDirEntry } from '@shared/ipc/fs'
 import { useTabStore, useWorkspaceStore } from '../../../stores'
 import { useToastStore } from '../../../components/common/Toast'
-import { openWorkTaskTab, showWorkTaskConversation } from '../../task-tabs/task-actions'
+import { openDesign } from './design-navigation'
 
 export async function startStepDesign(path: string) {
   const root = useWorkspaceStore.getState().activeWorkspaceRef
@@ -12,9 +12,15 @@ export async function startStepDesign(path: string) {
   if (result.data.kind !== 'import') throw Error('未能创建设计')
   const current = useWorkspaceStore.getState().activeWorkspaceRef
   if (current.kind !== 'local' || current.path !== root.path) return
-  const { path: task, title } = result.data
-  openWorkTaskTab(task, title)
-  await showWorkTaskConversation(task, title, { create: true })
+  openDesign(root.path, result.data.path, undefined, result.data.title)
+}
+
+export async function openPartDirectory(root: string, path: string) {
+  const existing = await window.cclinkStudio.fs.stat(path + '/design.json').catch(() => null)
+  const active = useWorkspaceStore.getState().activeWorkspaceRef
+  if (active.kind !== 'local' || active.path !== root) return
+  if (existing) openDesign(root, path)
+  else await startStepDesign(path + '/model.step')
 }
 
 export function StepEntry({ path }: { path: string }) {
@@ -45,7 +51,7 @@ export function StepPicker({
   onSelect,
   purpose,
 }: {
-  purpose?: 'frame'
+  purpose?: 'part' | 'frame' | 'source'
   root: string
   onSelect?: (path: string) => void
 }) {
@@ -67,7 +73,8 @@ export function StepPicker({
               (e) =>
                 !e.symbolicLink &&
                 !e.name.startsWith('.') &&
-                (e.type === 'directory' || /\.ste?p$/i.test(e.name)),
+                (e.type === 'directory' ||
+                  (purpose === 'part' ? e.name === 'model.step' : /\.ste?p$/i.test(e.name))),
             ),
           )
       })
@@ -77,21 +84,33 @@ export function StepPicker({
     return () => {
       cancelled = true
     }
-  }, [folder, open])
+  }, [folder, open, purpose])
   return (
     <div className="step-picker">
       <button type="button" className="sidebar-primary-button" onClick={() => setOpen(!open)}>
-        {purpose === 'frame' ? '选择镜框 STEP' : onSelect ? '选择盖板 STEP' : '打开 STEP'}
+        {purpose === 'part'
+          ? '使用已有零件目录（高级）'
+          : purpose === 'source'
+            ? '重新指定原件'
+            : purpose === 'frame'
+              ? '选择镜框 STEP'
+              : onSelect
+                ? '选择盖板 STEP'
+                : '打开 STEP'}
         {open ? ' ▴' : ' ▾'}
       </button>
       {open && (
         <>
           <small>
-            {purpose === 'frame'
-              ? '选已处于展开位置的镜框单件'
-              : onSelect
-                ? '选已处于合盖位置的同坐标单件'
-                : '选文件预览，再点「结构设计 · 修改副本」'}
+            {purpose === 'part'
+              ? '选择目录内的 model.step，打开已有设计或创建独立副本'
+              : purpose === 'source'
+                ? '选择移动后的同一原件，哈希必须一致'
+                : purpose === 'frame'
+                  ? '选已处于展开位置的镜框单件'
+                  : onSelect
+                    ? '选已处于合盖位置的同坐标单件'
+                    : '选文件预览，再点「结构设计 · 修改副本」'}
           </small>
           {folder !== root && (
             <button onClick={() => setFolder(folder.slice(0, folder.lastIndexOf('/')))}>
@@ -105,6 +124,12 @@ export function StepPicker({
                 title={e.name}
                 onClick={() => {
                   if (e.type === 'directory') return setFolder(e.path)
+                  if (purpose === 'part') {
+                    void openPartDirectory(root, folder)
+                      .then(() => setOpen(false))
+                      .catch((e) => setError(String(e)))
+                    return
+                  }
                   if (onSelect) {
                     setOpen(false)
                     onSelect(e.path.slice(root.replace(/\/+$/, '').length + 1))

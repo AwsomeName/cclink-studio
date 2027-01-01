@@ -522,7 +522,7 @@ describe('AgentBridge run lifecycle', () => {
             workspacePath: executionRoot ?? claudeConfigDir,
           })
           expect(options?.execution).toBe(executionRoot ? 'capability-definition' : undefined)
-          expect(options).not.toHaveProperty('workTaskPolicy')
+          expect(options).not.toHaveProperty('affairDiscussion')
           await vi.waitFor(() =>
             expect(finishRun).toHaveBeenCalledWith(
               expect.objectContaining({ runId, failed: false }),
@@ -549,7 +549,7 @@ describe('AgentBridge run lifecycle', () => {
       bridge.setRunBindings([
         {
           prepareRun: async () => ({
-            kind: 'work-task' as const,
+            kind: 'affair-discussion' as const,
             policy: {} as never,
             contextText: '',
           }),
@@ -756,13 +756,17 @@ describe('AgentBridge run lifecycle', () => {
       const state = new AgentRuntimeStateStore(path)
       await state.load()
       const id = 'agent-1-memory'
+      const confirmReset = vi.fn(async () => {
+        expect(state.getSession(id)).toBeNull()
+      })
+      const confirmSent = vi.fn(async () => {})
       const prepare = vi.fn()
       const { bridge, send } = createBridge(
         { cancelForRun: vi.fn() },
         state,
         undefined,
         undefined,
-        { prepare } as never,
+        { prepare, confirmSent, confirmReset } as never,
       )
       const config = createDefaultAgentConversationConfiguration()
       const workspaceRef = { kind: 'local' as const, path: claudeConfigDir }
@@ -821,6 +825,8 @@ describe('AgentBridge run lifecycle', () => {
           expect(state.getRun(id, runId)?.status).toBe('cancelled')
           expect(bridge.isBusy(id)).toBe(false)
           expect(state.getSession(id)).toBeNull()
+          expect(confirmReset).toHaveBeenCalledTimes(i + 1)
+          expect(confirmSent).not.toHaveBeenCalled()
         }
         expect(start).not.toHaveBeenCalled()
         expect(send).toHaveBeenCalledWith(
@@ -886,6 +892,14 @@ describe('AgentBridge run lifecycle', () => {
         expect(start).toHaveBeenCalledOnce()
         expect(bridge.getStatus(id).sessionId).toBeNull()
         expect(start.mock.calls[0][1]?.continuity).toBeUndefined()
+        expect(confirmSent).not.toHaveBeenCalled()
+        await bridge['handleRuntimeEvent']({
+          type: 'stream',
+          conversationId: id,
+          runId: 'next',
+          data: { protocol: 'studio-agent-event-v1', event: { type: 'text-delta', text: 'ok' } },
+        })
+        expect(confirmSent).toHaveBeenCalledWith(id, 'next')
       } finally {
         start.mockRestore()
         await bridge.destroy()
@@ -1192,7 +1206,7 @@ describe('AgentBridge run lifecycle', () => {
     const prepareRun = vi.fn(async () => {
       await gate
       running = true
-      return { kind: 'work-task' as const, policy: {} as never, contextText: '' }
+      return { kind: 'affair-discussion' as const, policy: {} as never, contextText: '' }
     })
     const finishRun = vi.fn(async () => {
       running = false

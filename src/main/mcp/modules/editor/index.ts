@@ -307,7 +307,7 @@ export class EditorToolModule implements ToolModule {
     params: Record<string, unknown>,
     context?: ToolExecutionContext,
   ) {
-    if (toolName !== 'editor_move' || context?.workTaskPolicy || context?.scheduledTaskPolicy)
+    if (toolName !== 'editor_move' || context?.affairDiscussion || context?.scheduledTaskPolicy)
       return null
     if (
       context?.trustedWorkspace?.kind !== 'local' ||

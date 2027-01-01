@@ -1,3 +1,4 @@
+import './BoardCheck.css'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { AltiumDrawingPreview } from '@shared/altium-preview'
 import type {
@@ -47,76 +48,51 @@ function rowsFor(
   )
 }
 
-/** Loads the board and the production check for the task's read-only board folder. */
 export function useBoardCheck(
-  root: string | null,
-  readPaths: string[],
-  enabled: boolean,
-): BoardCheck {
-  const [state, setState] = useState<{
-    loading: boolean
-    error: string | null
-    boardDir: string | null
-    drawing: AltiumDrawingPreview | null
-    report: ProductionPackageReport | null
-  }>({ loading: enabled, error: null, boardDir: null, drawing: null, report: null })
-  const [selected, setSelected] = useState<string | null>(null)
+  dir: string,
+  initial: string | null,
+  onSelect: (ref: string) => void,
+) {
+  const [state, setState] = useState<
+    Pick<BoardCheck, 'loading' | 'error' | 'drawing' | 'report'> & { text: string }
+  >({ loading: true, error: null, drawing: null, report: null, text: '' })
+  const [selected, setSelected] = useState(initial)
   const [focusKey, setFocusKey] = useState(0)
   const [generation, setGeneration] = useState(0)
-  const key = readPaths.join('\n')
-
   useEffect(() => {
-    if (!enabled || !root) return
-    let cancelled = false
+    let live = true
     void (async () => {
-      setState((current) => ({ ...current, loading: true, error: null }))
+      setState((s) => ({ ...s, loading: true, error: null }))
+      const report = await window.cclinkStudio.hardware.inspectProductionPackage(dir)
+      const pcb = report.artifacts.find((a) => a.type === 'pcb-source' && /\.pcbdoc$/i.test(a.path))
+      const text = await window.cclinkStudio.fs
+        .readTextDocument(dir + '/检查报告.md')
+        .then((f) => f.content)
+        .catch(() => '')
+      let drawing: AltiumDrawingPreview | null = null
+      let error: string | null = null
       try {
-        for (const relative of readPaths) {
-          const dir = `${root.replace(/\/+$/, '')}/${relative}`
-          const report = await window.cclinkStudio.hardware
-            .inspectProductionPackage(dir)
-            .catch(() => null)
-          if (!report) continue
-          const pcb = report.artifacts.find(
-            (artifact) =>
-              artifact.type === 'pcb-source' && artifact.path.toLowerCase().endsWith('.pcbdoc'),
-          )
-          let drawing: AltiumDrawingPreview | null = null
-          if (pcb) {
-            const rendered = await window.cclinkStudio.fs.renderFile(pcb.path)
-            if (rendered.kind === 'altium-drawing') drawing = rendered
-          }
-          if (cancelled) return
-          setState({ loading: false, error: null, boardDir: dir, drawing, report })
-          return
+        if (pcb) {
+          const file = await window.cclinkStudio.fs.renderFile(pcb.path)
+          if (file.kind !== 'altium-drawing') throw Error('板图解析失败，请核对 PcbDoc 文件')
+          drawing = file
         }
-        if (!cancelled)
-          setState({
-            loading: false,
-            error: '只读资源里没有可检查的板子目录',
-            boardDir: null,
-            drawing: null,
-            report: null,
-          })
-      } catch (error) {
-        if (!cancelled)
-          setState((current) => ({
-            ...current,
-            loading: false,
-            error: error instanceof Error ? error.message : String(error),
-          }))
+      } catch (e) {
+        error = String(e)
       }
-    })()
+      if (live) setState({ report, drawing, loading: false, error, text })
+    })().catch((e) => {
+      if (live) setState((s) => ({ ...s, error: String(e), loading: false }))
+    })
     return () => {
-      cancelled = true
+      live = false
     }
-  }, [enabled, root, key, generation])
-
+  }, [dir, generation])
   const known = useMemo(() => {
     const set = new Set<string>()
     for (const item of state.drawing?.board?.components ?? []) set.add(item.designator)
     for (const ref of state.report?.bom?.referenceDesignators ?? []) set.add(ref)
-    for (const ref of state.report?.centroid?.referenceDesignators ?? []) set.add(ref)
+
     return set
   }, [state.drawing, state.report])
 
@@ -135,12 +111,18 @@ export function useBoardCheck(
     [state.report, known],
   )
 
-  const select = useCallback((designator: string, focus = false) => {
-    setSelected(designator)
-    if (focus) setFocusKey((value) => value + 1)
-  }, [])
+  const select = useCallback(
+    (designator: string, focus = false) => {
+      onSelect(designator)
+      setSelected(designator)
+      if (focus) setFocusKey((value) => value + 1)
+    },
+    [onSelect],
+  )
 
   return {
+    known,
+    boardDir: dir,
     ...state,
     issues,
     selected,
@@ -150,16 +132,24 @@ export function useBoardCheck(
   }
 }
 
-export function BoardTop({ check }: { check: BoardCheck }): React.ReactElement {
+export function BoardTop({
+  check,
+  view,
+  save,
+}: {
+  check: BoardCheck
+  view?: { scale: number; x: number; y: number }
+  save: (v: { scale: number; x: number; y: number }) => void
+}): React.ReactElement {
   const highlighted = useMemo(
     () => [...new Set(check.issues.flatMap((issue) => issue.designators))],
     [check.issues],
   )
-  if (check.loading) return <p className="work-task-empty">正在读取板子…</p>
-  if (check.error) return <p className="work-task-empty">{check.error}</p>
+  if (check.loading) return <p className="history-empty">正在读取板子…</p>
+  if (check.error) return <></>
   if (!check.drawing)
     return (
-      <p className="work-task-empty">
+      <p className="history-empty">
         这个目录里没有找到 Altium PCB（.PcbDoc），只能看下面的生产资料检查。
       </p>
     )
@@ -169,6 +159,8 @@ export function BoardTop({ check }: { check: BoardCheck }): React.ReactElement {
         result={check.drawing}
         onOpenExternal={() => void window.cclinkStudio.fs.openPath(check.drawing!.path)}
         board={{
+          view,
+          save,
           selected: check.selected,
           highlighted,
           focusKey: check.focusKey,
@@ -225,9 +217,6 @@ export function BoardCheckResults({ check }: { check: BoardCheck }): React.React
           <span className={`board-check-${report.conclusion}`}>
             {CONCLUSION_LABEL[report.conclusion]}
           </span>
-          <button type="button" className="work-task-link" onClick={check.reload}>
-            重新检查
-          </button>
         </h3>
         {check.issues.length === 0 && <p className="muted">没有发现问题。</p>}
         <ul>

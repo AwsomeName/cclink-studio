@@ -61,7 +61,7 @@ export class ModelConnections {
   }
   attachSearch(search: WebSearchService) {
     this.search = search
-    this.searchSource = search.connectionSnapshot().keySource
+    this.searchSource = search.connectionKeySource
     search.useConnection(() => this.searchKey())
   }
   private entries(): Entry[] {
@@ -232,15 +232,19 @@ export class ModelConnections {
     // Recheck after asynchronous provider checks, before touching either store.
     if (this.changing) throw Error('连接正在更新，请稍后重试')
     if (resetSearch && this.search?.activeRequests) throw Error('联网搜索正在使用密钥，请稍后再试')
-    const prior = resetSearch ? this.search?.connectionSnapshot() : undefined
     this.changing = resetSearch ? 'search' : 'connections'
     try {
-      if (resetSearch) await this.search?.disableConnection(clearAll)
-      await write()
-      if (resetSearch) this.searchSource = 'own'
-    } catch (err) {
-      if (prior) await this.search?.restoreConnection(prior)
-      throw err
+      if (resetSearch && this.search) {
+        await this.search.disableConnection(clearAll, async () => {
+          await write()
+          this.searchSource = 'own'
+          // The new binding can now be resolved when the search service emits its change.
+          this.changing = 'connections'
+        })
+      } else {
+        await write()
+        if (resetSearch) this.searchSource = 'own'
+      }
     } finally {
       this.changing = false
     }
@@ -452,19 +456,20 @@ export class ModelConnections {
       if (old && this.held.has(old.id + '/' + c)) throw Error('原密钥正在使用，请先停止任务')
       return old
     }
-    const check = () => {
+    const check = (ownsSearchLock = false) => {
+      // The final check runs inside disableConnection's exclusive credential write.
+      const searchBusy = !ownsSearchLock && this.search?.activeRequests
       const inUse = (c: Consumer) => this.held.has(target.id + '/' + c)
       if (
         input.action !== 'rename' &&
         (consumer
           ? inUse(consumer)
-          : consumers.some(inUse) || (this.search?.activeRequests && target.bindings.search))
+          : consumers.some(inUse) || (searchBusy && target.bindings.search))
       )
         throw Error('密钥正在使用，请等待任务完成后再修改')
       for (const { consumer: c } of requested) {
         checkOwner(c)
-        if (c === 'search' && this.search?.activeRequests)
-          throw Error('联网搜索正在使用密钥，请稍后再试')
+        if (c === 'search' && searchBusy) throw Error('联网搜索正在使用密钥，请稍后再试')
       }
       if (this.status().version !== input.version) throw Error('连接已更新，请重新核对')
     }
@@ -549,7 +554,7 @@ export class ModelConnections {
       this.credentials.updateConnections(
         [...entries.map((e) => e.source), ...items.map((i) => i.id)],
         (records) => {
-          check()
+          check(resetSearch)
           const secrets = new Map(entries.map((e) => [e.item.id, records[e.source]?.fields.apiKey]))
           for (const { source } of entries) delete records[source]
           for (const item of items) {

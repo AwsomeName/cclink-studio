@@ -38,7 +38,7 @@ const HARDWARE_TOOL_DEFINITIONS: ToolDefinition[] = [
   {
     name: 'hardware_write_production_report',
     description:
-      '检查硬件项目生产包，并将结构化检查结果写入项目 hardware/reports 目录下的 Markdown 报告。',
+      '检查硬件项目生产包，并将结构化检查结果写入板子目录的 检查报告.md 自动结果区，保留区外备注。',
     inputSchema: {
       type: 'object',
       properties: {

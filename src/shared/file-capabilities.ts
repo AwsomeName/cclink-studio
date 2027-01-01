@@ -29,7 +29,7 @@ export const fileCapabilities = {
     target: '产品设计',
     instructions:
       '- 当用户仅要求整理喇叭尺寸或分析配合时，不运行建模、不写文件。整理喇叭尺寸只依据明确的实测或图纸，不按像素估算。缺读数先问，资料全时在回复末尾单列一行 SPEAKER 后接 JSON，仅包含 shape（round 或 box）、width（直径或宽）、height（总厚），矩形另含 length（长），单位 mm，数字不带单位。\n' +
-      '- 零件修改：可写资源是零件目录（含 model.step）。先读目录里的 model.js（有的话）和 revision.json 了解当前外形，再用 cad_run_script 提交完整的新脚本，并传 partDir=该零件目录，结果会原地替换零件；目录里没有 model.js 时，脚本以变量 base（原 STEP）为基体修改。不要新建 产品造型/ 版本。用户在 3D 里点选的位置以「点选位置 (x, y, z) mm」给出，坐标就是零件自身坐标，可用 EdgeFinder/FaceFinder 的 containsPoint 选中那里。生成后看实测尺寸是否符合要求，不符合就改脚本重试。',
+      '- 零件修改：先读当前零件目录的 design.json 核对原件、装配、已采纳版本和试装记录。目标副本已完成定位，只修改工作副本，不得写入 design.json、原件、历史文件或 V*.step。先读目录里的 model.js（有的话）和 revision.json 了解当前外形，再用 cad_run_script 提交完整的新脚本，并传 partDir=该零件目录，结果会原地替换零件；目录里没有 model.js 时，脚本以变量 base（原 STEP）为基体修改。不要新建 产品造型/ 版本。用户在 3D 里点选的位置以「点选位置 (x, y, z) mm」给出，坐标就是零件自身坐标，可用 EdgeFinder/FaceFinder 的 containsPoint 选中那里。生成后看实测尺寸是否符合要求，不符合就改脚本重试。',
   },
   production: {
     id: 'production',
@@ -37,10 +37,12 @@ export const fileCapabilities = {
     sidebar: 'production',
     target: '生产资料',
     instructions:
-      '- 板子检查：用 hardware_inspect_production_package（传只读资源目录的绝对路径）等只读工具检查生产资料，把结论和每个问题写进可写的检查报告；问题里写明位号（例如 C83），Studio 会在板上标出。',
+      '硬件生产：按当前板子目录使用 hardware_inspect_production_package 检查资料。需要生成报告时用 hardware_write_production_report 更新检查报告.md 自动结果区，保留手工备注。指出问题对应的实际位号。',
   },
 } as const satisfies Record<string, CapabilityDefinition>
 export function fileCapabilityForConversation(id: string) {
+  if (/^design-[a-f0-9]{64}$/.test(id)) return fileCapabilities['product-shape']
+  if (/^board-[a-f0-9]{64}$/.test(id)) return fileCapabilities.production
   if (/^document-[a-f0-9]{64}$/.test(id)) return fileCapabilities.writing
   if (/^video-[a-f0-9]{64}$/.test(id)) return fileCapabilities['video-creation']
 }

@@ -22,6 +22,7 @@ const allTypes = {
   'project-hub': 1,
   'frontend-hosting': 1,
   'backend-hosting': 1,
+  'cloud-storage': 1,
   'workspace-frontend': 1,
   'custom-capability': 1,
   'workspace-progress': 1,
@@ -54,7 +55,9 @@ const allTypes = {
   'media-production': 1,
   'company-accounts': 1,
   'company-workspace': 1,
-  'work-task': 1,
+  'product-design': 1,
+  'production-board': 1,
+  'project-document': 1,
 } satisfies Record<TabType, 1>
 
 beforeEach(() => {
@@ -69,6 +72,27 @@ afterEach(() => {
 })
 
 describe('workspace isolation', () => {
+  it('restores only a single Drive view and validates its locator', () => {
+    const store = useTabStore.getState()
+    const tab = {
+      ...focus,
+      id: 'drive',
+      type: 'cloud-storage' as const,
+      driveView: { scope: 'studio', folderId: 'folder' },
+    }
+    store.hydrateFromWorkspaceState(
+      { tabs: [tab, { ...tab, id: 'other' }], activeTabId: 'drive' },
+      { workspaceRef: space },
+    )
+    expect(useTabStore.getState().tabs.filter((tab) => tab.type === 'cloud-storage')).toMatchObject(
+      [{ id: 'drive', driveView: tab.driveView }],
+    )
+    store.hydrateFromWorkspaceState(
+      { tabs: [{ ...tab, driveView: { ...tab.driveView, secret: true } }], activeTabId: 'drive' },
+      { workspaceRef: space },
+    )
+    expect(useTabStore.getState().tabs.find((t) => t.id === 'drive')!.driveView).toBeUndefined()
+  })
   it('deduplicates HTML capabilities and round-trips the reference on restore and undo', async () => {
     const store = useTabStore.getState()
     const item = {
@@ -148,7 +172,12 @@ describe('workspace isolation', () => {
 
   it('drops a retired owner tab while restoring the project order', () => {
     const legacy = { ...focus, id: 'old', type: 'owner', ownerAffair: { affairId: 'same' } }
-    const order = { ...focus, type: 'work-task', id: 'order', filePath: '/space/交办/same/事务.md' }
+    const order = {
+      ...focus,
+      type: 'project-document',
+      id: 'order',
+      filePath: '/space/交办/same/事务.md',
+    }
     useTabStore
       .getState()
       .hydrateFromWorkspaceState({ tabs: [legacy, order], activeTabId: legacy.id })
@@ -195,7 +224,7 @@ describe('workspace isolation', () => {
   it('never focuses, reuses or closes over a detached tab from another project', () => {
     const detached = {
       ...focus,
-      type: 'work-task' as const,
+      type: 'project-document' as const,
       id: 'detached',
       workspaceRef: air,
       filePath: '/air/交办/same/事务.md',
@@ -207,7 +236,7 @@ describe('workspace isolation', () => {
       .getState()
       .openTab({ ...detached, workspaceRef: space, filePath: '/space/交办/same/事务.md' })
     const opened = useTabStore.getState().getActiveTab()!
-    expect(opened.type).toBe('work-task')
+    expect(opened.type).toBe('project-document')
     expect(opened.id).not.toBe(detached.id)
     expect(opened.workspaceRef).toEqual(space)
     useTabStore.getState().closeTab(opened.id)

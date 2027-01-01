@@ -1,4 +1,10 @@
-import type { TaskResult } from '@shared/ipc/task-common'
+import './PartEdit.css'
+import type { Tab } from '../../../types'
+import type { DesignDocument } from '@shared/cad/product-design/design-document'
+import { nextVersion } from '@shared/cad/product-design/design-data'
+import { VersionControls } from './VersionControls'
+import { updateDirectoryTab } from '../../agent-conversations/directory-capability'
+import { useTabStore } from '../../../stores/tab-store'
 import {
   useAssemblyMeshes,
   useAssemblyView,
@@ -11,13 +17,12 @@ import {
   type AssemblyInstance,
 } from '@shared/cad/product-design/assembly'
 import { useOuterForm } from './OuterForm'
-import { savedSteps } from '@shared/cad/speaker-fit'
+
 import { cablePath } from '@shared/cad/hinge-cable'
 import { hingeAxis } from '@shared/cad/hinge'
-import { gitStep } from '../../task-tabs/git-step'
 import { useSpeakerFit, emptyFixture, type Fixture } from './SpeakerFitPanel'
 import { makeSpeaker, cutPlane, wireSection } from './speaker-scene'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import {
@@ -25,8 +30,6 @@ import {
   cadScriptVersionLabel,
   type CadScriptRevision,
 } from '@shared/cad/cad-script'
-import type { WorkTaskGitResult } from '@shared/ipc/task-common'
-import type { WorkTaskStatus } from '@shared/task-modes'
 import { useAgentStore } from '../../../stores'
 import { useToastStore } from '../../../components/common/Toast'
 import {
@@ -35,14 +38,8 @@ import {
   disposeObject,
   parseStl,
 } from '../../../components/workbench/three-stage'
-import { showWorkTaskConversation } from '../../task-tabs/task-actions'
+import { designConversation } from './design-navigation'
 import { editMessageBody } from '@shared/message-parts'
-
-/**
- * 零件修改短工作（W4, ADR 0035）. The part directory on disk is the only fact: 改后 is its
- * current model.stl / revision.json, 改前 is the copy Studio kept before the task's first run.
- * Nothing here holds part or version state.
- */
 
 type Vec = { x: number; y: number; z: number }
 
@@ -86,9 +83,7 @@ export function usePartEdit(
   partPath: string | null,
   refreshKey: string,
   active: boolean,
-  partBaseline: (input: {
-    path: string
-  }) => Promise<TaskResult<{ stlBase64: string | null; revisionJson: string | null } | null>>,
+  previous?: string,
 ): PartEditState {
   const [state, setState] = useState<PartEditState>({
     partPath,
@@ -104,15 +99,13 @@ export function usePartEdit(
         const dir = `${root.replace(/\/+$/, '')}/${partPath}`
         const [after, baseline] = await Promise.all([
           readShape(dir),
-          partBaseline({ path: taskPath }),
+          previous
+            ? inspectFiles(root, [partPath + '/' + previous], () => cancelled)
+                .then((parts) => parts[0])
+                .catch(() => null)
+            : null,
         ])
-        const before =
-          baseline.success && baseline.data
-            ? {
-                stl: baseline.data.stlBase64 ? base64ToArrayBuffer(baseline.data.stlBase64) : null,
-                revision: parseRevision(baseline.data.revisionJson),
-              }
-            : null
+        const before = baseline ? { stl: baseline.buffer, revision: null } : null
         if (!cancelled) setState({ partPath, before, after, error: null })
       } catch (error) {
         if (!cancelled)
@@ -125,7 +118,7 @@ export function usePartEdit(
     return () => {
       cancelled = true
     }
-  }, [active, root, partPath, taskPath, refreshKey, partBaseline])
+  }, [active, root, partPath, taskPath, refreshKey, previous])
   return state
 }
 
@@ -162,7 +155,10 @@ export function PartEditTop({
   title,
   hash,
   records,
-  status,
+  design,
+  tab,
+  running,
+  reload,
   partDir,
   root,
   assembly,
@@ -174,13 +170,23 @@ export function PartEditTop({
   title: string
   hash: string
   records: { text: string }[]
-  status: WorkTaskStatus
+  design: DesignDocument
+  tab: Tab
+  running: boolean
+  reload: () => void
   partDir: string
 }): React.ReactElement {
   const [view, setView] = useState<View>('overlay')
-  const [picked, setPicked] = useState<Vec | null>(null)
+  const patch = (patch: Tab['designView']) => {
+    const current = useTabStore.getState().getActiveTab()
+    if (current?.id === tab.id)
+      updateDirectoryTab(tab.id, { designView: { ...current.designView, ...patch } })
+  }
+  const picked = tab.designView?.picked ?? null
+  const setPicked = (point: Vec | null) => patch({ picked: point })
   const toast = useToastStore((s) => s.show)
-  const [fitOpen, setFitOpen] = useState(false)
+  const fitOpen = !!tab.designView?.fitOpen
+  const setFitOpen = (value: boolean) => patch({ fitOpen: value })
   const speaker = useSpeakerFit({
     taskPath,
     title,
@@ -188,7 +194,7 @@ export function PartEditTop({
     records,
     picked,
     partPath: partDir,
-    disabled: status === 'running' || status === 'dropped',
+    disabled: running,
   })
   const before = state.before
   const after = state.after
@@ -196,7 +202,7 @@ export function PartEditTop({
   const target = assembly?.findIndex((i) => i.role === 'target') ?? -1
   const scope = useAssemblyView(taskPath, target)
   const assembled = useAssemblyMeshes(root, assembly)
-  const history = savedSteps(records)
+  const history = design.versions
   const [historic, setHistoric] = useState<{ file: string; buffer: ArrayBuffer } | null>(null)
   const [saving, setSaving] = useState(false)
   const saved = history.find((v) => v.revision === after?.revision?.id)
@@ -216,35 +222,18 @@ export function PartEditTop({
       !saving &&
       !fitOpen &&
       !historic &&
-      (status === 'draft' || status === 'waiting'),
+      !running,
     visible: scope.selected === target && !scope.hidden.includes(target) && !scope.exploded,
-    version: assemblyBaseline(assembly ?? []) + history.length + 1,
+    version: nextVersion(design),
   })
   const fixture: Fixture = fitOpen
     ? speaker.fixture
     : form.fit && scope.selected === target && !scope.exploded
       ? { ...emptyFixture, fit: form.fit, point: form.fit, clip: form.section ? 'wire' : null }
       : emptyFixture
-  const saveVersion = async () => {
-    if (!after?.revision) return
-    setSaving(true)
-    try {
-      const r = await window.cclinkStudio.cad.designStep({
-        kind: 'saveVersion',
-        path: taskPath,
-        expectedHash: hash,
-        revision: after.revision.id,
-      })
-      if (!r.success) throw Error(r.error)
-      if (r.data.kind === 'saveVersion') toast('已保存 ' + partDir + '/' + r.data.file, 'success')
-    } catch (e) {
-      toast(String(e), 'error')
-    } finally {
-      setSaving(false)
-    }
-  }
   const review = async (file: string) => {
     if (!file) {
+      patch({ version: undefined })
       setHistoric(null)
       return
     }
@@ -254,6 +243,7 @@ export function PartEditTop({
       const [item] = await inspectFiles(root, [rel], () => false)
       if (!item || item.hash !== history.find((v) => v.file === file)?.hash)
         throw Error('版本文件已改变')
+      patch({ version: file })
       setHistoric({ file, buffer: item.buffer })
     } catch (e) {
       toast(String(e), 'error')
@@ -261,6 +251,9 @@ export function PartEditTop({
       setSaving(false)
     }
   }
+  useEffect(() => {
+    if (tab.designView?.version) void review(tab.designView.version)
+  }, [taskPath])
   const layer: AssemblyLayer | undefined =
     !fitOpen && assembled?.meshes
       ? {
@@ -293,8 +286,8 @@ export function PartEditTop({
   const tellAgent = async (): Promise<void> => {
     if (!picked) return
     try {
-      const conversationId = await showWorkTaskConversation(taskPath, title, { create: true })
-      if (!conversationId) throw new Error('没有找到这件工作的会话')
+      const conversationId = designConversation(taskPath)
+      if (!conversationId) throw new Error('没有找到零件会话')
       const agent = useAgentStore.getState()
       const current = agent.conversations[conversationId]?.input ?? ''
       const text = `点选位置 (${mm(picked.x)}, ${mm(picked.y)}, ${mm(picked.z)}) mm`
@@ -312,6 +305,24 @@ export function PartEditTop({
 
   return (
     <div className="part-edit-top">
+      <VersionControls
+        root={root}
+        path={taskPath}
+        doc={design}
+        revision={after?.revision?.id}
+        hash={hash}
+        picked={picked}
+        disabled={running || saving || form.editing || !after?.stl}
+        current={historic?.file}
+        review={(file) => {
+          setPicked(null)
+          setFitOpen(false)
+          void review(file)
+        }}
+        reload={reload}
+        section={tab.designView?.section}
+        show={(section) => patch({ section })}
+      />
       <div className="part-edit-bar" role="toolbar" aria-label="零件视图">
         {assembly && (
           <>
@@ -327,47 +338,6 @@ export function PartEditTop({
               <span>整机 {assembly.length} 件</span>
             )}
             <small>基线 V{assemblyBaseline(assembly)}</small>
-            {history.length > 0 && (
-              <select
-                aria-label="回看零件版本"
-                disabled={saving || fitOpen || form.editing}
-                value={historic?.file ?? ''}
-                onChange={(e) => {
-                  setPicked(null)
-                  void review(e.target.value)
-                }}
-              >
-                <option value="">当前工作件</option>
-                {history.map((v) => (
-                  <option key={v.file}>{v.file}</option>
-                ))}
-              </select>
-            )}
-            {form.editing ? null : saved ? (
-              <span title={partDir + '/' + saved.file}>已采纳 {saved.file}</span>
-            ) : (
-              generated &&
-              !fitOpen &&
-              !historic &&
-              status !== 'done' && (
-                <button
-                  className="primary"
-                  disabled={
-                    saving ||
-                    status !== 'waiting' ||
-                    !assembled?.meshes ||
-                    effectiveView === 'before' ||
-                    scope.hidden.includes(target) ||
-                    (scope.isolate && scope.selected !== target) ||
-                    scope.exploded
-                  }
-                  onClick={() => void saveVersion()}
-                >
-                  采纳并保存 V{assemblyBaseline(assembly) + history.length + 1}
-                </button>
-              )
-            )}
-            {status === 'draft' && !form.editing && <span>在右侧发送修改要求</span>}
           </>
         )}
         {after?.revision && !historic && !saved && (
@@ -386,7 +356,7 @@ export function PartEditTop({
         >
           {fitOpen ? '收起试配' : '测量 · 喇叭安装'}
         </button>
-        {fitOpen && assembly && !historic && (status === 'draft' || status === 'waiting') && (
+        {fitOpen && assembly && !historic && !running && (
           <button
             type="button"
             title="先在试配面板填齐参数并勾选已核对，再选择外壁"
@@ -453,11 +423,11 @@ export function PartEditTop({
       <div className="part-edit-stage">
         <div className="part-edit-canvas">
           {assembly && !assembled && !fitOpen ? (
-            <p className="work-task-empty">正在恢复整机…</p>
+            <p className="history-empty">正在恢复整机…</p>
           ) : state.error ? (
-            <p className="work-task-empty">读取零件失败：{state.error}</p>
+            <p className="history-empty">读取零件失败：{state.error}</p>
           ) : !after?.stl && !before?.stl ? (
-            <p className="work-task-empty">
+            <p className="history-empty">
               这个零件目录还没有 model.stl 预览；Agent 第一次生成后这里显示 3D 外形。
             </p>
           ) : (
@@ -1066,113 +1036,4 @@ export function PartViewer({
   }, [picked])
 
   return <div ref={containerRef} className="part-edit-viewer" aria-label="零件 3D 视图" />
-}
-
-export interface PartStep {
-  key: 'start' | 'generate' | 'verify' | 'confirm' | 'commit'
-  label: string
-  state: 'done' | 'active' | 'failed' | 'pending'
-  evidence?: string
-}
-
-/** 开始 → 生成 → 核验 → 等你确认 → 提交, each from task status and the part files on disk. */
-export function partEditSteps(
-  status: WorkTaskStatus | null,
-  state: PartEditState,
-  git?: WorkTaskGitResult,
-): PartStep[] {
-  const generated = partGenerated(state)
-  const measurements = state.after?.revision?.measurements
-  const verified = Boolean(generated && measurements?.valid && measurements.solidCount >= 1)
-  const started = status !== null && status !== 'draft'
-  const finished = status === 'done'
-  return [
-    {
-      key: 'start',
-      label: '开始',
-      state: started ? 'done' : 'active',
-      evidence: started ? undefined : '写好要做什么后点「开始」',
-    },
-    {
-      key: 'generate',
-      label: '生成新外形',
-      state: generated ? 'done' : status === 'running' ? 'active' : 'pending',
-      evidence: generated
-        ? `已生成 ${cadScriptVersionLabel(state.after!.revision!)}：${state.after!.revision!.brief.slice(0, 60)}`
-        : status === 'running'
-          ? 'Agent 正在写建模脚本'
-          : status === 'waiting'
-            ? 'Agent 这一轮没有生成新外形'
-            : undefined,
-    },
-    {
-      key: 'verify',
-      label: '核验',
-      state: verified ? 'done' : generated ? 'failed' : 'pending',
-      evidence: verified
-        ? `OpenCascade 实测 ${formatPartSize(state.after?.revision)}，实体有效`
-        : generated
-          ? '实体无效或为空，不能提交'
-          : undefined,
-    },
-    {
-      key: 'confirm',
-      label: '等你确认',
-      state: finished ? 'done' : status === 'waiting' ? 'active' : 'pending',
-      evidence:
-        status === 'waiting' && verified ? '在上面叠加对比改前改后，没问题就确认并提交' : undefined,
-    },
-    gitStep(status, git),
-  ]
-}
-
-export function PartEditSteps<
-  S extends {
-    key: string
-    label: string
-    state: PartStep['state']
-    evidence?: string
-    progress?: number
-  },
->({
-  steps,
-  actions,
-  label = '零件修改步骤',
-}: {
-  steps: S[]
-  actions: (key: S['key']) => React.ReactNode
-  label?: string
-}): React.ReactElement {
-  const mark = useCallback(
-    (state: PartStep['state']) =>
-      state === 'done' ? '✓' : state === 'active' ? '●' : state === 'failed' ? '✕' : '○',
-    [],
-  )
-  return (
-    <ol className="work-task-steps" aria-label={label}>
-      {steps.map((step) => (
-        <li
-          key={step.key}
-          className={step.state === 'pending' ? '' : step.state}
-          aria-current={step.state === 'active' ? 'step' : undefined}
-        >
-          <span className="work-task-step-mark">{mark(step.state)}</span>
-          <span className="work-task-step-label">
-            {step.label}
-            {step.evidence && <small>{step.evidence}</small>}
-            {step.progress !== undefined && (
-              <span
-                className="work-task-step-progress"
-                role="progressbar"
-                aria-valuenow={step.progress}
-              >
-                <i style={{ width: `${Math.min(100, Math.max(0, step.progress))}%` }} />
-              </span>
-            )}
-          </span>
-          <span className="work-task-step-actions">{actions(step.key)}</span>
-        </li>
-      ))}
-    </ol>
-  )
 }

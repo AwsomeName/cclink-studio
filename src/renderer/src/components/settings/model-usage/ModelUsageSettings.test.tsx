@@ -576,3 +576,41 @@ it('ranks model trend legend by known tokens descending instead of alphabeticall
   expect(legendText).not.toContain('anthropic / claude-a')
   expect(host.querySelector('.web-search-usage table')).toBeNull()
 })
+
+it('shows actual cross counts, isolates legacy remainder and toggles source totals', async () => {
+  const usage = {
+    month: '2027-01',
+    search: 14,
+    fetch: 5,
+    failed: 0,
+    bySource: { techdaily: { search: 12, fetch: 4 }, codex: { search: 2, fetch: 1 } },
+    bySourceAndProvider: {
+      techdaily: { you: { search: 7, fetch: 1 }, deepseek: { search: 3, fetch: 2 } },
+    },
+  }
+  const getStatus = vi.fn(async () => ({
+    success: true,
+    data: { enabled: true, monthlyLimit: 100, usage },
+  }))
+  vi.stubGlobal('cclinkStudio', {
+    webSearch: {
+      getStatus,
+      getUsage: vi.fn(async () => ({
+        success: true,
+        data: { ...usage, month: '2026-12', bySourceAndProvider: undefined },
+      })),
+    },
+  })
+  await act(async () => root.render(<WebSearchUsageSection onOpenSettings={vi.fn()} />))
+  const rows = () =>
+    Array.from(host.querySelectorAll('table[aria-label="联网搜索来源用量"] tbody tr'), (tr) =>
+      Array.from(tr.querySelectorAll('td'), (td) => td.textContent),
+    )
+  expect(rows()[0]).toEqual(['科技日报', '7 / 1', '—', '—', '—', '3 / 2', '2 / 1', '12', '4'])
+  expect(rows()[1].slice(-3)).toEqual(['2 / 1', '2', '1'])
+  await click('仅按来源汇总')
+  expect(rows()[0]).toEqual(['科技日报', '12', '4'])
+  await change('联网搜索月份', '2026-12')
+  await click('交叉明细')
+  expect(rows()[0]).toEqual(['科技日报', '—', '—', '—', '—', '—', '12 / 4', '12', '4'])
+})

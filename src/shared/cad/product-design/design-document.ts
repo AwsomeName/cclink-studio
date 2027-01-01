@@ -1,14 +1,9 @@
-import type { AssemblyInstance } from './assembly'
-import type { WorkTaskMode, WorkTaskStatus } from '../../task-modes'
-
-// The design views and STEP operations only consume this projection of the backing document.
-export interface DesignDocument {
+import type { DesignData } from './design-data'
+export interface DesignDocument extends DesignData {
   properties: {
     title: string
-    mode: WorkTaskMode
-    status: WorkTaskStatus
-    assembly?: AssemblyInstance[]
-    resources: { path: string; access: 'write' | 'read' }[]
+    assembly?: DesignData['assembly']
+    resources: { path: string; access: 'read' | 'write' }[]
   }
   records: { text: string }[]
 }

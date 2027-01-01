@@ -1,5 +1,5 @@
-export const WORK_TASK_SUFFIX = '.work.md'
-export const workTaskModes = [
+export const HISTORY_SUFFIX = '.work.md'
+export const historyModes = [
   'writing',
   'board-check',
   'publishing',
@@ -7,6 +7,6 @@ export const workTaskModes = [
   'ai-video',
   'custom',
 ] as const
-export type WorkTaskMode = (typeof workTaskModes)[number]
-export const workTaskStatuses = ['draft', 'running', 'waiting', 'done', 'dropped'] as const
-export type WorkTaskStatus = (typeof workTaskStatuses)[number]
+export type HistoryMode = (typeof historyModes)[number]
+export const historyStatuses = ['draft', 'running', 'waiting', 'done', 'dropped'] as const
+export type HistoryStatus = (typeof historyStatuses)[number]

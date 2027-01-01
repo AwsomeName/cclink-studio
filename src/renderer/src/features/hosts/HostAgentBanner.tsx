@@ -13,6 +13,13 @@ export function HostAgentBanner(): React.ReactElement | null {
         <span>对话按当前权限档位在这台电脑上执行。</span>
       </div>
     )
+  if (entry.cloud)
+    return (
+      <div className="hosts-banner">
+        <strong>当前主机：{entry.name}</strong>
+        <span>请在原项目会话中指定脚本、输入文件和输出路径。任务状态见主机概览。</span>
+      </div>
+    )
   if (entry.android) {
     if (entry.android.active) {
       return (

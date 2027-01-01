@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { hasNewReply, lastReply } from './conversation-entry'
 import { savedConversationScroll } from './use-conversation-scroll'
+import type { AgentPanelTimelineItem } from '../../components/agent-panel/agent-panel-view'
 
 export const INITIAL_TIMELINE_ITEMS = 16
 const BATCH_ITEMS = 12
@@ -7,18 +9,25 @@ const CONTEXT_ITEMS = 4
 
 interface TimelineItem {
   id: string
+  kind?: string
   conversationId?: string
-  message?: { id: string }
+  message?: { id: string; role?: string; timestamp?: number; isStreaming?: boolean }
 }
 
 const messageIndex = (items: TimelineItem[], id: string) =>
   items.findIndex((item) => (item.message?.id ?? item.id) === id)
 
+function hasUnreadReply(items: TimelineItem[], saved: ReturnType<typeof savedConversationScroll>) {
+  if (!saved?.reply) return false
+  const typed = items as AgentPanelTimelineItem[]
+  return hasNewReply(saved.reply, lastReply(typed), typed)
+}
+
 /** Index of the first item to show when a conversation opens. Zero shows everything. */
 export function initialTimelineStart(scrollKey: string, items: TimelineItem[]): number {
   const tail = Math.max(0, items.length - INITIAL_TIMELINE_ITEMS)
   const saved = savedConversationScroll(scrollKey)
-  if (!tail || !saved || saved.atBottom) return tail
+  if (!tail || !saved || saved.atBottom || hasUnreadReply(items, saved)) return tail
   // A pixel position only makes sense in the complete list.
   if (!saved.anchor) return 0
   const anchor = messageIndex(items, saved.anchor.id)
@@ -55,7 +64,8 @@ export function useProgressiveTimelineStart(
   } else if (start > 0) {
     // After a reconnect the row being read can come back above the part on screen.
     const saved = savedConversationScroll(scrollKey)
-    const anchor = saved?.anchor ? messageIndex(items, saved.anchor.id) : -1
+    const anchor =
+      saved?.anchor && !hasUnreadReply(items, saved) ? messageIndex(items, saved.anchor.id) : -1
     if (anchor >= 0 && anchor < start) next = Math.max(0, anchor - CONTEXT_ITEMS)
   }
   if (items.length && (firstId === undefined || next !== start)) {
@@ -79,6 +89,7 @@ export function useProgressiveTimelineStart(
         // A hidden list has no height. It reports a new size once it is shown.
         if (!list.clientHeight || list.scrollTop >= list.clientHeight) return
         const { items, start } = latest.current
+        if (start <= 0) return
         const next = Math.max(0, start - BATCH_ITEMS)
         prepend(() => setFirstId(next > 0 ? items[next]!.id : null))
       })

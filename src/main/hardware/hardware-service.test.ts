@@ -1,3 +1,4 @@
+import { FileService } from '../fs/file-service'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -11,7 +12,7 @@ vi.mock('electron', () => ({
   },
 }))
 
-import { HardwareService } from './hardware-service'
+import { HardwareService, updateBoardReport } from './hardware-service'
 import { parseHardwareTable } from './bom-parser'
 import { parseGerberLayerGeometry } from './gerber-geometry'
 import { inspectGerberPackage } from './gerber-package-inspector'
@@ -204,7 +205,10 @@ describe('HardwareService', () => {
 
     const service = new HardwareService(cadInspector)
     const summary = await service.scanWorkspace(workspacePath)
-    const reportResult = await service.writeProductionReportMarkdown(workspacePath)
+    const reportResult = await service.writeProductionReportMarkdown(
+      workspacePath,
+      new FileService({ getActiveWorkspace: () => workspacePath }),
+    )
     const reportContent = await readFile(reportResult.filePath, 'utf-8')
 
     expect(cadInspector.inspectModel).toHaveBeenCalledWith(stepPath)
@@ -504,13 +508,48 @@ describe('HardwareService', () => {
     expect(report.risks.some((risk) => risk.title === '未可靠识别外形层')).toBe(true)
   })
 
-  it('writes production reports into the workspace hardware reports folder', async () => {
+  it('keeps examples of report markers in notes and code blocks intact across checks', () => {
+    const start = '<!-- cclink:production:start -->'
+    const end = '<!-- cclink:production:end -->'
+    for (const notes of [
+      '说明：' + start + '\n手工备注\n' + end,
+      ['~~~md', start, '手工备注', end, '~~~'].join('\r\n'),
+      [start, start, '手工备注', end].join('\n'),
+      [start, '手工备注'].join('\n'),
+      [start, '手工备注', end].join('\n'),
+    ]) {
+      const first = updateBoardReport(notes, '# 硬件生产包检查报告\n首次检查')
+      expect(first.startsWith(notes)).toBe(true)
+      const next = updateBoardReport(first, '# 硬件生产包检查报告\n重新检查')
+      expect(next.startsWith(notes)).toBe(true)
+      expect(next).not.toContain('首次检查')
+    }
+  })
+
+  it('updates only the marked board report and appends when markers are missing', async () => {
     await writeFile(join(workspacePath, 'bom_51PIN.csv'), 'Designator,Value\nR1,10k\n')
 
-    const result = await new HardwareService().writeProductionReportMarkdown(workspacePath)
+    const path = join(workspacePath, '检查报告.md')
+    const notes = '手工打样记录\r\n保留原文'
+    await writeFile(path, notes)
+    const service = new HardwareService()
+    const result = await service.writeProductionReportMarkdown(
+      workspacePath,
+      new FileService({ getActiveWorkspace: () => workspacePath }),
+    )
     const content = await readFile(result.filePath, 'utf-8')
 
-    expect(result.filePath).toContain(join(workspacePath, 'hardware', 'reports'))
+    expect(result.filePath).toBe(path)
+    expect(content.startsWith(notes)).toBe(true)
+    await writeFile(path, content + '\n尾注')
+    await service.writeProductionReportMarkdown(
+      workspacePath,
+      new FileService({ getActiveWorkspace: () => workspacePath }),
+    )
+    const updated = await readFile(path, 'utf8')
+    expect(updated.startsWith(notes)).toBe(true)
+    expect(updated.endsWith('\n尾注')).toBe(true)
+    expect(updated.match(/<!-- cclink:production:start -->/g)).toHaveLength(1)
     expect(content).toContain('# 硬件生产包检查报告')
     expect(content).toContain('缺少 Gerber 生产包')
   })

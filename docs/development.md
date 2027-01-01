@@ -217,7 +217,7 @@ Studio preload 只暴露界面职责所需的有界、类型化能力，例如�
 - android/device
 - cclink account/device/realtime
 - codexhost connection/workspace/session
-- owner (Bot) / work-task / scheduled-task
+- Bot / project-affair / scheduled-task / history (read-only)
 - remote workspace/file/Agent/PTY adapter
 
 远程 API 必须使用共享 contract、运行时 parser 和 trusted renderer guard，并继续由主进程

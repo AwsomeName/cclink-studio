@@ -1,6 +1,9 @@
 import { AppDevelopmentTools } from '../mcp/modules/app-development'
 import { hostsIpcEvents } from '../../shared/ipc/hosts'
 import { LocalDelegation } from '../session-delegation/local'
+import { modalComputeModule } from '../mcp/modules/modal-compute'
+import { cloudStorageModule } from '../mcp/modules/cloud-storage'
+import { colabModule } from '../mcp/modules/colab-compute'
 import { localBackendModule } from '../mcp/modules/local-backend'
 import { cloudModule } from '../mcp/modules/cloud-services'
 import { localHostingWorkspace } from '../local-backends/company-products'
@@ -134,6 +137,11 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
 
   if (!runtime.toolHost) return
 
+  if (runtime.modalCompute)
+    runtime.toolHost.registerModule(modalComputeModule(() => runtime.modalCompute))
+  if (runtime.cloudStorage)
+    runtime.toolHost.registerModule(cloudStorageModule(() => runtime.cloudStorage))
+  if (runtime.colab) runtime.toolHost.registerModule(colabModule(() => runtime.colab))
   const ordinary = (root: string) =>
     !!runtime.workspaceStateService &&
     !isFixedSpacePath(runtime.workspaceStateService.getFixedSpaces(), root)
@@ -261,7 +269,7 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
     console.error('[CCLink Studio] agy MCP 工具模块注册失败:', error)
   }
 
-  // AI 视频短工作（W5b）: storyboard edits go through the video project service.
+  // 视频创作: storyboard edits go through the video project service.
   if (runtime.toolHost && runtime.mediaProjectService && runtime.mediaAssetService) {
     try {
       runtime.toolHost.registerModule(

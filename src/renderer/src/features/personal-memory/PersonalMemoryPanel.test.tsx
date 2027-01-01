@@ -8,8 +8,10 @@ import { useAppPageStore } from '../../stores/app-page-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { isCommandBlockedBySettings } from '../shortcuts/use-shortcut-router'
 import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
-import { PersonalMemoryPanel } from './PersonalMemoryPanel'
-import { scope, refreshMemoryPendingBadge, useMemoryLink } from './MemoryProposal'
+import { useAgentStore } from '../../stores/agent-store'
+import { useSettingsStore } from '../../stores/settings-store'
+import { MemoryAgentBanner, PersonalMemoryPanel } from './PersonalMemoryPanel'
+import { MemoryProposal, scope, refreshMemoryPendingBadge, useMemoryLink } from './MemoryProposal'
 
 function sampleView(overrides: Partial<MemoryView> = {}): MemoryView {
   const folderId = '11111111-1111-4111-8111-111111111111'
@@ -18,6 +20,7 @@ function sampleView(overrides: Partial<MemoryView> = {}): MemoryView {
     format: 1,
     knowledge: {
       ready: false,
+      pendingIds: [],
       indexed: 0,
       processing: 0,
       failed: 0,
@@ -237,9 +240,161 @@ describe('PersonalMemoryPanel standalone entry', () => {
       if (same) {
         expect(container!.querySelector('dialog')?.textContent).toContain('Agent 的新版本')
         expect(input.value).toBe('我的草稿')
+        await click('基于最新版本保存草稿')
+        expect(attempts).toEqual([3, 4])
+        expect(container!.querySelector('dialog')).toBeNull()
       } else expect(container!.querySelector('dialog')).toBeNull()
     },
   )
+  it.each(['auto', 'strict', 'full'] as const)(
+    'shows the active %s grant and module disablement',
+    async (mode) => {
+      const settings = useSettingsStore.getState().settings
+      const agent = useAgentStore.getState()
+      try {
+        useSettingsStore.setState({
+          settings: { ...settings, permissionMode: 'full', disabledAgentToolModules: [] },
+        })
+        useAgentStore.setState({
+          activeConversationId: 'chat',
+          conversations: {
+            chat: {
+              runtime: { workspaceRef: localWorkspaceRef('/work') },
+              activeRunId: 'r',
+              runPermission: { runId: 'r', mode },
+            } as never,
+          },
+        })
+        await act(async () => root!.render(<MemoryAgentBanner />))
+        expect(container!.textContent).toContain(
+          mode === 'full' ? '完全访问 · 可管理' : mode === 'auto' ? '自动档' : '严格档',
+        )
+        if (mode !== 'full') expect(container!.textContent).toContain('下一轮')
+        await act(async () =>
+          useSettingsStore.setState({
+            settings: { ...settings, disabledAgentToolModules: ['personal-memory'] },
+          }),
+        )
+        expect(container!.textContent).toContain('已禁用')
+      } finally {
+        await act(async () => {
+          useSettingsStore.setState({ settings })
+          useAgentStore.setState(agent, true)
+        })
+      }
+    },
+  )
+  it('counts a pending knowledge entry once and shows it under 待处理', async () => {
+    const view = sampleView()
+    view.knowledge.pendingIds = [view.entries[0].id, crypto.randomUUID()]
+    view.knowledge.removing = 1
+    view.github.pending = [view.entries[0].id]
+    view.knowledge.processing = 1
+    memoryMock.mockResolvedValue({ view })
+    useAppPageStore.getState().openMemory()
+    await act(async () => root!.render(<PersonalMemoryPanel sidebarVisible sidebarWidth={240} />))
+    await click('待处理')
+    expect(container!.querySelector('.pm-item')?.textContent).toContain('周报')
+    expect(useMemoryLink.getState().pendingCount).toBe(2)
+    expect(container!.textContent).toContain('1 条已删除记忆待撤回')
+  })
+  it('keeps folder inputs on conflict and rechecks changed scope', async () => {
+    const initial = sampleView(),
+      latest = sampleView({ revision: 4 })
+    latest.folders[0].github = true
+    const attempts: MemoryRequest[] = []
+    memoryMock.mockImplementation(async (input) => {
+      if (input.op === 'folder') {
+        attempts.push(input)
+        if (input.revision === 3) return { error: '记忆已变化' }
+      }
+      return { view: attempts.length ? latest : initial }
+    })
+    useAppPageStore.getState().openMemory()
+    await act(async () => root!.render(<PersonalMemoryPanel sidebarVisible sidebarWidth={240} />))
+    await click('文件夹设置')
+    await act(async () =>
+      container!.querySelector<HTMLInputElement>('dialog input[type=checkbox]')!.click(),
+    )
+    await click('确认保存范围')
+    expect(container!.textContent).toContain('已保留输入')
+    await click('确认保存范围')
+    expect(attempts[1]).toMatchObject({ revision: 4, folder: { search: true, github: true } })
+  })
+  it('retains a proposal draft and ticket when the target changes', async () => {
+    const state = useAgentStore.getState()
+    const workspaceRef = localWorkspaceRef('/work')
+    useWorkspaceStore.setState({ activeWorkspaceRef: workspaceRef })
+    useAgentStore.setState({
+      conversations: { chat: { runtime: { workspaceRef }, lastRunId: 'r' } as never },
+    })
+    const attempts: MemoryRequest[] = []
+    const view = sampleView()
+    memoryMock.mockImplementation(async (input) => {
+      if (input.op === 'review')
+        return {
+          review: {
+            workspace: 'A',
+            revision: attempts.length ? 4 : 3,
+            folders: [{ ...view.folders[0], search: !!attempts.length }],
+            uses: [],
+            proposal: { ticket: 'ticket', source: 'Agent', text: '原文' },
+          },
+        }
+      if (input.op === 'decide') {
+        attempts.push(input)
+        if (input.revision === 3) return { error: '记忆已变化' }
+        return { empty: true }
+      }
+      return { view }
+    })
+    try {
+      await act(async () => root!.render(<MemoryProposal conversation="chat" />))
+      expect(container!.textContent).toContain('允许 Agent 搜索')
+      const input = container!.querySelector('textarea')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
+          input,
+          '修改的提议',
+        )
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await click('确认保存')
+      expect(container!.textContent).toContain('已保留输入')
+      await click('确认保存')
+      expect(attempts[1]).toMatchObject({
+        ticket: 'ticket',
+        revision: 4,
+        draft: { text: '修改的提议', workspace: 'A' },
+      })
+    } finally {
+      await act(async () => useAgentStore.setState(state, true))
+    }
+  })
+  it('opens each Cloudflare account independently', async () => {
+    const data = sampleView()
+    data.knowledge.account = 'b'.repeat(32)
+    data.deploy = {
+      name: 'studio-memory-' + 'd'.repeat(24),
+      account: 'a'.repeat(32),
+      step: 5,
+      email: 'a@example.org',
+      domain: 'example',
+      existing: false,
+    }
+    await openSync(data)
+    await click('Cloudflare')
+    const open = vi.spyOn(useAppPageStore.getState(), 'openSettings').mockImplementation(() => {})
+    try {
+      await click('配置手机阅读页账号')
+      await click('配置知识库账号')
+      expect(open.mock.calls.map((args) => args[0])).toEqual(
+        [data.deploy.account, data.knowledge.account].map((id) => 'connections:cloudflare:' + id),
+      )
+    } finally {
+      open.mockRestore()
+    }
+  })
   it('refreshes immediately on an invalidation without waiting for the poll and unsubscribes on exit', async () => {
     let notify = () => {}
     const unsubscribe = vi.fn()

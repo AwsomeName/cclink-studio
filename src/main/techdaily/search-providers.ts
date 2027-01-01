@@ -1,7 +1,17 @@
+import { setTimeout as delay } from 'node:timers/promises'
+import type { TechDailyProvider } from '../../shared/techdaily/techdaily-types'
+import { planSearch, cooldownLabel } from '../../shared/web-search/search-plan'
+import {
+  SEARCH_NAMES,
+  type WebSearchStatus,
+  type TaskSearchChoice,
+} from '../../shared/web-search/web-search-types'
+import type { WebSearchCallOptions } from '../web-search/web-search-service'
+import { WebSearchError } from '../web-search/providers'
 import type { RawSearchItem, QueryLanguage } from './filters'
 
 export interface SearchProvider {
-  readonly id: 'deepseek' | 'searxng'
+  readonly id: TechDailyProvider
   /** null when the provider returns no engine names (no engine allowlist applies). */
   readonly engineAllowlist: string[] | null
   search(
@@ -12,23 +22,48 @@ export interface SearchProvider {
   ): Promise<RawSearchItem[]>
 }
 
-// ── DeepSeek (through WebSearchService, so caps and usage stay in one place) ──
+type StudioProvider = Exclude<TechDailyProvider, 'searxng'>
+function choiceFor(id: StudioProvider): TaskSearchChoice | undefined {
+  return id === 'deepseek' ? { strategy: 'single', providers: ['deepseek'] } : undefined
+}
 
-export interface DeepSeekSearchPort {
+export function studioReadiness(id: StudioProvider, status?: WebSearchStatus) {
+  if (!status || (status.state !== 'ready' && status.state !== 'cooldown'))
+    return { ready: false, reason: status?.reason ?? '联网搜索当前不可用' }
+  const plan = planSearch(status.policy, status.providers, choiceFor(id), { serial: true })
+  if (!plan.providers.length) return { ready: false, reason: plan.skipped.join('，') }
+  const route = plan.providers.map((p) => SEARCH_NAMES[p]).join(' → ')
+  const skipped = plan.cooling.map((r) => SEARCH_NAMES[r.id] + ' ' + cooldownLabel(r.cooldown!))
+  return { ready: true, route: route + (skipped.length ? ' · 跳过 ' + skipped.join('、') : '') }
+}
+
+export function dailyOptions(
+  id: StudioProvider,
+  consumeRequest: () => void,
+  signal?: AbortSignal,
+): WebSearchCallOptions {
+  return { source: 'techdaily', choice: choiceFor(id), signal, consumeRequest }
+}
+
+export interface StudioSearchPort {
   search(
     input: { query: string; count?: number },
-    options: { source: 'techdaily'; signal?: AbortSignal },
+    options: WebSearchCallOptions,
   ): Promise<
     Array<{ title: string; url: string; snippet: string; summary: string; date: string | null }>
   >
 }
 
-export function deepSeekProvider(port: DeepSeekSearchPort): SearchProvider {
+export function studioProvider(
+  port: StudioSearchPort,
+  id: StudioProvider,
+  consumeRequest: () => void,
+): SearchProvider {
   return {
-    id: 'deepseek',
+    id,
     engineAllowlist: null,
     async search(query, _lang, count, signal) {
-      const results = await port.search({ query, count }, { source: 'techdaily', signal })
+      const results = await port.search({ query, count }, dailyOptions(id, consumeRequest, signal))
       return results.map((r) => ({
         title: r.title,
         url: r.url,
@@ -50,6 +85,7 @@ export interface SearxngConnection {
 }
 
 export interface SearxngDependencies {
+  consumeRequest?: () => void
   fetchImpl?: typeof fetch
   sleep?: (ms: number) => Promise<void>
   now?: () => number
@@ -111,7 +147,7 @@ export function searxngProvider(
   searchRaw(query: string, lang: QueryLanguage, signal?: AbortSignal): Promise<SearxngRawResult[]>
 } {
   const fetchImpl = deps.fetchImpl ?? fetch
-  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
+
   const now = deps.now ?? Date.now
   const delayMs = deps.delayMs ?? 3500
   const timeoutMs = deps.timeoutMs ?? 25_000
@@ -123,12 +159,15 @@ export function searxngProvider(
 
   const searchRaw = async (query: string, lang: QueryLanguage, signal?: AbortSignal) => {
     const url = searxngSearchUrl(connection.baseUrl, query, lang)
+    const sleep = deps.sleep ?? ((ms: number) => delay(ms, undefined, { signal }))
     let backoff = 3000
     for (let attempt = 0; attempt < 3; attempt++) {
       const wait = lastHit + delayMs - now()
       if (wait > 0) await sleep(wait)
       lastHit = now()
       const timeout = AbortSignal.timeout(timeoutMs)
+      if (signal?.aborted) throw new WebSearchError('CANCELLED', '已取消')
+      deps.consumeRequest?.()
       let response: Response
       try {
         response = await fetchImpl(url, {
@@ -145,6 +184,7 @@ export function searxngProvider(
         }
         throw new SearxngError(`无法连接 SearXNG：${(error as Error).message || '网络错误'}`)
       }
+      if (signal?.aborted) throw new WebSearchError('CANCELLED', '已取消')
       if (response.status === 429 && attempt < 2) {
         await sleep(backoff)
         backoff *= 2

@@ -1,6 +1,6 @@
-import { rollupObject } from './rollup-json'
 import { expect, it, vi } from 'vitest'
 import type { RollupRun } from '../../shared/project-rollup'
+import { weekStart } from './rollup-synthesis'
 import { runText } from '../agent/text-runtime'
 import { rewrite, preservesRewrite } from './rollup-rewrite'
 const header = '|事项|进展记录|计划|\n|---|---|---|\n'
@@ -30,108 +30,67 @@ it('allows a new week, new plans, regrouping and changed captions but protects i
   expect(preservesRewrite('# 图\n<img src="a.jpg">', '# 图\n无')).toBe(false)
   expect(preservesRewrite('# 图\n![图][a]\n\n[a]: a.jpg', '# 图\n![图](a.jpg)')).toBe(true)
 })
-function setup(base: string) {
+const response = (markdown: string) => JSON.stringify({ markdown, sources: [], review: [] })
+function setup(base: string, answer: string) {
   const controller = new AbortController()
-  const invoke = vi.fn(async (slot: string, data: { markdown?: string; outline?: unknown[] }) => {
+  const invoke = vi.fn(async (slot: string) => {
     if (slot === 'agy') throw Error('timeout')
-    return JSON.stringify(
-      data.outline
-        ? { order: data.outline.map((_, i) => i) }
-        : { markdown: data.markdown?.replaceAll('重复进展', '验证完成') },
-    )
+    return answer
   })
-  const run = { attempts: [] } as unknown as RollupRun
   const start = () =>
     rewrite({
       base,
-      run,
+      rules: '按规则编写',
       signal: controller.signal,
-      rules: '按进展排序',
       order: ['agy', 'codex', 'claude-local'],
-      progress: async () => {},
+      run: { date: '2027-01-01', attempts: [] } as unknown as RollupRun,
+      materials: { profiles: [], reports: [], pending: [] },
       generate: (req) => {
         expect(req.timeoutMs).toBe(300_000)
+        const data = JSON.parse(req.prompt.split('\n').at(-1)!)
+        expect(data.markdown).toBe(base)
+        expect(data.weekStart).toBe('2026-12-28')
+        if (data.candidate)
+          return Promise.resolve({
+            text: '{"issues":[]}',
+            engine: { slot: 'codex', ms: 1 },
+            attempts: [],
+          })
         return runText(
           req,
           async () => {},
-          async (slot) => ({
-            text: await invoke(slot, JSON.parse(req.prompt.split('\n').at(-1)!)),
-          }),
+          async (slot) => ({ text: await invoke(slot) }),
         )
       },
     })
-  return { start, invoke, controller }
+  return { invoke, start, controller }
 }
-it('uses one whole-document call up to the threshold and never sends sensitive sources', async () => {
-  const { start, invoke } = setup((before + '\n').padEnd(10_000, '实'))
-  expect((await start()).markdown).toContain('验证完成')
+it('reads even a long single row and distant legacy entries together, accepting semantic compression', async () => {
+  const full = before + '长'.repeat(60000) + '\n## 待归类进展\n原始材料'
+  const after = intro + '## 已整合\n新计划 ![新图注](../../assets/a.png)'
+  const { invoke, start } = setup(full, '说明\n' + response(after) + '\n完毕')
+  expect((await start()).markdown.trim()).toBe(after)
   expect(invoke.mock.calls.map(([s]) => s)).toEqual(['agy', 'codex'])
-  const secret = setup(before + '\npassword=ThisIsFake12345')
+  expect(weekStart('2027-01-04')).toBe('2027-01-04')
+})
+it('does not send secrets or retry cancellations', async () => {
+  const secret = setup(before + 'password=DoNotSend1234', '{}')
   await expect(secret.start()).rejects.toThrow('敏感')
   expect(secret.invoke).not.toHaveBeenCalled()
-})
-it('splits a long table on rows, preserves original failed blocks and only switches once', async () => {
-  const body =
-    intro +
-    '## 项目\n' +
-    header +
-    '|产品|重复进展|计划|\n'.repeat(4800) +
-    '## 尾部\n' +
-    header +
-    '|产品|重复进展|发布|\n'
-  const { start, invoke } = setup(body)
-  invoke
-    .mockRejectedValueOnce(Error())
-    .mockResolvedValueOnce('{"order":[0,2,1]}')
-    .mockResolvedValueOnce(JSON.stringify({ markdown: intro }))
-    .mockResolvedValueOnce('{"markdown":"删掉计划"}')
-  const result = await start()
-  expect(result.markdown).toContain('重复进展|发布')
-  expect(result.markdown.indexOf('尾部')).toBeLessThan(result.markdown.indexOf('## 项目'))
-  expect(result.warnings).toHaveLength(1)
-  expect(result.markdown.match(/验证完成/g)).toHaveLength(4800)
-  expect(
-    invoke.mock.calls
-      .slice(1)
-      .every(([slot, data]) => slot === 'codex' && (data.markdown?.length ?? 0) <= 10_000),
-  ).toBe(true)
-})
-it('refuses all-failed candidates and propagates cancellation', async () => {
-  const bad = setup(before)
-  bad.invoke.mockResolvedValue('{}')
-  await expect(bad.start()).rejects.toThrow('全部')
-  const cancelled = setup(before)
-  cancelled.invoke.mockImplementationOnce(async () => {
-    cancelled.controller.abort()
+  const cancel = setup(before, '{}')
+  cancel.invoke.mockImplementationOnce(async () => {
+    cancel.controller.abort()
     return '{}'
   })
-  await expect(cancelled.start()).rejects.toThrow()
-  expect(cancelled.invoke).toHaveBeenCalledTimes(1)
+  await expect(cancel.start()).rejects.toThrow()
+  expect(cancel.invoke).toHaveBeenCalledTimes(1)
 })
-
-it('reads a unique response wrapped in prose with braces in strings', async () => {
-  const { start, invoke } = setup(before)
-  invoke.mockResolvedValueOnce('说明\n' + JSON.stringify({ markdown: before }) + '\n以上为整理结果')
-  expect((await start()).markdown).toBe(before)
-  expect(rollupObject('说明 {"text":"} {","nested":{"key":1}} 后记')).toMatchObject({ text: '} {' })
-  for (const text of ['{} {}', '{"a":', '[{}]', '{{}', '{} {', '{} }', '说明'])
-    expect(() => rollupObject(text)).toThrow()
-})
-
-it('lets long documents place pending items into their destination section', async () => {
-  const large =
-    intro +
-    '## 其他\n' +
-    '内容'.repeat(4700) +
-    '\n\n## 产品\n' +
-    header +
-    '|应用|开始|下一步|\n\n## 待归类进展\n- 进展'.padEnd(680, ' ')
-  const { start, invoke } = setup(large)
-  const result = await start()
-  expect(result.warnings).toEqual([])
-  expect(
-    invoke.mock.calls.some(
-      ([, data]) => data.markdown?.includes('## 产品') && data.markdown.includes('## 待归类进展'),
-    ),
-  ).toBe(true)
+it.each([
+  '（report/app）',
+  '\n## 待归类进展',
+  '![图](https://invalid/new.png)',
+  'password=DoNotSend1234',
+])('rejects unsafe or unfinished full documents: %s', async (bad) => {
+  const { start } = setup(intro, response(intro + bad))
+  await expect(start()).rejects.toThrow()
 })

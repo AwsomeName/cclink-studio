@@ -145,7 +145,7 @@ describe('StudioSessionToolModule unified authorization regression', () => {
         { trustedWorkspace: { kind: 'global', workspaceKey: null } },
         { trustedWorkspace: { kind: 'remote', workspaceKey: 'remote' } },
         { scheduledTaskPolicy: { allowedTools: [] } as never },
-        ...['bot-worker-x', 'owner-desk-x', 'owner-affair-x', 'work-task-1', 'bot-decide-x'].map(
+        ...['bot-worker-x', 'owner-desk-x', 'owner-affair-x', 'history-1', 'bot-decide-x'].map(
           (conversationId) => ({ conversationId }),
         ),
       ]

@@ -26,7 +26,7 @@ it('keeps project work and Gerber semantics only in the owning project', () => {
   for (const path of ['/a/one.work.md', '/a/one.longterm.md']) {
     expect(localFileDraft(info(path), null).type).toBe('editor')
     expect(localFileDraft(info(path), '/a').type).toBe(
-      path.endsWith('.work.md') ? 'work-task' : 'editor',
+      path.endsWith('.work.md') ? 'project-document' : 'editor',
     )
   }
   for (const ext of ['obj', 'mtl', 'glb'])
@@ -49,7 +49,7 @@ it('opens an archive through the ordinary Markdown path without writing or regis
     cclinkStudio: {
       fs: { resolveLocalFile, writeFile: write, saveTextDocument: write },
       scheduledTasks: { save: write, list: write },
-      workTask: { read: write },
+      historyFiles: { read: write },
     },
   })
   const id = await openLocalFile(path)
@@ -135,6 +135,23 @@ it.each(['cclink', 'codexhost'] as const)(
     expect(useTabStore.getState().tabs[0]).toBe(dirty)
   },
 )
+
+it('keeps strict workspace opens scoped and rejects a linked directory swapped during open', async () => {
+  useWorkspaceStore.getState().commitActiveWorkspace({ kind: 'local', path: '/a' })
+  const path = '/a/notes/page.html'
+  const resolveLocalFile = vi.fn(async () => info('/outside/page.html'))
+  vi.stubGlobal('window', { cclinkStudio: { fs: { resolveLocalFile } } })
+  try {
+    await openLocalFile(path, { workspaceOnly: true })
+    expect(useToastStore.getState().message).toContain('文件不在会话所属工作空间内')
+    resolveLocalFile.mockResolvedValueOnce(info('/first/page.html'))
+    await openLocalFile(path, { workspaceOnly: 'include-linked-directories' })
+    expect(useToastStore.getState().message).toContain('文件或所属项目已变化')
+    expect(useTabStore.getState().tabs).toHaveLength(0)
+  } finally {
+    useToastStore.getState().dismiss()
+  }
+})
 
 it('never duplicates a local preview into an ordinary browser descriptor', async () => {
   useWorkspaceStore.getState().commitActiveWorkspace({ kind: 'local', path: '/a' })

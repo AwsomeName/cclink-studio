@@ -280,7 +280,7 @@ export class LocalCodexBackend implements IAgentBackend {
       scheduledTaskPolicy: options.scheduledTaskPolicy,
       articlePublishingPolicy: options.articlePublishingPolicy,
       imageResearchPolicy: options.imageResearchPolicy,
-      ...(options.workTaskPolicy ? { workTaskPolicy: options.workTaskPolicy } : {}),
+      ...(options.affairDiscussion ? { affairDiscussion: options.affairDiscussion } : {}),
       agentBackend: 'codex',
       ...(canInheritNativeMcp(options, this.scope, operation) ? { nativeMcp: true } : {}),
       agentScope: this.scope,
