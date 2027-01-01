@@ -718,7 +718,8 @@ async function main() {
         (await page.locator('.promotional-video-sidebar').count()) === 0,
       'hardware activity still mixes video content',
     )
-    await page.waitForFunction(
+    await waitForAsyncFunction(
+      page,
       async (workspacePath) => {
         const { useHardwareStore } = await import('/src/stores/hardware-store.ts')
         const state = useHardwareStore.getState()
@@ -732,9 +733,12 @@ async function main() {
       separationWorkspace,
       { timeout: 10_000 },
     )
-    const hardwareSection = page.locator('.hardware-production-section')
-    await hardwareSection.getByRole('button', { name: '检查', exact: true }).click()
-    await page.waitForFunction(
+    await page
+      .locator('.board-sidebar')
+      .getByRole('button', { name: '检查生产资料', exact: true })
+      .click()
+    await waitForAsyncFunction(
+      page,
       async () => {
         const { useHardwareStore } = await import('/src/stores/hardware-store.ts')
         const state = useHardwareStore.getState()
@@ -743,7 +747,12 @@ async function main() {
       undefined,
       { timeout: 10_000 },
     )
-    await hardwareSection.getByRole('button', { name: '报告', exact: true }).click()
+    const board = page.locator('.board-workspace')
+    await board.getByRole('button', { name: '检查报告.md', exact: true }).click()
+    await board
+      .locator('article')
+      .getByText('硬件生产包检查报告', { exact: true })
+      .waitFor({ timeout: 10_000 })
     const reportPath = await waitForAsyncFunction(
       page,
       async () => {
@@ -754,7 +763,10 @@ async function main() {
       undefined,
       { timeout: 10_000 },
     ).then((handle) => handle.jsonValue())
-    assert(reportPath, 'hardware report path missing after write')
+    assert(
+      reportPath === join(separationWorkspace, '检查报告.md'),
+      'unexpected hardware report path: ' + reportPath,
+    )
     const reportText = await readFile(reportPath, 'utf8')
     assert(reportText.includes('硬件生产包检查报告'), 'hardware report content missing')
     await page.setViewportSize({ width: 900, height: 420 })

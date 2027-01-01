@@ -87,8 +87,18 @@ export function tabMatchesWorkspace(
   }
   if (remote || tab.type === 'remote-file' || tab.type === 'remote-conversation') return false
   if (key === null) return true
+  // Board and design tabs bind a project directory, which may be the local root itself.
+  const atDirectoryRoot =
+    (tab.type === 'production-board' || tab.type === 'product-design') &&
+    ref?.kind === 'local' &&
+    ref.path === key &&
+    tab.filePath === key &&
+    /^(\/|[a-z]:[\\/])/i.test(key) &&
+    !key.includes('\0') &&
+    !key.split(/[\\/]/).some((part) => part === '..' || part === '.')
   if (
     typeof tab.filePath === 'string' &&
+    !atDirectoryRoot &&
     !isWorkspaceFile(tab.filePath, key) &&
     !isLocalExternalFile(tab)
   )
