@@ -1,3 +1,4 @@
+import { matchesCsdnPublication } from '../../shared/article-publishing/csdn-draft-anchor'
 import { openXiaohongshuLocalDraft } from './xiaohongshu-draft-recovery'
 import type { ArticlePublishingDetailResult } from '../../shared/article-publishing/article-publishing-types'
 import type { Page } from 'playwright-core'
@@ -27,6 +28,7 @@ interface RecoverExactDraftInput {
 }
 
 interface RecoverExactPublicationInput {
+  expectedDraftId?: string
   visiblePublicationUrl?: string
   expectedPlatformAccountId: string
   expectedTitle: string
@@ -295,7 +297,15 @@ export class CsdnDraftRecoveryCoordinator {
   async recoverExactPublication(input: RecoverExactPublicationInput): Promise<{
     url: string
     observedAt: string
+    publicationBlocker?: string
   }> {
+    const csdn = input.expectedPlatformAccountId.startsWith('csdn:')
+    const matchesIdentity = (url: string) =>
+      !csdn ||
+      (!!input.expectedDraftId &&
+        matchesCsdnPublication(url, input.expectedPlatformAccountId, input.expectedDraftId))
+    if (input.visiblePublicationUrl && !matchesIdentity(input.visiblePublicationUrl))
+      throw new Error('公开地址与原账号或原稿 ID 不一致')
     if (input.visiblePublicationUrl) {
       const page = await input.navigate(input.visiblePublicationUrl)
       const published = await this.readSettledPage(
@@ -310,10 +320,15 @@ export class CsdnDraftRecoveryCoordinator {
       )
       if (
         published.pageKind !== 'published-article' ||
+        !matchesIdentity(published.url) ||
         normalizeText(published.title.value) !== normalizeText(input.expectedTitle)
       )
         throw new Error('可见发布结果不是原账号原文章，已停止只读恢复')
-      return { url: published.url, observedAt: published.observedAt }
+      return {
+        url: published.url,
+        observedAt: published.observedAt,
+        publicationBlocker: published.publicationBlocker,
+      }
     }
     let page = await input.navigate(this.managementUrl)
     const management = await this.readSettledPage(
@@ -330,7 +345,7 @@ export class CsdnDraftRecoveryCoordinator {
     this.requireAccount(management.platformAccountId, input.expectedPlatformAccountId, '文章管理页')
     const expectedTitle = normalizeText(input.expectedTitle)
     const matches = management.publishedLinks.filter(
-      (link) => normalizeText(link.title) === expectedTitle,
+      (link) => matchesIdentity(link.url) && normalizeText(link.title) === expectedTitle,
     )
     if (matches.length !== 1) {
       throw new Error(
@@ -348,14 +363,18 @@ export class CsdnDraftRecoveryCoordinator {
         Boolean(probe.platformAccountId) &&
         Boolean(probe.title.value.trim()),
     )
-    if (published.pageKind !== 'published-article') {
+    if (published.pageKind !== 'published-article' || !matchesIdentity(published.url)) {
       throw new Error('候选页面不是可识别的 平台公开文章')
     }
     this.requireAccount(published.platformAccountId, input.expectedPlatformAccountId, '公开文章页')
     if (normalizeText(published.title.value) !== expectedTitle) {
       throw new Error('公开文章标题与任务标题不一致')
     }
-    return { url: published.url, observedAt: published.observedAt }
+    return {
+      url: published.url,
+      observedAt: published.observedAt,
+      publicationBlocker: published.publicationBlocker,
+    }
   }
 
   private requireAccount(actual: string | undefined, expected: string, pageLabel: string): void {

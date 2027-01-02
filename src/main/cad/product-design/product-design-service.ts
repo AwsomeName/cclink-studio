@@ -101,7 +101,10 @@ function projection(data: DesignData, dir: string, access: 'read' | 'write' = 'w
   }
 }
 export class ProductDesignService {
-  constructor(private readonly files: FileService) {}
+  constructor(
+    private readonly files: FileService,
+    readonly bambu?: import('./open-bambu').BambuOpenService,
+  ) {}
   private async folder(root: string, path: string) {
     const dir = await local(root, dirname(path))
     if (!/^产品设计\/[^/]+$/.test(dir) || path !== join(root, dir, 'design.json'))

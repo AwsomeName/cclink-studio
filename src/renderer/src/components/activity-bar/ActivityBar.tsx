@@ -56,6 +56,7 @@ import {
 } from '../common/Icons'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { isProjectNavPanel, isViewingProjectNav } from '../../stores/ui-store'
+import { useCapabilities } from '../../features/custom-capability/capability-projection'
 import { isStandardProject } from '../../stores/workspace-store'
 import type { ActivityPanel } from '../../types'
 import {
@@ -264,6 +265,7 @@ function ProjectActivities(): React.ReactElement {
 
   useDetectRegisteredSite()
   const nav = isProjectNavPanel(activePanel)
+  const capabilityHome = useCapabilities((s) => s.homeId)
   const homeSelected = nav && activeTab?.type === 'workspace-home' && !activeTab.settingsSection
   const hosting = activeRef.kind === 'local' && !fixed
   const project = hosting || activeRef.kind === 'remote'
@@ -301,8 +303,8 @@ function ProjectActivities(): React.ReactElement {
           hint: 'HTML 页面与网址',
           active:
             activePanel === 'frontend-hosting' ||
-            (nav && !!activeTab && frontendTab(activeTab, activeRef.path)),
-          open: () => openHosting(activeRef.path, 'frontend'),
+            (nav && !!activeTab && frontendTab(activeTab, activeRef)),
+          open: () => openHosting(activeRef, 'frontend'),
         }),
         projectEntry({
           id: 'backend-hosting',
@@ -571,13 +573,19 @@ function ProjectActivities(): React.ReactElement {
             : undefined
         }
         defaultHint={
-          workspaceType === 'diary' ? '普通模式 · 空间首页' : '普通模式 · 首页与项目会话'
+          capabilityHome
+            ? '文件（默认能力）'
+            : workspaceType === 'diary'
+              ? '普通模式 · 空间首页'
+              : '普通模式 · 首页与项目会话'
         }
         openDefault={() => {
           if (activeRef.kind === 'global') {
             void useCommandStore.getState().executeCommand('workspace.home', { source: 'toolbar' })
             return
           }
+          if (capabilityHome) return showProjectFiles()
+          if (project) useUIStore.getState().showPanel('workspace-home')
           showDefaultWorkspaceHome(activeRef)
         }}
       />

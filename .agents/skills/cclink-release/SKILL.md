@@ -15,7 +15,7 @@ description: 开发会话只提交本地 main。只有独立发版会话负责�
 
 ## 同步代码
 
-1. 用 `git remote get-url origin` 核对目标为 `AwsomeName/cclink-studio`，用 `git status -sb` 查看分支、暂存区和工作区。提交或推送 `main` 前检查 `git rev-parse --git-common-dir` 返回目录下的 `cclink-release.lock`，与正式脚本及其他 worktree 共用同一把锁。写入锁被占用时等它释放，再重新获取远端并核对差异。单独的 `studio-publisher.lock` 仅排斥其他发布，等待检查和云端打包时可正常交付。
+1. 用 `git remote get-url origin` 核对目标为 `AwsomeName/cclink-studio`，用 `git status -sb` 查看分支、暂存区和工作区。提交或推送 `main` 前检查 `git rev-parse --git-common-dir` 返回目录下的 `cclink-release.lock`，与正式脚本及其他 worktree 共用同一把锁。写入锁被占用时等它释放，再重新获取远端并核对差异。单独的 `studio-publisher.lock` 在脚本层仅排斥其他发布，但从冻结范围到收尾完成，其他会话一律不得合并或提交到 `main`，包括等待检查和云端打包期间。
 2. 获取远端分支和标签。用 `git log --left-right --oneline HEAD...origin/main` 复核双方独有提交，核对未登记提交、未提交文件、隔离工作树和补丁。保留其他会话的在途改动，禁止代为暂存。
 3. 仅同步时运行 `node scripts/release/sync-main.mjs`。脚本获取最新远端，远端领先则仅快进，本地领先则对已登记提交集中验证并一次推送，最后核对两端 SHA。双方分叉或存在覆盖风险时保留现场并报告，未经授权不得合并或强推。仅同步请求到此结束。
 4. 正式发布时，若远端领先，先通过同步入口快进并复核新源码，再重新启动正式入口。若本地领先，正式入口会统一检查和推送，无需先单独推送。

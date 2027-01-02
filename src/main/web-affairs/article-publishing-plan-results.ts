@@ -143,7 +143,10 @@ export function foldArticlePublishingPlanResults(
             : effect.status === 'result-unknown'
               ? 'unknown'
               : 'running',
-        `派发闸门已通过 · ${effect.dispatchedAt} · ${effect.kind}/${effect.targetId}；结果另行核验`,
+        `派发闸门已通过 · ${effect.dispatchedAt} · ${effect.kind}/${effect.targetId}；结果另行核验` +
+          (state.adapterId === 'weibo' && effect.kind === 'publish' && effect.weiboRequestShape
+            ? '。' + effect.weiboRequestShape
+            : ''),
       )
       if (effect.kind === 'publish' && state.adapterId === 'juejin')
         put(

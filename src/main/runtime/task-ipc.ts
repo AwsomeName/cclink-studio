@@ -18,6 +18,7 @@ async function run<T>(operation: () => Promise<T>): Promise<HistoryResult<T>> {
 }
 
 export function registerTaskIpc(options: {
+  bambu: import('../cad/product-design/open-bambu').BambuOpenService
   projects?: import('../fs/project-files').ProjectFiles
   affairs: ProjectAffairHarness
   notifyAffair: (root: string) => void
@@ -70,7 +71,7 @@ export function registerTaskIpc(options: {
   registerProductDesignIpc(
     guard,
     fileService,
-    new ProductDesignService(fileService),
+    new ProductDesignService(fileService, options.bambu),
     inWorkspace,
     options.projects,
   )

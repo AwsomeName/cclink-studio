@@ -146,7 +146,7 @@ export async function runChange(ref: RemoteWorkspaceRef, action: Action) {
           ? { capabilityId: command.id, mode: 'design', name: command.name }
           : scope === 'promotion'
             ? { folder: action.folder! }
-            : { plan: marker },
+            : { plan: marker, ...(scope === 'frontend' ? { frontend: true } : {}) },
         command?.text ?? action.text!,
         check,
         (session, turn) => {
@@ -154,7 +154,7 @@ export async function runChange(ref: RemoteWorkspaceRef, action: Action) {
           Object.assign(receipt, { session, turn })
           reportSent()
           if (command) action.bound?.(command.id, session)
-          progress('等待远端回执')
+          progress(scope === 'frontend' && submitted ? '已发送，等待远端回执' : '等待远端回执')
         },
         () => {
           submitted = true
@@ -200,6 +200,11 @@ export async function runChange(ref: RemoteWorkspaceRef, action: Action) {
 
 // Recovery has no dispatch path. Reconnect, reload and explicit retries only
 // ask the main process to compare originals against the saved expectations.
+export function useChangeStatus(ref: RemoteWorkspaceRef | undefined, scope: ChangeScope) {
+  const key = ref ? keyOf(ref, scope) : ''
+  return views((s) => s[key])
+}
+
 export function useChangeView(
   ref: RemoteWorkspaceRef | undefined,
   scope: ChangeScope,
@@ -209,7 +214,7 @@ export function useChangeView(
   const online = useWorkspaceStore((s) => s.remoteStatus?.state === 'online')
   useCclinkStore((s) => s.session.user?.id)
   const key = ref ? keyOf(ref, scope) : ''
-  const view = views((s) => s[key])
+  const view = useChangeStatus(ref, scope)
   const resume = async () => {
     if (!ref || views.getState()[key]?.busy) return
     const { call, migrate, check, update, failure } = channel(ref, scope)

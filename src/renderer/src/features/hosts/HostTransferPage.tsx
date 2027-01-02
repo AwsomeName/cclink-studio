@@ -474,13 +474,19 @@ export function HostTransferPage() {
               : interrupted
                 ? ' · ' + interrupted + ' 项已中断'
                 : ''}
-            <span>{count ? '传输经过本机，合盖或退出可能中断' : '只复制，不删除源文件'}</span>
+            <span>
+              {count
+                ? '传输经过本机，合盖或退出可能中断'
+                : '适合传少量小文件，大文件或大量文件暂不建议'}
+            </span>
           </>
         }
       >
         {message && <p role="alert">{message}</p>}
         {!jobs.length && (
-          <div className="xfer-note">选中一栏的文件或文件夹，拖到另一栏即可开始复制</div>
+          <div className="xfer-note">
+            选中一栏的文件或文件夹，拖到另一栏即可开始复制，不删除源文件
+          </div>
         )}
         {[...jobs]
           .sort((a, b) => Number(pending(b)) - Number(pending(a)))

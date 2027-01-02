@@ -1,3 +1,4 @@
+import { platformReviewLabel } from '@shared/article-publishing/submission'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { WebAffair, WebAffairNodeStatus } from '@shared/web-affairs/web-affair-types'
 import type { WebResourceSnapshot } from '@shared/web-resources/web-resource-types'
@@ -195,7 +196,8 @@ export function WebAffairTab({ affairId }: { affairId: string }): React.ReactEle
         </div>
         <div className="web-affair-tab-summary">
           <strong className={`web-affair-status ${affair.status}`}>
-            {WEB_AFFAIR_STATUS_LABELS[affair.status]}
+            {platformReviewLabel(affair.articlePublishing) ??
+              WEB_AFFAIR_STATUS_LABELS[affair.status]}
           </strong>
           <span>{progress}%</span>
         </div>
@@ -299,7 +301,11 @@ export function WebAffairTab({ affairId }: { affairId: string }): React.ReactEle
                   >
                     <span>{index + 1}</span>
                     <strong>{node.title}</strong>
-                    <em>{WEB_AFFAIR_NODE_STATUS_LABELS[node.status]}</em>
+                    <em>
+                      {(node.status === 'waiting-human'
+                        ? platformReviewLabel(affair.articlePublishing)
+                        : undefined) ?? WEB_AFFAIR_NODE_STATUS_LABELS[node.status]}
+                    </em>
                     {dependencies.length > 0 ? (
                       <small>前置：{dependencies.join('、')}</small>
                     ) : (
@@ -326,7 +332,11 @@ export function WebAffairTab({ affairId }: { affairId: string }): React.ReactEle
               <h3>{selectedNode.title}</h3>
               <DetailRow
                 label="当前状态"
-                value={WEB_AFFAIR_NODE_STATUS_LABELS[selectedNode.status]}
+                value={
+                  (selectedNode.status === 'waiting-human'
+                    ? platformReviewLabel(affair.articlePublishing)
+                    : undefined) ?? WEB_AFFAIR_NODE_STATUS_LABELS[selectedNode.status]
+                }
               />
               <DetailRow
                 label="当前责任人"
@@ -359,7 +369,8 @@ export function WebAffairTab({ affairId }: { affairId: string }): React.ReactEle
                 onError={(message) => setError(message)}
               />
 
-              {selectedNode.availableTransitions.length > 0 ? (
+              {selectedNode.availableTransitions.length > 0 &&
+              !platformReviewLabel(affair.articlePublishing) ? (
                 <div className="web-affair-node-update">
                   <label>
                     更新办理状态

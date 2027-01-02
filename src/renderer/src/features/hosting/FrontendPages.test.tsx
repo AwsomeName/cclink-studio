@@ -67,7 +67,7 @@ beforeEach(async () => {
   history().hydrate(null, ref.path)
   host = document.createElement('div')
   app = createRoot(host)
-  await act(async () => app.render(<FrontendPages root={ref.path} />))
+  await act(async () => app.render(<FrontendPages root={ref} />))
   await click('网站')
 })
 afterEach(async () => {

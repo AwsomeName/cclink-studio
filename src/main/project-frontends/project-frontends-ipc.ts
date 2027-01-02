@@ -1,5 +1,7 @@
+import { z } from 'zod'
+import { projectRefSchema } from '../../shared/ipc/remote-workspace-ref-schema'
 import { projectFrontendsIpc, frontendInput } from '../../shared/ipc/project-frontends'
-import { bindIpcParser, ipcArgs } from '../../shared/ipc/contract'
+import { bindIpcParser } from '../../shared/ipc/contract'
 import {
   registerTrustedIpcContract,
   captureForegroundWorkspace,
@@ -9,11 +11,8 @@ import type { ProjectFrontendsService } from './project-frontends-service'
 const projectFrontendsIpcContracts = {
   request: bindIpcParser(
     projectFrontendsIpc.request,
-    (args) => {
-      if (args.length !== 2 || typeof args[0] !== 'string' || args[0].length > 4096)
-        throw Error('workspace')
-      return ipcArgs(args[0], frontendInput.parse(args[1]))
-    },
+    (args) =>
+      z.tuple([z.strictObject({ workspaceRef: projectRefSchema }), frontendInput]).parse(args),
     () => ({ error: '请核对相对路径、名称和网址，仅支持 HTML 或不含用户名密码的 HTTP(S) 地址' }),
   ),
 }
@@ -25,12 +24,11 @@ export function registerProjectFrontendsIpc(
   registerTrustedIpcContract(
     projectFrontendsIpcContracts.request,
     guard,
-    async (event, root, input) => {
+    async (event, { workspaceRef: ref }, input) => {
       const current = captureForegroundWorkspace(guard, event)
-      if (guard.workspaceActivation?.().workspacePath !== root || !isProject(root))
-        return { error: '请先打开本地项目' }
-      await guard.assertWorkspaceOrigin?.(root)
-      return service.request(root, input, () => current() && isProject(root))
+      const valid = () => current(ref) && (ref.kind === 'remote' || isProject(ref.path))
+      if (!valid()) return { error: '请先打开项目' }
+      return service.request(ref, input, valid)
     },
   )
 }

@@ -202,7 +202,7 @@ it('keeps 250 discovered files and old apps out of single-line rows, shares acti
       committing: false,
     })
     useTabStore.setState({ tabs: [], activeTabId: null })
-    await act(async () => app.render(<FrontendSidebar root="/one" />))
+    await act(async () => app.render(<FrontendSidebar root={localWorkspaceRef('/one')} />))
     expect([...host.querySelectorAll('.hosting-item')].map((b) => b.textContent)).toEqual(['页面'])
     expect(host.textContent).not.toMatch(/面板|签名无效|已跳过|新建自定义应用/)
     const open = (type: 'browser' | 'editor') =>
@@ -236,7 +236,7 @@ it('keeps 250 discovered files and old apps out of single-line rows, shares acti
     expect(request).toHaveBeenCalledTimes(1)
     await open('browser')
     await act(async () => host.querySelector<HTMLButtonElement>('.frontend-pin')!.click())
-    expect(request).toHaveBeenCalledWith('/one', {
+    expect(request).toHaveBeenCalledWith(localWorkspaceRef('/one'), {
       action: 'registerHtml',
       paths: ['b.html'],
       revision: null,

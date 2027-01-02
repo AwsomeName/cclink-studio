@@ -151,7 +151,8 @@ export function CompanyPromote({
             item.adapterId && PUBLICATION_PLATFORM[item.adapterId],
             item.phoneDelivery
               ? item.phoneDelivery.stage
-              : (PUBLICATION_LABELS[item.execution ?? item.status] ??
+              : (item.reviewLabel ??
+                PUBLICATION_LABELS[item.execution ?? item.status] ??
                 item.execution ??
                 item.status),
             businessOf(item.id),

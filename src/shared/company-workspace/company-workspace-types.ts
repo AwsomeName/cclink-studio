@@ -93,6 +93,7 @@ export interface CompanyPublishingSource {
   status: string
   /** Execution status owned by WebAffair (for example waiting-human); absent for older sources. */
   execution?: string
+  reviewLabel?: string
   adapterId?: string
   updatedAt?: string
   url?: string

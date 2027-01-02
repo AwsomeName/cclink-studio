@@ -16,7 +16,8 @@ import { bindSpaceSource, spaceDenial } from '../agent-core/tools/space-source-p
 import { ProjectFrontendsService } from './project-frontends-service'
 let root: string
 const service = new ProjectFrontendsService()
-const send = (input: FrontendInput) => service.request(root, frontendInput.parse(input), () => true)
+const send = (input: FrontendInput) =>
+  service.request({ kind: 'local', path: root }, frontendInput.parse(input), () => true)
 const create = { action: 'create', revision: null, path: 'web/demo.html', template: true } as const
 beforeEach(async () => {
   root = await realpath(await mkdtemp(join(tmpdir(), 'frontend-test-')))
@@ -88,9 +89,9 @@ it('skips ignored trees, finds pages beyond 200 and aborts on activation change'
   expect(scan).toHaveProperty('truncated', false)
   if ('paths' in scan) expect(scan.paths).toHaveLength(201)
   let checks = 0
-  expect(await service.request(root, { action: 'scan' }, () => ++checks < 10)).toHaveProperty(
-    'error',
-  )
+  expect(
+    await service.request({ kind: 'local', path: root }, { action: 'scan' }, () => ++checks < 10),
+  ).toHaveProperty('error')
 })
 
 it('registers a selection atomically without touching files or allowing stale writes', async () => {

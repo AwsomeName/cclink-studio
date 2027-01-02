@@ -179,7 +179,12 @@ try {
   await button('采纳为 V1.step').waitFor()
   await shot('02-verified')
   await click('采纳为 V1.step')
-  await page.getByText('V1.step · 未试装', { exact: true }).waitFor()
+  await button('V1.step · 已锁定').waitFor()
+  await page
+    .locator('.bambu-open-bar')
+    .getByText(/当前内容已采纳为 V1.step/)
+    .waitFor()
+  assert(await button('在 Bambu Studio 中打开').isDisabled())
   assert.deepEqual(await readFile(version), original)
   await shot('03-v1')
   await viewer().click()

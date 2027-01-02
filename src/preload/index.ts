@@ -275,7 +275,8 @@ const remoteApi: RemoteApiContract = {
 }
 
 const projectFrontendsApi: ProjectFrontendsApi = {
-  request: (root, input) => invokeIpcContract(projectFrontendsIpc.request, root, input),
+  request: (workspaceRef, input) =>
+    invokeIpcContract(projectFrontendsIpc.request, { workspaceRef }, input),
 }
 import {
   localBackendsIpc,

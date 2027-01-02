@@ -234,11 +234,18 @@ export function Sidebar(): React.ReactElement {
     </div>
   )
   if (
-    activeWorkspaceRef.kind === 'local' &&
-    (activePanel === 'frontend-hosting' || activePanel === 'backend-hosting')
+    activeWorkspaceRef.kind !== 'global' &&
+    ((activePanel === 'frontend-hosting' &&
+      projectView(activeWorkspaceRef, activePanel).supported) ||
+      (activePanel === 'backend-hosting' && activeWorkspaceRef.kind === 'local'))
   ) {
-    const Panel = activePanel === 'frontend-hosting' ? FrontendSidebar : BackendSidebar
-    return renderSidebar(<Panel key={activeWorkspaceRef.path} root={activeWorkspaceRef.path} />)
+    return renderSidebar(
+      activePanel === 'frontend-hosting' ? (
+        <FrontendSidebar key={workspaceRefKey(activeWorkspaceRef)} root={activeWorkspaceRef} />
+      ) : (
+        <BackendSidebar key={activeWorkspaceRef.path} root={activeWorkspaceRef.path} />
+      ),
+    )
   }
   if (activeWorkspaceRef.kind === 'remote' && activePanel === 'backend-hosting')
     return renderSidebar(<p>远程项目不提供本地服务，请打开本机项目。</p>)

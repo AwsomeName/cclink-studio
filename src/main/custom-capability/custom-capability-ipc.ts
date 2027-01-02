@@ -32,6 +32,7 @@ export function registerCustomCapabilityIpc(
   views: CapabilityViewManager,
   hooks: ViewHooks,
   eligible: (id: string, root: string) => Promise<boolean>,
+  isFixed: (path: string) => boolean,
 ) {
   const scopes = new Map<string, Scope>()
   const pending = new Map<
@@ -76,6 +77,19 @@ export function registerCustomCapabilityIpc(
   hooks.files = (instance) => {
     const scope = scopes.get(instance)
     if (scope) change(scope.workspaceRef, scope.id, 'files')
+  }
+  hooks.openFile = (instance, path) => {
+    const scope = scopes.get(instance)
+    if (!scope || !active(scope.workspaceRef)) throw new CapabilityError('stale')
+    current(scope)
+    const { workspaceRef, id } = scope
+    win.webContents.send(customCapabilityIpcEvents.openFile, {
+      workspaceRef,
+      id,
+      instance,
+      path,
+      generation: project(instance).generation,
+    })
   }
   hooks.agent = async (instance, request) => {
     const scope = scopes.get(instance)
@@ -127,6 +141,11 @@ export function registerCustomCapabilityIpc(
   registerTrustedIpcContract(customCapabilityIpcContracts.preview, guard, async (_, i) => {
     current(i)
     await views.preview(i.instance, i.snapshotId)
+  })
+  registerTrustedIpcContract(customCapabilityIpcContracts.home, guard, async (_, i) => {
+    if (i.workspaceRef.kind === 'local' && isFixed(i.workspaceRef.path))
+      throw new CapabilityError('denied')
+    return service.home(i.workspaceRef, i.selection)
   })
   registerTrustedIpcContract(customCapabilityIpcContracts.list, guard, async (_event, i) =>
     service.list(i.workspaceRef),

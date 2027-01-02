@@ -82,6 +82,18 @@ export class LocalCapabilitySource implements CapabilityWorkspaceSource {
       () => this.files.trashPath({ workspacePath: root, targetPath }),
     )
   }
+  watchHome(id: string, changed: () => void) {
+    let timer: NodeJS.Timeout | undefined
+    const off = this.source.subscribe('.cclink-studio/capabilities', (_, relative) => {
+      if (relative && relative.split('/')[0] !== id) return
+      clearTimeout(timer)
+      timer = setTimeout(changed, 350)
+    })
+    return () => {
+      clearTimeout(timer)
+      off()
+    }
+  }
   subscribe(id: string, listener: () => void) {
     return this.source.subscribe('.cclink-studio/capabilities/' + capabilityId.parse(id), listener)
   }

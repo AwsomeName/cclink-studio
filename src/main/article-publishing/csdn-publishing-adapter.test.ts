@@ -1,3 +1,5 @@
+// @vitest-environment jsdom
+// @vitest-environment-options {"url":"https://mp.csdn.net/mp_blog/creation/editor/12345"}
 import { describe, expect, it, vi } from 'vitest'
 import {
   CSDN_ACCOUNT_EVIDENCE_REGION_SELECTOR,
@@ -8,6 +10,54 @@ import {
 } from './platforms/csdn/csdn-publishing-adapter'
 
 describe('CsdnPublishingAdapter recovery evidence', () => {
+  it.each([
+    '今日发文额度已用完，可去这里提升额度',
+    '今日发文已达上限',
+    '你今天已经发了 17 篇，已达日发文上限',
+    '发文上限卡住了？',
+  ])('only blocks publishing on visible quota chrome %s', async (message) => {
+    document.body.innerHTML =
+      '<textarea placeholder="标题">' +
+      message +
+      '</textarea><div role="textbox" contenteditable="true"><div class="status">' +
+      message +
+      '</div></div><textarea placeholder="摘要">' +
+      message +
+      '</textarea><button name="submit">发布文章</button><button name="save">保存草稿</button><footer style="display:none">' +
+      message +
+      '</footer>'
+    const rect = vi
+      .spyOn(Element.prototype, 'getBoundingClientRect')
+      .mockReturnValue(new DOMRect(0, 0, 10, 10))
+    try {
+      const page = { evaluate: (read: (args: unknown) => unknown, args: unknown) => read(args) }
+      const probe = () => new CsdnPublishingAdapter().probe(page as never)
+      expect((await probe()).selectors.publish).toBeTruthy()
+      const hint = document.querySelector('footer')!
+      const dialog = document.createElement('div')
+      dialog.setAttribute('role', 'dialog')
+      dialog.innerHTML =
+        '<textarea placeholder="摘要">' +
+        message +
+        '</textarea><span style="display:none">' +
+        message +
+        '</span>'
+      document.body.append(dialog)
+      expect((await probe()).selectors.publish).toBeTruthy()
+      if (!message.includes('额度')) hint.setAttribute('role', 'dialog')
+      hint.style.display = 'block'
+      const limited = await probe()
+      expect(limited.submissionUnavailableReason).toContain('额度已用完')
+      expect(limited.selectors.publish).toBeUndefined()
+      expect(limited.selectors.save).toBeTruthy()
+      hint.remove()
+      expect((await probe()).selectors.publish).toBeTruthy()
+    } finally {
+      rect.mockRestore()
+      document.body.replaceChildren()
+    }
+  })
+
   it.each([true, false])(
     'uses server comparison, not a stale saved toast, for CKEditor (%s)',
     async (matches) => {

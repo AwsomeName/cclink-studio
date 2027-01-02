@@ -180,8 +180,6 @@ export function createProjectContextCommands(): Command[] {
     {
       id: 'project.settings',
       label: '项目设置',
-      contextLabel: (context) =>
-        context.target?.kind === 'remote-workspace' ? '项目配置' : '项目设置',
       // Fixed system spaces (hub, hosts, settings) do not use ordinary project settings.
       visible: (context) => {
         const path = projectPath(context)

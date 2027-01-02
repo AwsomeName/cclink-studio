@@ -1,4 +1,8 @@
 import {
+  canVerifySubmissionOnly,
+  platformReviewLabel,
+} from '../../shared/article-publishing/submission'
+import {
   eligibleCsdnRetryEffect,
   hasCsdnRetryAuthorization,
 } from '../../shared/article-publishing/csdn-retry'
@@ -948,6 +952,18 @@ describe('article publishing persistent state', () => {
           p.sideEffects[0].executionGeneration = attempt.executionGeneration
       }
       Reflect.set(created.service, 'snapshot', snapshot)
+      if (mode === 'active-run') {
+        const saved = await created.service.recordWeiboRequestShape(
+          {
+            ...created.reporter,
+            executionGeneration: attempt.executionGeneration,
+            browserTaskRunId: attempt.browserTaskRunId,
+          },
+          'weibo-original-send',
+          '候选写请求结构 /ajax/add photos=array[3]',
+        )
+        if (!saved.success) throw Error(saved.error.message)
+      }
       const result = await created.service.recordWeiboPublicationLocation(
         {
           workspaceId: WORKSPACE_ID,
@@ -977,6 +993,12 @@ describe('article publishing persistent state', () => {
         expect(result.data.articlePublishing?.execution.currentStepId).toBe(
           mode === 'active-run' ? 'publish' : 'verify-publication',
         )
+        if (mode === 'active-run')
+          expect(
+            result.data.articlePublishing?.checkpoints
+              .flatMap((c) => c.details ?? [])
+              .find((d) => d.id === 'publish.dispatch')?.evidence,
+          ).toContain('photos=array[3]')
         expect(result.data.articlePublishing?.sideEffects).toHaveLength(1)
         expect(result.data.articlePublishing?.sideEffects[0]).toMatchObject({
           key: 'weibo-original-send',
@@ -3634,6 +3656,317 @@ describe('article publishing persistent state', () => {
       }
       await service.flush()
     },
+  )
+
+  it.each(['csdn', 'toutiao'] as const)(
+    'keeps host review read-only through runtime exits, restart and rechecks on %s',
+    async (adapterId) => {
+      const created = await createStartedTask(directory, sourcePath, imagePath)
+      const { service, reporter, affairId, attemptId } = created
+      await service.flush()
+      const store = new WebAffairStore(join(directory, 'affairs.json'))
+      const snapshot = await store.load()
+      const affair = snapshot.affairs.find((a) => a.id === affairId)!
+      const p = affair.articlePublishing!
+      const attempt = affair.attempts[0]
+      const now = new Date().toISOString()
+      const draftId = '164148817'
+      const uid = adapterId === 'csdn' ? 'csdn:test-user' : '123456789'
+      const url =
+        (adapterId === 'csdn'
+          ? 'https://blog.csdn.net/test-user/article/details/'
+          : 'https://www.toutiao.com/w/') + draftId
+      const src =
+        'https://p3-sign.toutiaoimg.com/tos-cn-i-ezhpy3drpa/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+      p.adapterId = adapterId
+      p.draft = {
+        platformDraftId: draftId,
+        platformAccountId: uid,
+        url:
+          (adapterId === 'csdn'
+            ? 'https://mp.csdn.net/mp_blog/creation/editor/'
+            : 'https://mp.toutiao.com/profile_v4/weitoutiao/publish?draft_id=') + draftId,
+        normalizedTitle: 'Article',
+        lastVerifiedAt: now,
+      }
+      p.assets =
+        adapterId === 'csdn'
+          ? []
+          : p.assets.map((asset) => ({ ...asset, status: 'uploaded', platformUrl: src }))
+      p.execution.currentStepId = adapterId === 'csdn' ? 'verify-publication' : 'publish'
+      p.executionProtocol.current = undefined
+      p.checkpoints.forEach((c) => {
+        c.status =
+          c.stepId === p.execution.currentStepId
+            ? 'running'
+            : c.stepId === 'verify-publication'
+              ? 'pending'
+              : 'completed'
+      })
+      p.publication = { status: 'dispatched' }
+      p.sideEffects = [
+        {
+          key: 'dispatch',
+          affairId,
+          attemptId,
+          executionGeneration: 1,
+          kind: 'publish',
+          targetId: 'final',
+          status: 'dispatched',
+          reservedAt: now,
+          dispatchedAt: now,
+          browserTaskRunId: attempt.browserTaskRunId,
+        },
+      ]
+      Reflect.set(service, 'snapshot', snapshot)
+      const base = {
+        workspaceRef: { kind: 'local' as const, path: directory },
+        affairId,
+        attemptId,
+      }
+      const evidence =
+        adapterId === 'csdn'
+          ? { adapterId, url }
+          : { adapterId, urls: [], images: [{ src, loaded: true }] }
+      const input = { ...reporter, uid, draftId, status: '审核中', evidence }
+      const forged = await service.reportArticlePublishingCheckpoint(
+        {
+          ...base,
+          stepId: 'verify-publication',
+          status: 'waiting-human',
+          error: { code: 'PLATFORM_REVIEW_BLOCKED', message: '审核中' },
+        },
+        WORKSPACE_ID,
+        reporter,
+      )
+      expect(forged.success).toBe(false)
+      for (const invalid of [{ uid: 'other' }, { draftId: '42' }, { status: '仅自己可见' }]) {
+        expect(
+          (await service.recordPlatformReview({ ...input, ...invalid }, () => true)).success,
+        ).toBe(false)
+      }
+      expect((await service.recordPlatformReview(input, () => false)).success).toBe(false)
+      const saved = await service.recordPlatformReview(input, () => true)
+      if (!saved.success) throw Error(saved.error.message)
+      const state = saved.data.articlePublishing!
+      expect(platformReviewLabel(state)).toBe('等待平台审核')
+      await expect(
+        createDraftTask(directory, sourcePath, imagePath, {
+          service,
+          accountId: attempt.accountId,
+        }),
+      ).rejects.toThrow('不能重复投递')
+      for (const action of [
+        service.resumeArticlePublishingAttempt(affairId, attemptId, WORKSPACE_ID),
+        service.resumeArticlePublishingAfterHandoff(affairId, attemptId, WORKSPACE_ID),
+        service.finishAttempt(
+          { ...base, outcome: 'succeeded', summary: '自报成功', url },
+          WORKSPACE_ID,
+          reporter,
+        ),
+      ])
+        expect((await action).success).toBe(false)
+      expect(canVerifySubmissionOnly(state, saved.data.attempts[0])).toBe(true)
+      expect(
+        canVerifySubmissionOnly(
+          { ...state, publication: { status: 'dispatched' } },
+          saved.data.attempts[0],
+        ),
+      ).toBe(false)
+      expect(eligibleCsdnRetryEffect(state)).toBeUndefined()
+      expect(hasCsdnRetryAuthorization(state)).toBe(false)
+      expect(state.sideEffects).toMatchObject([
+        { key: 'dispatch', status: 'verified', dispatchedAt: now },
+      ])
+      expect(state.publication.status).toBe('dispatched')
+      expect(saved.data.attempts[0].runtimeBindings.every((b) => b.status === 'terminal')).toBe(
+        true,
+      )
+      for (const source of [
+        'agent-terminal',
+        'browser-terminal',
+        'tab-lost',
+        'launch-timeout',
+        'lease-expired',
+        'shutdown',
+        'startup',
+        'user-cancel',
+      ] as const) {
+        for (const reason of source === 'agent-terminal'
+          ? ['completed', 'failed', 'cancelled', 'interrupted', 'crashed']
+          : [source]) {
+          const ended = await service.reconcileArticlePublishingRuntime({
+            ...reporter,
+            source,
+            eventId: randomUUID(),
+            reason,
+            reasonCode: 'EXIT',
+            observedAt: now,
+            runtimeIdentity: attempt.runtimeBindings.find(
+              (b) =>
+                b.kind ===
+                (source === 'agent-terminal'
+                  ? 'agent-run'
+                  : source === 'browser-terminal'
+                    ? 'browser-task'
+                    : 'browser-tab'),
+            ) as never,
+          })
+          expect(ended.success && platformReviewLabel(ended.data.articlePublishing)).toBe(
+            '等待平台审核',
+          )
+        }
+      }
+      expect(
+        (
+          await service.acquireArticlePublishingAttempt(affairId, WORKSPACE_ID, {
+            observedGeneration: 1,
+            previousEffectKey: 'dispatch',
+            acceptPossibleDuplicate: true,
+          })
+        ).success,
+      ).toBe(false)
+      expect(
+        (
+          await service.startAttempt(
+            { ...base, nodeId: attempt.nodeId, accountId: attempt.accountId },
+            WORKSPACE_ID,
+          )
+        ).success,
+      ).toBe(false)
+      expect(
+        (await service.returnAttempt({ ...base, url, observationSummary: '继续' }, WORKSPACE_ID))
+          .success,
+      ).toBe(false)
+      expect(
+        (await service.markArticlePublishingAttemptStarted(affairId, attemptId, WORKSPACE_ID))
+          .success,
+      ).toBe(false)
+      expect(
+        (
+          await service.reserveArticlePublishingSideEffect(
+            affairId,
+            attemptId,
+            1,
+            'publish',
+            'final',
+            attempt.browserTaskRunId!,
+            WORKSPACE_ID,
+          )
+        ).success,
+      ).toBe(false)
+      expect(
+        (
+          await service.consumeArticlePublishingSideEffect(
+            affairId,
+            attemptId,
+            1,
+            'dispatch',
+            attempt.browserTaskRunId!,
+            WORKSPACE_ID,
+          )
+        ).success,
+      ).toBe(false)
+      expect(
+        (
+          await service.dispatchArticlePublishingSideEffect(
+            affairId,
+            attemptId,
+            1,
+            'dispatch',
+            attempt.browserTaskRunId!,
+            WORKSPACE_ID,
+          )
+        ).success,
+      ).toBe(false)
+      await service.observeArticlePublishingSideEffect(
+        affairId,
+        attemptId,
+        1,
+        'dispatch',
+        'result-unknown',
+        WORKSPACE_ID,
+      )
+      await service.flush()
+      const restarted = createService(directory)
+      await restarted.load()
+      const latest = restarted.getProjectSnapshot(WORKSPACE_ID)
+      expect(latest.success && platformReviewLabel(latest.data.affairs[0].articlePublishing)).toBe(
+        '等待平台审核',
+      )
+      const checking = await restarted.acquireArticlePublishingAttempt(affairId, WORKSPACE_ID)
+      if (!checking.success) throw Error(checking.error.message)
+      const launch = checking.data.attempts[0]
+      const lost = await restarted.reconcileArticlePublishingRuntime({
+        ...reporter,
+        executionGeneration: launch.executionGeneration,
+        launchOperationId: launch.launchOperationId,
+        source: 'launch-timeout',
+        eventId: randomUUID(),
+        reason: '核验超时',
+        reasonCode: 'TIMEOUT',
+        observedAt: now,
+      })
+      expect(lost.success && platformReviewLabel(lost.data.articlePublishing)).toBe('等待平台审核')
+      for (const status of ['审核中', '审核未通过']) {
+        const acquired = await restarted.acquireArticlePublishingAttempt(affairId, WORKSPACE_ID)
+        if (!acquired.success) throw Error(acquired.error.message)
+        expect(acquired.data.articlePublishing!.execution.currentStepId).toBe('verify-publication')
+        const current = acquired.data.attempts[0]
+        const result = await restarted.recordPlatformReview(
+          {
+            ...input,
+            status,
+            executionGeneration: current.executionGeneration,
+            launchOperationId: current.launchOperationId,
+          },
+          () => true,
+        )
+        if (!result.success) throw Error(result.error.message)
+        expect(platformReviewLabel(result.data.articlePublishing)).toBe(
+          status === '审核中' ? '等待平台审核' : '平台审核未通过',
+        )
+        expect(result.data.articlePublishing!.sideEffects).toHaveLength(1)
+      }
+      const active = await resumeAndBindPublishingTask({ ...created, service: restarted })
+      if (adapterId === 'toutiao') {
+        const record = await restarted.recordToutiaoPublicationLocation(
+          { ...active, uid, url, imageUrls: [src] },
+          () => true,
+        )
+        if (!record.success) throw Error(record.error.message)
+      }
+      const trusted = trustedReporter(active, 'published', url)
+      Object.assign(trusted.trustedPageEvidence!, {
+        adapterId,
+        platformAccountId: uid,
+        bodyMatchesFrozen: true,
+      })
+      for (const status of ['verifying', 'completed'] as const) {
+        const result = await restarted.reportArticlePublishingCheckpoint(
+          {
+            ...base,
+            stepId: 'verify-publication',
+            status,
+            evidence: '已核验',
+            outputRefs: { publicationUrl: url },
+          },
+          WORKSPACE_ID,
+          trusted,
+        )
+        if (!result.success) throw Error(result.error.message)
+      }
+      const finished = await restarted.finishAttempt(
+        { ...base, outcome: 'succeeded', summary: '已核验公开页', url },
+        WORKSPACE_ID,
+        trusted,
+      )
+      expect(finished.success && finished.data.articlePublishing?.publication.status).toBe(
+        'published',
+      )
+      await restarted.flush()
+    },
+    20000,
   )
 
   it('returns a waiting-human article task to the same Attempt for fresh observation', async () => {

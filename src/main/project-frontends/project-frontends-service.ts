@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { lstat, open, mkdir, rename, unlink, opendir, writeFile, link } from 'node:fs/promises'
 import { join, relative, dirname } from 'node:path'
@@ -7,36 +7,61 @@ import { assertAgentTarget } from '../agent-core/tools/space-source-protection'
 import { SEARCH_IGNORED_DIRECTORIES } from '../fs/search-directories'
 import {
   frontendManifest,
-  type FrontendEntry,
+  frontendLimit as limit,
   type FrontendInput,
   type FrontendResult,
 } from '../../shared/ipc/project-frontends'
 
-const limit = 512 * 1024
+import { check as checkSignal, deadline } from '../../shared/project-remote-read'
+import type { ProjectRef } from '../../shared/workspace-ref'
+import type { ProjectFiles } from '../fs/project-files'
+import { parseManifest, readRemoteManifest, manifestCommand } from './remote-manifest'
+
 const missing = (e: unknown) => (e as NodeJS.ErrnoException).code === 'ENOENT'
 const changed = '项目或清单已变化，请刷新后重试'
 const blank =
   '<!doctype html>\n<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>新页面</title>\n<body>'
 export class ProjectFrontendsService {
+  constructor(private projects?: ProjectFiles) {}
   private writes = Promise.resolve()
   private scanEpoch = 0
   async request(
-    root: string,
+    ref: ProjectRef,
     input: FrontendInput,
     current: () => boolean,
   ): Promise<FrontendResult> {
-    const identity = workspaceDirectoryIdentity(root)
+    try {
+      return await this.execute(ref, input, current)
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : '前端页面操作失败' }
+    }
+  }
+
+  private async execute(
+    ref: ProjectRef,
+    input: FrontendInput,
+    current: () => boolean,
+  ): Promise<FrontendResult> {
+    const root = ref.path
+    const remote = ref.kind === 'remote' ? this.projects?.open(ref) : undefined
+    if (ref.kind === 'remote' && !remote) throw Error('远程项目不可用')
+    const signal = remote?.scope(deadline())
+    const identity = remote ? undefined : workspaceDirectoryIdentity(root)
     const check = () => {
-      if (!identity || !current()) throw Error(changed)
+      if (signal) checkSignal(signal)
+      remote?.project.assertCurrent()
+      if ((!remote && !identity) || !current()) throw Error(changed)
     }
     const validate = async (path: string) => {
       check()
+      if (!identity) throw Error(changed)
       await assertWorkspaceOutput(root, identity, path)
       check()
     }
     const dir = join(root, '.cclink-studio')
     const file = join(dir, 'frontends.json')
-    async function read() {
+    async function read(): Promise<ReturnType<typeof parseManifest> & { writeReason?: string }> {
+      if (remote && signal) return readRemoteManifest(remote, signal)
       await validate(file)
       try {
         const info = await lstat(file)
@@ -46,18 +71,17 @@ export class ProjectFrontendsService {
           const buf = Buffer.alloc(limit + 1)
           const { bytesRead } = await handle.read(buf)
           if (bytesRead !== info.size) throw Error(changed)
-          const raw = buf.toString('utf8', 0, bytesRead)
-          const { entries } = frontendManifest.parse(JSON.parse(raw))
-          return { entries, revision: createHash('sha256').update(raw).digest('hex') }
+          return parseManifest(buf.subarray(0, bytesRead))
         } finally {
           await handle.close()
         }
       } catch (e) {
-        if (missing(e)) return { entries: [] as FrontendEntry[], revision: null }
+        if (missing(e)) return parseManifest(null)
         throw Error('frontends.json 无效或不可读，已保留原文件')
       }
     }
     async function exists(path: string) {
+      if (remote && signal) return !!(await remote.stat(path, signal))
       const absolute = join(root, path)
       try {
         await validate(absolute)
@@ -69,16 +93,26 @@ export class ProjectFrontendsService {
     async function list() {
       const data = await read()
       const missing: string[] = []
-      for (const e of data.entries) {
-        check()
-        if (e.kind === 'html' && !(await exists(e.path))) missing.push(e.id)
+      // Remote HTML is checked by the file viewer on open. Avoid a network walk per row.
+      if (!remote) {
+        for (const e of data.entries) {
+          check()
+          if (e.kind === 'html' && !(await exists(e.path))) missing.push(e.id)
+        }
       }
       check()
-      return { ...data, missing }
+      return {
+        entries: data.entries,
+        revision: data.revision,
+        missing,
+        ...(data.writeReason ? { writeReason: data.writeReason } : {}),
+      }
     }
-    const run = async () => {
+    const run = async (): Promise<FrontendResult> => {
       check()
       if (input.action === 'list') return list()
+      if (remote && (input.action === 'scan' || input.action === 'create'))
+        throw Error('远程项目请从文件树打开 HTML 后固定，或填写相对路径')
       if (input.action === 'scan') {
         const epoch = ++this.scanEpoch
         const dirs = [root],
@@ -104,6 +138,8 @@ export class ProjectFrontendsService {
         return { paths, truncated: false }
       }
       const before = await read()
+      check()
+      if (before.writeReason) throw Error(before.writeReason)
       if (input.revision !== before.revision) throw Error(changed)
       const entries = before.entries.filter((e) => !('id' in input) || e.id !== input.id)
       if ('id' in input && entries.length === before.entries.length) throw Error(changed)
@@ -122,6 +158,17 @@ export class ProjectFrontendsService {
       }
       const value = frontendManifest.safeParse({ version: 1, entries })
       if (!value.success) throw Error('页面已登记或清单已满')
+      check()
+      if (remote) {
+        const command = manifestCommand(
+          before,
+          value.data.entries,
+          'id' in input ? input.id : undefined,
+        )
+        if (Buffer.byteLength(command.text) > remote.messageByteLimit)
+          throw Error('修改内容超出远端消息限制，请缩短后重试')
+        return command
+      }
       const text = JSON.stringify(value.data, null, 2) + '\n'
       if (Buffer.byteLength(text) > limit) throw Error('清单超过 512 KB')
       await validate(dir)
@@ -159,16 +206,12 @@ export class ProjectFrontendsService {
       }
       return list()
     }
-    try {
-      if (input.action === 'list' || input.action === 'scan') return await run()
-      const pending = this.writes.then(run)
-      this.writes = pending.then(
-        () => {},
-        () => {},
-      )
-      return await pending
-    } catch (e) {
-      return { error: e instanceof Error ? e.message : '前端页面操作失败' }
-    }
+    if (remote || input.action === 'list' || input.action === 'scan') return await run()
+    const pending = this.writes.then(run)
+    this.writes = pending.then(
+      () => {},
+      () => {},
+    )
+    return pending
   }
 }

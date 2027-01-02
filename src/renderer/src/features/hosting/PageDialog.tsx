@@ -11,15 +11,23 @@ const options = [
   ['html', '选择项目已有 HTML', IconFolder],
   ['url', '添加网址', IconGlobe],
 ] as const
-export function PageActions({ edit }: { edit: (draft: PageDraft) => void }) {
+export function PageActions({
+  edit,
+  remote,
+}: {
+  remote: boolean
+  edit: (draft: PageDraft) => void
+}) {
   return (
     <>
-      {options.map(([mode, label, Icon]) => (
-        <button key={mode} onClick={() => edit(blankDraft(mode))}>
-          <Icon size={14} />
-          {label}
-        </button>
-      ))}
+      {options
+        .filter(([mode]) => !remote || mode !== 'create')
+        .map(([mode, label, Icon]) => (
+          <button key={mode} onClick={() => edit(blankDraft(mode))}>
+            <Icon size={14} />
+            {remote && mode === 'html' ? '固定 HTML 路径' : label}
+          </button>
+        ))}
     </>
   )
 }
@@ -34,7 +42,7 @@ export function PageDialog({
   close: () => void
 }) {
   const ref = useRef<HTMLDialogElement>(null)
-  const { data, error, busy } = model.pages
+  const { key, data, error, busy } = model.pages
   useFloatingSurfaceRegistration(true)
   useEffect(() => {
     const dialog = ref.current!
@@ -45,7 +53,9 @@ export function PageDialog({
     ? draft.mode === 'url'
       ? '编辑网址'
       : '重命名'
-    : options.find(([mode]) => mode === draft.mode)![1]
+    : model.root.kind === 'remote' && draft.mode === 'html'
+      ? '固定 HTML 路径'
+      : options.find(([mode]) => mode === draft.mode)![1]
   return createPortal(
     <dialog
       ref={ref}
@@ -62,12 +72,9 @@ export function PageDialog({
           ×
         </button>
       </header>
-      {data &&
-        (draft.mode === 'html' && !draft.id ? (
-          <HtmlPicker model={model} close={close} />
-        ) : (
-          <PageForm initial={draft} data={data} model={model} close={close} />
-        ))}
+      {model.root.kind === 'local' && draft.mode === 'html' && !draft.id
+        ? data && <HtmlPicker model={model} close={close} />
+        : key && <PageForm key={key} initial={draft} model={model} close={close} />}
       {error && <p role="alert">{error}</p>}
     </dialog>,
     document.body,

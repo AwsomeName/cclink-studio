@@ -22,6 +22,7 @@ import {
   type SubmissionPlatform as ArticlePublishingPlatform,
   submissionPlatforms,
   canVerifySubmissionOnly,
+  platformReviewLabel,
   hasUnknownSubmissionResult,
 } from '@shared/article-publishing/submission'
 import { useUIStore } from '../../stores/ui-store'
@@ -405,7 +406,10 @@ function WebPublishingTab({ tab }: { tab: Tab }) {
     // the persistent owner instead of applying the launch receipt as a later UI truth: a very
     // fast Agent may already have reached a newer terminal state before this Promise resumes.
     await reload()
-    setNotice(launched.resumed ? '已恢复原任务，请查看执行计划。' : '已启动任务，请查看执行计划。')
+    setNotice(
+      platformReviewLabel(launched.affair.articlePublishing) ??
+        (launched.resumed ? '已恢复原任务，请查看执行计划。' : '已启动任务，请查看执行计划。'),
+    )
     // Main already opened the account tab during launch. Replaying focus here after
     // awaited IPC can hide a task the user has returned to and just terminated.
   }
@@ -670,17 +674,18 @@ function WebPublishingTab({ tab }: { tab: Tab }) {
       setAffair(result.data)
       const nextStatus = result.data.articlePublishing?.execution.status
       setNotice(
-        operation === 'terminate'
-          ? '当前发布运行已终止；若网页动作结果未知，系统只允许核验，不会重复执行。'
-          : operation === 'continue'
-            ? '主进程已核验 Runtime 并继续等待。'
-            : nextStatus === 'interrupted'
-              ? '已确认原 Runtime 失主，任务已解锁；现在可以从中断处继续。'
-              : nextStatus === 'waiting-human'
-                ? 'Agent 仍存在但长期没有可验证进度，已停止自动写入；请核验现场后继续。'
-                : nextStatus === 'running'
-                  ? 'Agent、BrowserTask、Tab 与 CDP 均仍在运行；右侧已切到对应 Agent 会话。'
-                  : '主进程已重新核验 Agent、BrowserTask、Tab 与 CDP 状态。',
+        platformReviewLabel(result.data.articlePublishing) ??
+          (operation === 'terminate'
+            ? '当前发布运行已终止；若网页动作结果未知，系统只允许核验，不会重复执行。'
+            : operation === 'continue'
+              ? '主进程已核验 Runtime 并继续等待。'
+              : nextStatus === 'interrupted'
+                ? '已确认原 Runtime 失主，任务已解锁；现在可以从中断处继续。'
+                : nextStatus === 'waiting-human'
+                  ? 'Agent 仍存在但长期没有可验证进度，已停止自动写入；请核验现场后继续。'
+                  : nextStatus === 'running'
+                    ? 'Agent、BrowserTask、Tab 与 CDP 均仍在运行；右侧已切到对应 Agent 会话。'
+                    : '主进程已重新核验 Agent、BrowserTask、Tab 与 CDP 状态。'),
       )
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason))
@@ -1165,7 +1170,9 @@ function WebPublishingTab({ tab }: { tab: Tab }) {
         effect.executionGeneration === publishing.execution.currentGeneration &&
         effect.bilibiliSubmission?.platformCode === 4126021,
     )
-  const readOnlyCheck = projectSubmission && hasUnknownSubmissionResult(publishing)
+  const reviewLabel = platformReviewLabel(publishing)
+  const readOnlyCheck =
+    !!reviewLabel || (projectSubmission && hasUnknownSubmissionResult(publishing))
   const manualCheck =
     readOnlyCheck && (!!sourceIssue || !canVerifySubmissionOnly(publishing, currentAttempt))
   const canStart =
@@ -1293,7 +1300,7 @@ function WebPublishingTab({ tab }: { tab: Tab }) {
       )}
       {readOnlyCheck && (
         <div className="article-publishing-alert error">
-          结果未知，已停止写入。只允许核查原任务，不会重新提交。
+          {reviewLabel ?? '结果未知'}，已停止写入。只允许核查原任务，不会重新提交。
         </div>
       )}
       {!error && persistedRuntimeFailure ? (
@@ -1418,7 +1425,7 @@ function WebPublishingTab({ tab }: { tab: Tab }) {
               <span>动作</span>
               <strong>{currentOperation.definitionId}</strong>
               <small>
-                {currentOperation.status} · revision {currentOperation.revision}
+                {reviewLabel ?? currentOperation.status} · revision {currentOperation.revision}
               </small>
             </div>
             <div className="article-publishing-config-item">
@@ -1526,7 +1533,7 @@ function WebPublishingTab({ tab }: { tab: Tab }) {
                   <span>{index + 1}</span>
                   <strong>{step.action}</strong>
                   <em>
-                    {labels[status]}
+                    {step.id === 'publication.verify' && reviewLabel ? reviewLabel : labels[status]}
                     {result?.recheck
                       ? ` · 本次${labels[result.recheck.status] ?? result.recheck.status}`
                       : ''}
@@ -1617,7 +1624,9 @@ function WebPublishingTab({ tab }: { tab: Tab }) {
         <span>
           {publishing.execution.currentAttemptId &&
             `执行编号 ${publishing.execution.currentAttemptId.slice(0, 8)} · `}
-          {EXECUTION_LABELS[publishing.execution.status] ?? publishing.execution.status}
+          {reviewLabel ??
+            EXECUTION_LABELS[publishing.execution.status] ??
+            publishing.execution.status}
         </span>
         {!readOnlyCheck && ['running', 'checking-runtime'].includes(publishing.execution.status) ? (
           <button type="button" disabled={busy} onClick={() => void manageRuntime('check')}>
@@ -1652,19 +1661,21 @@ function WebPublishingTab({ tab }: { tab: Tab }) {
             ? '启动中…'
             : manualCheck
               ? '打开网页只读核查'
-              : readOnlyCheck
-                ? '只读核查线上结果'
-                : canCarryUnusedBilibiliRetry(publishing)
-                  ? '继续已授权的原稿重建'
-                  : publishing.execution.status === 'waiting-human'
-                    ? '交还 Agent 并继续'
-                    : publishing.execution.status === 'interrupted'
-                      ? '从中断处继续'
-                      : publishing.execution.status === 'result-unknown'
-                        ? publishing.publication.status === 'result-unknown'
-                          ? '核验发布结果'
-                          : '核验未知网页动作'
-                        : '开始执行'}
+              : reviewLabel
+                ? '核验发布结果'
+                : readOnlyCheck
+                  ? '只读核查线上结果'
+                  : canCarryUnusedBilibiliRetry(publishing)
+                    ? '继续已授权的原稿重建'
+                    : publishing.execution.status === 'waiting-human'
+                      ? '交还 Agent 并继续'
+                      : publishing.execution.status === 'interrupted'
+                        ? '从中断处继续'
+                        : publishing.execution.status === 'result-unknown'
+                          ? publishing.publication.status === 'result-unknown'
+                            ? '核验发布结果'
+                            : '核验未知网页动作'
+                          : '开始执行'}
         </button>
       </div>
     </div>

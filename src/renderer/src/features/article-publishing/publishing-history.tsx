@@ -3,7 +3,11 @@ import type { WorkspaceRef } from '@shared/workspace-ref'
 import type { WebAffairProjectSnapshot } from '@shared/web-affairs/web-affair-types'
 
 import type { ArticlePublishingState } from '@shared/article-publishing/article-publishing-types'
-import type { SubmissionRef, SubmissionPlatform } from '@shared/article-publishing/submission'
+import {
+  platformReviewLabel,
+  type SubmissionRef,
+  type SubmissionPlatform,
+} from '@shared/article-publishing/submission'
 import { articlePublishingPlatformLabel } from './launch-article-publishing'
 import { runningAffairTab } from '../running-work/workspace-work'
 import { phoneDeliveryStage, PHONE_STAGE_LABEL } from '../company-workspace/company-phone-model'
@@ -32,6 +36,7 @@ export interface PublishingRow {
   markdownPath?: string
   submission?: SubmissionRef
   url?: string
+  reviewLabel?: string
   phone?: string
 }
 
@@ -61,6 +66,7 @@ export function publishingHistory(snapshot: WebAffairProjectSnapshot) {
             adapterId: p.adapterId ?? 'csdn',
             markdownPath: p.source?.markdownPath,
             status: p.execution.status,
+            reviewLabel: platformReviewLabel(p),
             url,
           },
         ]

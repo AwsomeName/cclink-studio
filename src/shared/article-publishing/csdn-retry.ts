@@ -5,6 +5,7 @@ import type { ArticlePublishingState } from './article-publishing-types'
 export function eligibleCsdnRetryEffect(state: ArticlePublishingState) {
   if (
     state.adapterId !== 'csdn' ||
+    state.publication.reviewEffectKey ||
     state.csdnRetry ||
     state.execution.status !== 'result-unknown' ||
     state.publication.status !== 'result-unknown' ||
@@ -46,6 +47,7 @@ export function hasCsdnRetryAuthorization(state: ArticlePublishingState): boolea
   const retry = state.csdnRetry
   return Boolean(
     state.adapterId === 'csdn' &&
+    !state.publication.reviewEffectKey &&
     retry &&
     retry.attemptId === state.execution.currentAttemptId &&
     retry.executionGeneration === state.execution.currentGeneration &&

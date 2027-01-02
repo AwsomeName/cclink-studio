@@ -369,6 +369,7 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
         requireService(runtime.cadConversionService),
         requireService(runtime.cadModificationService),
         requireService(runtime.fileService),
+        runtime.bambu,
       ),
   )
   registerToolModule(

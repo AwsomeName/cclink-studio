@@ -12,6 +12,7 @@ export const EXTERNAL_TOOL_IDS = [
   'ffmpeg',
   'freecad',
   'blender',
+  'bambu-studio',
   'kicad',
   'freerouting',
   'adb',
@@ -116,6 +117,13 @@ export const EXTERNAL_TOOLS: Record<ExternalToolId, ExternalToolInfo> = {
     website: 'https://github.com/freerouting/freerouting/releases/tag/v2.6.0',
     pathConfigurable: false,
     oneClickInstall: { version: '2.6.0', sizeBytes: 22967212 },
+  },
+  'bambu-studio': {
+    id: 'bambu-studio',
+    name: 'Bambu Studio',
+    purpose: '在 macOS 上打开结构设计已锁定的 STEP 版本',
+    website: 'https://bambulab.com/zh/download/studio',
+    pathConfigurable: false,
   },
   kicad: {
     id: 'kicad',

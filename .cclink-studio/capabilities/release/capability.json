@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "release",
+  "name": "发版",
+  "description": "查看本次发布内容和六环节进度，将刷新和发版任务交给右侧工作会话。",
+  "createdAt": "2027-01-02T00:00:00Z",
+  "hasSidebar": false,
+  "data": [
+    {
+      "path": "outputs/release-status.json",
+      "access": "read",
+      "label": "发版进度和提交列表",
+      "list": true
+    }
+  ]
+}

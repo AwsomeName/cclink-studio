@@ -403,3 +403,31 @@ test('起始本地落后，快进直发取基线的门禁，仍须本地祖先�
     'done',
   )
 })
+
+test('本地有待发提交且尚未推送时，上一版远端提交的失败不算本次候选', () => {
+  const sha = 'b'.repeat(40)
+  const r = { runId: 'n', version: '1.0.1', studio: true, started: 1, failed: [] }
+  Object.assign(r, { local: 'ahead', tree: 'new', remote: sha })
+  const g = {
+    at: 2,
+    branch: 'main',
+    version: '1.0.0',
+    locks: [],
+    commits: new Set([sha, 'ahead']),
+    trees: new Set(['old', 'new']),
+  }
+  const c = {
+    at: 2,
+    runId: 'n',
+    remote: sha,
+    baseTree: 'old',
+    chain: [],
+    tags: new Set(),
+    checks: { sha, linux: 'success', mac: 'failed' },
+  }
+  const view = project(r, g, c, {})
+  assert.deepEqual([view.phase, view.repairs, view.steps.indexOf(false)], ['running', 0, 1])
+  assert.deepEqual(evidence(r, g, c).failed, [])
+  // Nothing local to push: the same remote commit is the real candidate.
+  assert.equal(project({ ...r, local: sha, tree: 'old' }, g, c, {}).phase, 'fix')
+})

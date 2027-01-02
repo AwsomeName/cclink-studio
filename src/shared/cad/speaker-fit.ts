@@ -102,7 +102,19 @@ export function readSpeakerSuggestion(text: string) {
 }
 const formRequest = { ...request, form: outerForm, previewHash: digest, resume: z.boolean() }
 
+export const lockedStep = z.strictObject({
+  file: z.string().regex(/^V[1-9]\d{0,5}\.step$/),
+  revision: z.uuid(),
+  hash: digest,
+})
+export type BambuResult = {
+  kind: 'openBambu'
+  state: 'accepted' | 'unavailable' | 'invalid' | 'failed'
+  message: string
+}
+
 export const designAction = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('openBambu'), path: task, version: lockedStep }),
   z.strictObject({ kind: z.literal('formDraft'), ...formRequest }),
   z.strictObject({ kind: z.literal('formCad'), ...formRequest, draft: digest }),
   z.strictObject({ kind: z.literal('formSave'), ...formRequest, draft: digest, proof: digest }),
@@ -234,6 +246,7 @@ export interface DesignGeometry {
   instances: AssemblyPreview['parts']
 }
 export type DesignResult =
+  | BambuResult
   | DesignListing
   | { kind: 'cancel' }
   | {

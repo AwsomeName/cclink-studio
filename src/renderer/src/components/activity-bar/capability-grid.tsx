@@ -25,8 +25,10 @@ import {
 } from '../../stores/capability-layout'
 import {
   refreshCapabilityList,
+  useCanCreateCapability,
   useCapabilities,
 } from '../../features/custom-capability/custom-capability-store'
+import { CapabilityMore } from '../../features/custom-capability/CapabilityHome'
 import { CreateCapability } from './create-capability'
 import './capability-grid.css'
 
@@ -129,7 +131,13 @@ function Directory({
     return useCommandStore.subscribe((state, previous) => {
       if (
         state.recentCommandIds !== previous.recentCommandIds &&
-        state.recentCommandIds[0] === 'activity.open'
+        [
+          'activity.open',
+          'activity.capabilityHome',
+          'activity.removeCapability',
+          'activity.renameCapability',
+          'activity.restoreCapability',
+        ].includes(state.recentCommandIds[0])
       )
         close()
     })
@@ -323,6 +331,16 @@ function Directory({
                 <span className="cap-gap" aria-hidden="true" />
               )}
               {tile(item, fixed)}
+              {id.startsWith('custom-html:') && (
+                <>
+                  {id === 'custom-html:' + homeId && <small>首页</small>}
+                  <CapabilityMore
+                    surface="directory"
+                    pinned={fixed}
+                    id={id.slice('custom-html:'.length)}
+                  />
+                </>
+              )}
               {sort && (
                 <>
                   <button
@@ -370,15 +388,16 @@ function Directory({
       </section>
     )
   }
+  const homeId = useCapabilities((s) => s.homeId)
   const common = open && group(pinned, true),
     more = open && group(others, false)
   const warning = useCapabilities((s) => s.warning)
   const remote = useWorkspaceStore((s) => s.activeWorkspaceRef.kind === 'remote')
-  const canUseAgent = useCapabilities((s) => s.canUseAgent)
+  const canCreate = useCanCreateCapability()
   const activeRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const project =
     activeRef.kind === 'remote'
-      ? canUseAgent
+      ? canCreate
         ? activeRef
         : undefined
       : root

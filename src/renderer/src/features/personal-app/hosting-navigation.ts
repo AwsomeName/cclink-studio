@@ -1,3 +1,4 @@
+import { sameWorkspaceIdentity, type ProjectRef } from '@shared/workspace-ref'
 import { isRegisteredSite } from '@shared/registered-application'
 import type { Tab } from '../../types'
 import { frontendTab } from '../hosting/frontend-tab'
@@ -14,11 +15,16 @@ export function projectAppTab(tab: Tab | undefined) {
   )
 }
 export function openHosting(
-  root: string,
+  root: string | ProjectRef,
   target: 'frontend' | 'apps' | 'services' | 'cloud' | WorkspaceFrontend | HostingTarget,
 ) {
   const ref = useWorkspaceStore.getState().activeWorkspaceRef
-  if (ref.kind !== 'local' || ref.path !== root) return
+  if (
+    ref.kind === 'global' ||
+    (ref.kind === 'remote' && target !== 'frontend') ||
+    !sameWorkspaceIdentity(ref, typeof root === 'string' ? { kind: 'local', path: root } : root)
+  )
+    return
   const ui = useUIStore.getState()
   if (ui.agentPanelMode === 'center') ui.setAgentPanelMode('right', 'user')
   const app = typeof target === 'object' && !('platform' in target) ? target : undefined
@@ -72,14 +78,10 @@ export function openHosting(
   })
 }
 
-export function closeFrontendLanding(root: string) {
+export function closeFrontendLanding(root: string | ProjectRef) {
   const store = useTabStore.getState()
   for (const tab of store.tabs) {
-    if (
-      tab.type === 'frontend-hosting' &&
-      tab.workspaceRef?.kind === 'local' &&
-      tab.workspaceRef.path === root
-    )
+    if (tab.type === 'frontend-hosting' && tab.workspaceRef && frontendTab(tab, root))
       store.closeTab(tab.id)
   }
 }

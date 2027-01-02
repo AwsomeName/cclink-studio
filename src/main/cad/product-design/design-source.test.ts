@@ -203,6 +203,13 @@ it('rejects a rebound project, old generation, writes and oversize models before
   expect(() => cadProjectSource(projects, { ...scope, ref: { ...ref, path: '/other' } })).toThrow(
     /当前项目/,
   )
+  await expect(
+    run({
+      kind: 'openBambu',
+      path,
+      version: { file: 'V1.step', revision: randomUUID(), hash: fileHash('history') },
+    }),
+  ).rejects.toThrow(remoteViewOnly)
   await expect(run({ kind: 'import', path: '/p/a.step' })).rejects.toThrow(remoteViewOnly)
   await expect(run({ kind: 'relink', path, expectedHash: fileHash('a') })).rejects.toThrow(
     remoteViewOnly,

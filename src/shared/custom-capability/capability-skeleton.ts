@@ -28,7 +28,7 @@ export function capabilitySkeleton(id: string, name: string, description?: strin
     'main.html': `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><title>自定义能力</title>
 <style>body{font:14px system-ui;color-scheme:light dark;color:GrayText;display:grid;place-items:center;height:100vh;margin:0}</style>
-</head><body><p>在定制模式中描述你需要的界面。</p></body></html>
+</head><body><!-- 用户点击时可用 window.studioCapability.openFile('README.md') 在新标签中打开项目文件，远端只读。 --><p>在定制模式中描述你需要的界面。</p></body></html>
 `,
   }
 }

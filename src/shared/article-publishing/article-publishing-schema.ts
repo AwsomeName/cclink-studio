@@ -199,6 +199,7 @@ const sideEffectSchema = z
     dispatchedAt: timestampSchema.optional(),
     observedAt: timestampSchema.optional(),
     browserTaskRunId: uuidSchema.optional(),
+    weiboRequestShape: z.string().max(1400).optional(),
     bilibiliSubmission: z
       .object({
         confirmationAttempted: z.boolean(),
@@ -481,6 +482,7 @@ export const articlePublishingStateSchema = z
       .optional(),
     publication: z
       .object({
+        reviewEffectKey: z.string().min(1).max(500).optional(),
         status: z.enum(['not-started', 'dispatched', 'verifying', 'published', 'result-unknown']),
         url: z.url().max(16_384).optional(),
         observedAt: timestampSchema.optional(),

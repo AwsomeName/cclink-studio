@@ -53,7 +53,11 @@ function saveFileTreeScrollTop(scrollTop: number): void {
 }
 
 /** Open a file from the tree the way a click does (also used for drops onto the workbench). */
-export async function openFileTreeNode(node: FileTreeNode, workspacePath: string | null) {
+export async function openFileTreeNode(
+  node: FileTreeNode,
+  workspacePath: string | null,
+  workspaceOnly = false,
+) {
   if (node.type !== 'file' || node.symbolicLink?.error || !workspacePath) return
   const ref = useWorkspaceStore.getState().activeWorkspaceRef
   if (ref.kind !== 'local' || ref.path !== workspacePath) return
@@ -64,7 +68,7 @@ export async function openFileTreeNode(node: FileTreeNode, workspacePath: string
         t.filePath === node.path ? { ...t, manuscriptId: undefined, manuscriptGoal: undefined } : t,
       ),
     })
-  return openLocalFile(node.path, { workspaceOnly: !!node.symbolicLink })
+  return openLocalFile(node.path, { workspaceOnly: workspaceOnly || !!node.symbolicLink })
 }
 
 function buildFileTarget(node: FileTreeNode, workspacePath: string | null): ContextTarget {

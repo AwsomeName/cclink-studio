@@ -1,3 +1,4 @@
+import { workspaceRefKey, type ProjectRef } from '@shared/workspace-ref'
 import { useBackendList } from '../local-backends/local-backend-store'
 import { stateLabels } from '@shared/local-backends'
 import { backendPlatforms } from '@shared/backend-hosting'
@@ -11,11 +12,11 @@ import { environment } from '../cloud-services/AddService'
 import './hosting-sidebar.css'
 import { useLocalServices } from './local-services'
 import { FrontendPages } from './FrontendPages'
-export function FrontendSidebar({ root }: { root: string }) {
+export function FrontendSidebar({ root }: { root: ProjectRef }) {
   const generation = useWorkspaceStore((s) => s.generation)
   return (
     <div className="hosting-sidebar frontend-sidebar">
-      <FrontendPages key={root + ':' + generation} root={root} />
+      <FrontendPages key={workspaceRefKey(root) + ':' + generation} root={root} />
     </div>
   )
 }

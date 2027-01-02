@@ -1,3 +1,5 @@
+import { frontendFile } from '../../shared/ipc/project-frontends'
+import { readRemoteManifest } from '../project-frontends/remote-manifest'
 import { realpath } from 'node:fs/promises'
 import { z } from 'zod'
 import type {
@@ -175,7 +177,7 @@ export class ProjectChangeSet {
       if (request.op === 'prepare') {
         if (entry) throw Error('请先核对上一条远程指令，未重发')
         const plan = request.plan
-        // All three existing operations require a session, even on writable devices.
+        // All operations require a session, even on writable devices.
         const access = await source.access(deadline())
         check()
         if (!access.canUseAgent || !access.canReadText)
@@ -256,6 +258,14 @@ export class ProjectChangeSet {
               return 'trust'
           })
           check()
+        } else if (scope === 'frontend') {
+          const [file] = entry.files
+          if (entry.files.length !== 1 || file.path !== frontendFile || !file.hash)
+            throw Error('前端清单核对路径无效')
+          const actual = await readRemoteManifest(source, source.scope(deadline()))
+          check()
+          entry.checks = [compare(file, actual.revision)]
+          consistent = entry.checks[0].result === 'verified'
         } else {
           const result = await verifyFiles(source, entry.files, scope, check)
           check()

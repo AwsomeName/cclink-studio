@@ -1,3 +1,4 @@
+import { frontendFile } from '../../shared/ipc/project-frontends'
 import { z } from 'zod'
 import { projectChangeIpc } from '../../shared/ipc/project-change'
 import { bindIpcParser } from '../../shared/ipc/contract'
@@ -12,9 +13,22 @@ import { digestSchema, changeFile, type ProjectChangeSet } from './project-chang
 import { studioHomeFile } from '../../shared/studio-home'
 import { isPromotionFile } from '../promotion/change-proof'
 
-const scope = z.enum(['promotion', 'home', 'capability'])
+const scope = z.enum(['promotion', 'home', 'frontend', 'capability'])
 const marker = z.uuid()
 const plan = z.discriminatedUnion('scope', [
+  z.strictObject({
+    scope: z.literal('frontend'),
+    marker,
+    files: z
+      .array(
+        z.strictObject({
+          path: z.literal(frontendFile),
+          original: digestSchema.nullable(),
+          hash: digestSchema,
+        }),
+      )
+      .length(1),
+  }),
   z.strictObject({ scope: z.literal('capability'), action: capabilityAction }),
   z.strictObject({
     scope: z.literal('home'),

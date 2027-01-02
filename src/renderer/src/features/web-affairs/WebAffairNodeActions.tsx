@@ -1,3 +1,4 @@
+import { platformReviewLabel } from '@shared/article-publishing/submission'
 import { captureWorkbenchIntent } from '../../utils/workbench-intent'
 import { workspaceRefKey, sameWorkspaceIdentity } from '@shared/workspace-ref'
 import { useMemo, useState } from 'react'
@@ -275,7 +276,8 @@ export function WebAffairNodeActions({
       <strong>执行与交接</strong>
       {attempt ? (
         <small>
-          Attempt #{attempt.number} · {attemptStatus}
+          Attempt #{attempt.number} ·{' '}
+          {platformReviewLabel(affair.articlePublishing) ?? attemptStatus}
         </small>
       ) : null}
 
@@ -324,7 +326,7 @@ export function WebAffairNodeActions({
         )
       ) : null}
 
-      {isAttemptActive ? (
+      {isAttemptActive && !platformReviewLabel(affair.articlePublishing) ? (
         <>
           <textarea
             rows={3}

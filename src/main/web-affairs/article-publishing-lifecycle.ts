@@ -83,6 +83,23 @@ export function reduceArticlePublishingLifecycle(
   const publishing = affair.articlePublishing
   if (!publishing || affair.kind !== 'article-publishing') return affair
 
+  // The dispatch has been acknowledged. Losing a read-only verification run
+  // cannot turn that fact back into an unknown send.
+  const review =
+    publishing.publication.reviewEffectKey &&
+    publishing.checkpoints.find(
+      (step) =>
+        step.stepId === 'verify-publication' &&
+        ['PLATFORM_REVIEW_BLOCKED', 'PLATFORM_REVIEW_REJECTED'].includes(step.error?.code ?? ''),
+    )
+  if (
+    review &&
+    (publishing.execution.status === 'waiting-human' ||
+      ['interrupted', 'failed', 'cancelled', 'result-unknown'].includes(requestedTarget))
+  ) {
+    requestedTarget = 'waiting-human'
+    reason = review.error!.message
+  }
   const hasUnknownFinalAction =
     publishing.publication.status === 'dispatched' ||
     publishing.publication.status === 'verifying' ||
@@ -133,6 +150,9 @@ export function reduceArticlePublishingLifecycle(
   const currentStepId = publishing.execution.currentStepId
   const nextAttempt: WebAffairAttempt = {
     ...attempt,
+    ...(review && target === 'waiting-human'
+      ? { failureMessage: undefined, endedAt: undefined }
+      : {}),
     status: attemptStatus,
     runtimeBindings: closesExecution
       ? attempt.runtimeBindings.map((binding) =>
@@ -166,6 +186,8 @@ export function reduceArticlePublishingLifecycle(
   )
   const checkpoints = publishing.checkpoints.map((checkpoint) => {
     if (checkpoint.stepId !== currentStepId) return checkpoint
+    if (review && target === 'waiting-human' && checkpoint === review)
+      return { ...checkpoint, status: 'waiting-human' as const }
     if (
       target === 'running' &&
       ['pending', 'needs-reconcile', 'waiting-human'].includes(checkpoint.status)

@@ -1,3 +1,4 @@
+import { platformReviewLabel } from './article-publishing/submission'
 import { z } from 'zod'
 import type { WebAffair } from './web-affairs/web-affair-types'
 import type { ScheduledTaskSnapshot } from './scheduled-task/scheduled-task-types'
@@ -43,6 +44,7 @@ export type WebWork = Pick<
   WebAffair,
   'id' | 'kind' | 'status' | 'title' | 'updatedAt' | 'archivedAt'
 > & {
+  reviewLabel?: string
   live?: boolean
   started?: boolean
   blocked?: string
@@ -105,6 +107,7 @@ export function projectWebWork(affair: WebAffair): WebWork {
     updatedAt,
     archivedAt,
     live,
+    reviewLabel: platformReviewLabel(pub),
     blocked,
     started: !!attempts?.length,
     evidence: archivedAt ? affair.events.at(-1)?.summary : undefined,

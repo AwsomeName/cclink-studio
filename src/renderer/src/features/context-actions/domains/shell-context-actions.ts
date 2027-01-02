@@ -1,3 +1,4 @@
+import { useCapabilities } from '../../custom-capability/capability-projection'
 import { promotionPanel, promotionStages } from '../../promotion/promotion-stages'
 import { refreshProjectTree } from '../../workspace-open/project-tools'
 import { toggleBrowserPanel } from '../../browser/toggle-browser-panel'
@@ -79,16 +80,21 @@ function layoutTarget(context?: CommandContext): LayoutTarget | null {
 
 async function capabilityAction(
   context: CommandContext | undefined,
-  action: 'rename' | 'remove' | 'snapshots',
+  action: 'rename' | 'remove' | 'snapshots' | 'home' | 'settings' | 'temporary',
 ) {
   const target = activityTarget(context)
-  const { showDialog } = await import('../../custom-capability/custom-capability-store')
+  const { showDialog, chooseHome, homeNavigation } =
+    await import('../../custom-capability/custom-capability-store')
   if (
     !target?.activityId.startsWith('custom-html:') ||
     target.capability?.generation !== useWorkspaceStore.getState().generation
   )
     throw Error('工作空间已切换')
-  showDialog(target.activityId.slice('custom-html:'.length), action)
+  const id = target.activityId.slice('custom-html:'.length)
+  if (action === 'temporary') return useCapabilities.setState({ temporaryDefault: true })
+  if (action === 'settings') return homeNavigation(true)
+  if (action === 'home') return chooseHome(useCapabilities.getState().homeId === id ? null : id)
+  showDialog(id, action)
 }
 
 function pinActivity(context: CommandContext | undefined, pinned: boolean) {
@@ -242,12 +248,43 @@ export function createShellContextCommands(): Command[] {
       },
     },
     {
+      id: 'activity.capabilityHome',
+      label: '设为项目首页',
+      contextOnly: true,
+      category: '工作台',
+      contextLabel: (context) =>
+        activityTarget(context)?.activityId === 'custom-html:' + useCapabilities.getState().homeId
+          ? '恢复默认首页'
+          : '设为项目首页',
+      visible: (context) =>
+        useCapabilities.getState().homeId !== undefined &&
+        !!activityTarget(context)?.activityId.startsWith('custom-html:'),
+      action: (context) => capabilityAction(context, 'home'),
+    },
+    {
+      id: 'activity.defaultHome',
+      label: '查看默认首页',
+      contextOnly: true,
+      category: '工作台',
+      visible: (context) => activityTarget(context)?.capability?.surface === 'home',
+      action: (context) => capabilityAction(context, 'temporary'),
+    },
+    {
+      id: 'activity.homeSettings',
+      label: '项目首页设置',
+      contextOnly: true,
+      category: '工作台',
+      visible: (context) => activityTarget(context)?.capability?.surface === 'home',
+      action: (context) => capabilityAction(context, 'settings'),
+    },
+    {
       id: 'activity.renameCapability',
       label: '重命名能力',
       contextOnly: true,
       category: '工作台',
       visible: (context) =>
         useWorkspaceStore.getState().activeWorkspaceRef.kind !== 'global' &&
+        activityTarget(context)?.capability?.surface !== 'home' &&
         !!activityTarget(context)?.activityId.startsWith('custom-html:'),
       action: (context) => capabilityAction(context, 'rename'),
     },
@@ -258,6 +295,7 @@ export function createShellContextCommands(): Command[] {
       category: '工作台',
       visible: (context) =>
         useWorkspaceStore.getState().activeWorkspaceRef.kind !== 'global' &&
+        activityTarget(context)?.capability?.surface !== 'home' &&
         !!activityTarget(context)?.activityId.startsWith('custom-html:'),
       action: (context) => capabilityAction(context, 'snapshots'),
     },
@@ -268,6 +306,7 @@ export function createShellContextCommands(): Command[] {
       category: '工作台',
       visible: (context) =>
         useWorkspaceStore.getState().activeWorkspaceRef.kind !== 'global' &&
+        activityTarget(context)?.capability?.surface !== 'home' &&
         !!activityTarget(context)?.activityId.startsWith('custom-html:'),
       action: (context) => capabilityAction(context, 'remove'),
     },
@@ -276,7 +315,9 @@ export function createShellContextCommands(): Command[] {
       label: '移出常用',
       contextOnly: true,
       category: '工作台',
-      visible: (context) => activityTarget(context)?.capability?.pinned === true,
+      visible: (context) =>
+        !['page', 'home'].includes(activityTarget(context)?.capability?.surface ?? '') &&
+        activityTarget(context)?.capability?.pinned === true,
       action: (context) => pinActivity(context, false),
     },
     {
@@ -284,7 +325,9 @@ export function createShellContextCommands(): Command[] {
       label: '固定到常用',
       contextOnly: true,
       category: '工作台',
-      visible: (context) => activityTarget(context)?.capability?.pinned === false,
+      visible: (context) =>
+        !['page', 'home'].includes(activityTarget(context)?.capability?.surface ?? '') &&
+        activityTarget(context)?.capability?.pinned === false,
       action: (context) => pinActivity(context, true),
     },
     {
@@ -392,6 +435,27 @@ export const shellMenuContributions: MenuContribution[] = [
     icon: '↗',
   },
   {
+    id: 'activity.defaultHome',
+    targetKinds: ['activity'],
+    group: '50-custom',
+    order: 0,
+    commandId: 'activity.defaultHome',
+  },
+  {
+    id: 'activity.homeSettings',
+    targetKinds: ['activity'],
+    group: '50-custom',
+    order: 1,
+    commandId: 'activity.homeSettings',
+  },
+  {
+    id: 'activity.capabilityHome',
+    targetKinds: ['activity'],
+    group: '50-custom',
+    order: 2,
+    commandId: 'activity.capabilityHome',
+  },
+  {
     id: 'activity.renameCapability',
     targetKinds: ['activity'],
     group: '50-custom',
@@ -434,7 +498,9 @@ export const shellMenuContributions: MenuContribution[] = [
     group: '80-layout',
     order: 10,
     commandId: 'workbench.toggleSidebar',
-    when: (context) => activityTarget(context)?.activityId !== 'settings',
+    when: (context) =>
+      !['page', 'home'].includes(activityTarget(context)?.capability?.surface ?? '') &&
+      activityTarget(context)?.activityId !== 'settings',
     icon: '▤',
   },
   {

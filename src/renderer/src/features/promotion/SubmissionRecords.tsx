@@ -3,7 +3,7 @@ import { promotionKey } from './promotion-store'
 import { useState } from 'react'
 import type { ProjectRef } from '@shared/workspace-ref'
 import type { WebAffair } from '@shared/web-affairs/web-affair-types'
-import { submissionPlatforms } from '@shared/article-publishing/submission'
+import { platformReviewLabel, submissionPlatforms } from '@shared/article-publishing/submission'
 import { useProjectNavigationScope } from '../workspace-open/use-project-navigation-scope'
 import {
   STATUS_LABELS,
@@ -32,7 +32,10 @@ function Evidence({ affair }: { affair: WebAffair }) {
       {publishing?.checkpoints.map((step) => (
         <details key={step.stepId} open={!!step.error || step.stepId === 'verify-publication'}>
           <summary>
-            {step.label} · {CHECKPOINT_LABELS[step.status] ?? step.status}
+            {step.label} ·{' '}
+            {(step.stepId === 'verify-publication' ? platformReviewLabel(publishing) : undefined) ??
+              CHECKPOINT_LABELS[step.status] ??
+              step.status}
           </summary>
           {step.error && <p>{step.error.message}</p>}
           {step.evidence.map((line, index) => (
@@ -134,7 +137,11 @@ function Records({ projectRef, tabId }: { projectRef: ProjectRef; tabId: string 
             ...pending
               .slice(0, 5)
               .map((task) =>
-                [task.adapterId, STATUS_LABELS[task.status], task.title.slice(0, 120)].join(' · '),
+                [
+                  task.adapterId,
+                  task.reviewLabel ?? STATUS_LABELS[task.status],
+                  task.title.slice(0, 120),
+                ].join(' · '),
               ),
           ].join('，')
         : '尚未读取',
@@ -230,7 +237,7 @@ function Records({ projectRef, tabId }: { projectRef: ProjectRef; tabId: string 
                     <td>{accounts.get(row.accountId) ?? row.accountId}</td>
                     <td>
                       <span className={'article-publishing-status ' + row.status}>
-                        {STATUS_LABELS[row.status]}
+                        {row.reviewLabel ?? STATUS_LABELS[row.status]}
                       </span>
                     </td>
                     <td>
@@ -266,7 +273,7 @@ function Records({ projectRef, tabId }: { projectRef: ProjectRef; tabId: string 
               <p>
                 {articlePublishingPlatformLabel(current.adapterId)} ·{' '}
                 {accounts.get(current.accountId) ?? current.accountId} ·{' '}
-                {STATUS_LABELS[current.status]}
+                {current.reviewLabel ?? STATUS_LABELS[current.status]}
               </p>
               <p>{new Date(current.updatedAt).toLocaleString()}</p>
               <p className="submission-path" title={current.markdownPath}>

@@ -7,17 +7,20 @@ import {
 
 export function PageRow({
   root,
+  menu = true,
   generation,
   row,
   name,
   children,
 }: {
   root: string
+  menu?: boolean
   generation: number
   row: string
   name: string
   children: ReactNode
 }) {
+  if (!menu) return <div className="hosting-row">{children}</div>
   const target = { kind: 'frontend-page' as const, workspaceKey: root, generation, row }
   const show = (element: HTMLElement) =>
     useContextMenuStore.getState().show(buildKeyboardContextMenuInput(target, element))

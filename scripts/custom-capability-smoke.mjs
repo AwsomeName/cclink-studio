@@ -5,6 +5,8 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   copyFile,
+  cp,
+  rename,
   mkdir,
   mkdtemp,
   readFile,
@@ -21,6 +23,21 @@ import { makeHome } from './diary-acceptance-lib.mjs'
 import { sidebarEntry } from './sidebar-entry-lib.mjs'
 
 const root = await realpath(await mkdtemp(join(tmpdir(), 'studio-capability-')))
+const artifacts = join(process.cwd(), '.cache/agent-artifacts/capability-as-home-dev')
+const shot = async (name) => {
+  await mkdir(artifacts, { recursive: true })
+  await page.screenshot({ path: join(artifacts, name + '.png') })
+  // Native children are separate compositors and may be missing from a renderer screenshot.
+  const bytes = await s.app.evaluate(async ({ BrowserWindow }) => {
+    const view = BrowserWindow.getAllWindows()[0].contentView.children.find(
+      (v) =>
+        v.webContents?.getURL().endsWith('/main.html') &&
+        v.webContents?.getURL().startsWith('studio-capability:'),
+    )
+    return view ? (await view.webContents.capturePage()).toPNG().toString('base64') : null
+  })
+  if (bytes) await writeFile(join(artifacts, name + '-main.png'), Buffer.from(bytes, 'base64'))
+}
 const fixtures = ['quote-draft', 'quote-done', 'review-draft', 'review-done']
 const hash = async (p) =>
   createHash('sha256')
@@ -61,16 +78,29 @@ const count = async (n) => {
 }
 const run = (slot, code) =>
   s.app.evaluate(
-    ({ webContents }, { slot, code }) => {
-      const wc = webContents
-        .getAllWebContents()
+    async ({ BrowserWindow }, { slot, code }) => {
+      const wc = BrowserWindow.getAllWindows()[0]
+        .contentView.children.map((child) => child.webContents)
         .find(
           (w) =>
-            w.getURL().startsWith('studio-capability:') &&
+            w?.getURL().startsWith('studio-capability:') &&
             w.getURL().endsWith('/' + slot + '.html'),
         )
       if (!wc) throw Error('missing ' + slot)
-      return wc.executeJavaScript(code)
+      let timer
+      try {
+        return await Promise.race([
+          wc.executeJavaScript(code),
+          new Promise((_, reject) => {
+            timer = setTimeout(
+              () => reject(Error('Guest timeout ' + slot + ' ' + code.slice(0, 50))),
+              5000,
+            )
+          }),
+        ])
+      } finally {
+        clearTimeout(timer)
+      }
     },
     { slot, code },
   )
@@ -91,6 +121,145 @@ async function mode(name) {
   )
   return session(name)
 }
+const homeTab = () => page.locator('[data-home-tab=true]:visible').first()
+const homeSetting = () => page.locator('.cc-home-settings:visible')
+const sides = () =>
+  page.evaluate(() => ({
+    panel: document.querySelector('.activity-panel[data-panel]')?.dataset.panel,
+    session: document
+      .querySelector('[data-conversation-id][aria-current=true],.session-sidebar-row.active')
+      ?.getAttribute('data-conversation-id'),
+    draft: document.querySelector('.agent-workspace-chat .agent-input')?.textContent,
+  }))
+async function returnHome() {
+  const before = await sides()
+  await homeTab().click()
+  await button('用它工作').waitFor()
+  await check(
+    'visible home slot',
+    async () => (await views()).filter((v) => v.url.endsWith('/main.html')).length === 1,
+  )
+  assert.deepEqual(await sides(), before)
+}
+async function setHome(name, label, review = false) {
+  const before = await sides()
+  await page.locator('.project-sidebar-footer button').filter({ hasText: '项目设置' }).click()
+  const row = homeSetting().locator('.cc-home-option').filter({ hasText: name })
+  await row.getByRole('button').click()
+  if (review) {
+    const card = page.locator('dialog .cc-trust')
+    await card.getByText(/可打开项目文件/).waitFor()
+    await shot(label + '-trust')
+    await card.getByText('取消', { exact: true }).click()
+    assert.equal(await row.getAttribute('data-current'), 'false')
+    await row.getByRole('button').click()
+    await card.getByText('信任并设为首页', { exact: true }).click()
+  }
+  await row.getByText('当前', { exact: true }).waitFor()
+  assert.deepEqual(await sides(), before)
+  await shot(label + '-settings')
+  await button('查看首页').click()
+  await button('用它工作').waitFor()
+  await check('home visible ' + label, async () =>
+    (await views()).some((v) => v.url.endsWith('/main.html')),
+  )
+  assert.deepEqual(await sides(), before)
+  await shot(label + '-home')
+}
+async function homeMenu(name) {
+  await page.locator('.cc-home').getByRole('button', { name: '更多操作' }).click()
+  await page.locator('.unified-context-menu').getByText(name, { exact: true }).click()
+}
+async function homeActions(label) {
+  await homeMenu('查看默认首页')
+  await page
+    .getByText(/正在临时查看默认首页/)
+    .first()
+    .waitFor()
+  await shot(label + '-temporary')
+  await page.getByRole('button', { name: /^返回「/ }).click()
+  await homeMenu('项目首页设置')
+  await homeSetting().waitFor()
+  await returnHome()
+  await homeMenu('恢复默认首页')
+  await page.locator('.cc-home').waitFor({ state: 'detached' })
+  await page.locator('.workspace-home-frame .home-tools').waitFor()
+}
+async function openFromHome(path, label, remote = false) {
+  await check('home slot for file', async () =>
+    (await views()).some((v) => v.url.endsWith('/main.html')),
+  )
+  await assert.rejects(run('main', 'studioCapability.openFile("' + path + '")'), /denied/)
+  await run(
+    'main',
+    '(()=>{const b=document.createElement("button");b.textContent="打开项目文件";b.style="position:fixed;left:0;top:0;width:150px;height:48px";b.onclick=()=>studioCapability.openFile("' +
+      path +
+      '").catch(e=>b.textContent=e.message);document.body.append(b)})()',
+  )
+  await s.app.evaluate(({ BrowserWindow }) => {
+    const wc = BrowserWindow.getAllWindows()[0].contentView.children.find((v) =>
+      v.webContents?.getURL().endsWith('/main.html'),
+    ).webContents
+    wc.focus()
+    for (const type of ['mouseDown', 'mouseUp'])
+      wc.sendInputEvent({ type, button: 'left', x: 36, y: 24, clickCount: 1 })
+  })
+  await page
+    .locator('[role=tab]')
+    .filter({ hasText: path.split('/').pop() })
+    .first()
+    .waitFor()
+  if (remote)
+    await page.locator('.remote-file-header').getByText('只读', { exact: true }).first().waitFor()
+  await shot(label + '-file')
+  await returnHome()
+}
+// Observe the isolated shell from document creation, before Playwright can attach.
+// Only the disposable launcher's default session sees this probe.
+async function launchWithHomeProbe() {
+  const launcher = join(s.home, 'launch.cjs')
+  const original = await readFile(launcher, 'utf8')
+  const probe = join(s.home, 'home-probe.cjs')
+  await writeFile(
+    probe,
+    '(' +
+      (() => {
+        const observer = new MutationObserver(() => {
+          const frame = document.querySelector('.workspace-home-frame')
+          if (!frame || !frame.getClientRects().length) return
+          const trace = document.documentElement.dataset
+          if (frame.querySelector('.home-tools')) trace.defaultSeen = 'yes'
+          if (frame.querySelector('.cc-home-loading')) trace.loadingSeen = 'yes'
+          if (frame.querySelector('.cc-home')) {
+            trace.customSeen = 'yes'
+            observer.disconnect()
+          }
+        })
+        observer.observe(document, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ['style'],
+        })
+      }).toString() +
+      ')()',
+  )
+  const register =
+    "require('electron').app.once('ready',()=>require('electron').session.defaultSession.registerPreloadScript({type:'frame',filePath:" +
+    JSON.stringify(probe) +
+    '}));'
+  await writeFile(launcher, register + original)
+  try {
+    await launch()
+  } finally {
+    await writeFile(launcher, original)
+  }
+  await button('用它工作').waitFor()
+  const trace = await page.evaluate(() => ({ ...document.documentElement.dataset }))
+  assert.equal(trace.customSeen, 'yes')
+  assert.equal(trace.loadingSeen, 'yes')
+  assert.equal(trace.defaultSeen, undefined)
+}
 async function launch() {
   page = await s.launch({
     CCLINK_API_URL: 'https://example.invalid',
@@ -107,13 +276,16 @@ async function launch() {
     s.app.evaluate(() => {
       const bridge = globalThis.__cclinkSmoke?.agentBridge
       if (!bridge?.runtime) return false
-      bridge.runtime.sendMessage = async (_text, conversationId, options) =>
-        bridge.handleRuntimeEvent({
+      globalThis.__cclinkSmoke.releaseMessages = []
+      bridge.runtime.sendMessage = async (_text, conversationId, options) => {
+        globalThis.__cclinkSmoke.releaseMessages.push(_text)
+        return bridge.handleRuntimeEvent({
           conversationId,
           runId: options.runId,
           type: 'complete',
           data: { result: 'ok' },
         })
+      }
       return true
     }),
   )
@@ -147,63 +319,80 @@ async function seedRemote() {
     )
   }, projects)
 }
-async function remoteSmoke(first) {
-  await s.app.evaluate(() => {
-    const smoke = globalThis.__cclinkSmoke
-    const dir = '/simulated/.cclink-studio/capabilities/cards/'
-    const files = {
-      [dir + 'capability.json']: JSON.stringify({
-        schemaVersion: 1,
-        id: 'cards',
-        name: 'Remote Cards',
-        createdAt: new Date().toISOString(),
-        hasSidebar: true,
-        data: [{ path: 'data/*.json', access: 'readwrite', list: true }],
-      }),
-      [dir + 'instructions.md']: 'Read rows',
-      [dir + 'main.html']: '<body>original</body>',
-      [dir + 'sidebar.html']: '<body>sidebar</body>',
-      '/simulated/data/row.json': '{"n":1}',
-    }
-    let online = true
-    const provider = {
-      treeLimit: 2000,
-      getStatus: async (ref) => ({
-        ref,
-        state: online ? 'online' : 'offline',
-        capabilities: {
-          file: { tree: true, read: true },
-          agent: { session: ['gamma', 'delta'].includes(ref.endpointId), stream: true },
-          shell: { terminalRead: false },
-        },
-      }),
-      listFileTree: async ({ path }) => {
-        const names = new Set(
-          Object.keys(files)
-            .filter((k) => k.startsWith(path + '/'))
-            .map((k) => k.slice(path.length + 1).split('/')[0]),
-        )
-        const children = [...names].map((name) => {
-          const full = path + '/' + name
-          return { path: full, name, type: full in files ? 'file' : 'directory' }
-        })
-        return { success: online, tree: { path, type: 'directory', children } }
-      },
-      readDocumentAsset: async (_ref, path) =>
-        online && path in files ? Buffer.from(files[path]) : null,
-    }
-    smoke.files = files
-    smoke.provider = provider
-    smoke.capabilityService.options.provider = () => provider
-    smoke.connection = (value) => {
-      online = value
-      if (online) {
-        files[dir + 'main.html'] = '<body>updated</body>'
-        files['/simulated/data/row.json'] = '{"n":2}'
+async function installRemote(connected = true, extra = {}) {
+  await s.app.evaluate(
+    ({ ipcMain }, { connected, extra }) => {
+      const smoke = globalThis.__cclinkSmoke
+      const dir = '/simulated/.cclink-studio/capabilities/cards/'
+      const files = {
+        [dir + 'capability.json']: JSON.stringify({
+          schemaVersion: 1,
+          id: 'cards',
+          name: 'Remote Cards',
+          createdAt: '2027-01-02T00:00:00.000Z',
+          hasSidebar: true,
+          data: [{ path: 'data/*.json', access: 'readwrite', list: true }],
+        }),
+        [dir + 'instructions.md']: 'Read rows',
+        [dir + 'main.html']: '<body>original</body>',
+        [dir + 'sidebar.html']: '<body>sidebar</body>',
+        '/simulated/data/row.json': '{"n":1}',
+        ...extra,
       }
-      smoke.capabilityService.remoteChanged(() => true, !online)
-    }
-  })
+      let online = connected
+      const provider = {
+        treeLimit: 2000,
+        getStatus: async (ref) => ({
+          ref,
+          state: online ? 'online' : 'offline',
+          capabilities: {
+            file: { tree: true, read: true },
+            agent: { session: ['gamma', 'delta'].includes(ref.endpointId), stream: true },
+            shell: { terminalRead: false },
+          },
+        }),
+        listFileTree: async ({ path }) => {
+          const names = new Set(
+            Object.keys(files)
+              .filter((k) => k.startsWith(path + '/'))
+              .map((k) => k.slice(path.length + 1).split('/')[0]),
+          )
+          const children = [...names].map((name) => {
+            const full = path + '/' + name
+            return { path: full, name, type: full in files ? 'file' : 'directory' }
+          })
+          return { success: online, tree: { path, type: 'directory', children } }
+        },
+        readDocumentAsset: async (_ref, path) =>
+          online && path in files ? Buffer.from(files[path]) : null,
+      }
+      ipcMain.removeHandler('remote:preview')
+      ipcMain.handle('remote:preview', (_e, { path }) => ({
+        success: true,
+        value: { kind: 'text', text: files[path], complete: true, sha256: 'fake' },
+      }))
+      ipcMain.removeHandler('remote:getStatus')
+      ipcMain.handle('remote:getStatus', async (_e, ref) => ({
+        ...(await provider.getStatus(ref)),
+        compatibility: 'compatible',
+      }))
+      smoke.files = files
+      smoke.provider = provider
+      smoke.capabilityService.options.provider = () => provider
+      smoke.connection = (value) => {
+        online = value
+        if (online) {
+          files[dir + 'main.html'] = '<body>updated</body>'
+          files['/simulated/data/row.json'] = '{"n":2}'
+        }
+        smoke.capabilityService.remoteChanged(() => true, !online)
+      }
+    },
+    { connected, extra },
+  )
+}
+async function openRemoteFixture(extra = {}) {
+  await installRemote(true, extra)
   const switchTo = async (id) => {
     await page
       .locator('[data-workspace-key="codexhost://' + id + '/opaque"]')
@@ -220,10 +409,16 @@ async function remoteSmoke(first) {
     )
   }
   await switchTo('alpha')
+  return switchTo
+}
+async function remoteSmoke(first) {
+  const switchTo = await openRemoteFixture()
   const create = await sidebarEntry(page, '新建能力')
   assert(await create.isDisabled())
   assert.equal(await create.getAttribute('title'), '当前连接没有可用的远端 Agent，无法新建能力')
-  assert(await (await sidebarEntry(page, 'App 开发')).isDisabled())
+  // ADR 0113 enables read-only App views. Cloud storage is still local only.
+  assert(await (await sidebarEntry(page, 'App 开发')).isEnabled())
+  assert(await (await sidebarEntry(page, '云盘')).isDisabled())
   await (await sidebarEntry(page, 'Remote Cards')).click()
   await trust().waitFor()
   await count(0)
@@ -248,13 +443,30 @@ async function remoteSmoke(first) {
   )
   await run('sidebar', 'studioCapability.setState({selection:{id:"A",title:"Alpha"}})')
   assert.equal(await run('main', 'studioCapability.getState().then(r=>r.state.selection.id)'), 'A')
+  await setHome('Remote Cards', 'remote')
+  await homeActions('remote')
+  await setHome('Remote Cards', 'remote-reset')
   const original = await run('main', 'location.href')
   await s.app.evaluate(() => globalThis.__cclinkSmoke.connection(false))
   await page.getByText(/离线，内容截至/).waitFor()
+  await count(2)
+  await shot('remote-offline')
+  await assert.rejects(
+    run('main', 'studioCapability.openFile("data/row.json")'),
+    /denied|unavailable/,
+  )
+  assert(await button('用它工作').isDisabled())
+  await assert.rejects(
+    run('main', 'studioCapability.sendToWorkAgent({message:"offline"})'),
+    /unavailable/,
+  )
   assert.equal((await info()).online, false)
   assert.equal(await run('main', 'location.href'), original)
   await assert.rejects(data(), /unavailable/)
   await s.app.evaluate(() => globalThis.__cclinkSmoke.connection(true))
+  await button('查看并信任新版').waitFor()
+  await count(2)
+  await button('用它工作').click()
   await button('信任并更新').waitFor()
   assert.equal(await run('main', 'document.body.innerText'), 'original')
   assert.equal(await data(), '{"n":2}')
@@ -276,6 +488,20 @@ async function remoteSmoke(first) {
       'A',
     )
   }
+  await returnHome()
+  await tab(first).click()
+  await page.getByText('选区 · 第一项').first().waitFor()
+  await close()
+  await launch()
+  await installRemote(false)
+  await switchTo('alpha')
+  await page.getByText('远程未连接', { exact: true }).first().waitFor()
+  await count(0)
+  await shot('remote-cold')
+  await s.app.evaluate(() => globalThis.__cclinkSmoke.connection(true))
+  await button('用它工作').waitFor()
+  await count(1)
+  await shot('remote-reconnected')
   await tab(first).click()
   await page.getByText('选区 · 第一项').first().waitFor()
   await count(2)
@@ -300,7 +526,8 @@ async function sessionSmoke(first) {
     const host = (name, f) =>
       handle('codexhost-workspace:' + name, async (input) => ok(await f(input)))
     const create = async ({ ref, name, capability, text }) => {
-      const id = 'sim-' + (sessions.size + 1)
+      const key = String(sessions.size + 1)
+      const id = ref.transport === 'codexhost' ? 'ch1:' + key.padStart(43, 'a') : 'sim-' + key
       const binding = await cap.captureBinding(ref, capability)
       const session = {
         id,
@@ -417,7 +644,7 @@ async function sessionSmoke(first) {
             }),
           }
     smoke.login = () => {
-      target.send('auth:sessionChanged', {
+      const session = {
         loggedIn: true,
         user: {
           id: 'sim-user',
@@ -427,7 +654,9 @@ async function sessionSmoke(first) {
           lastLoginAt: 1,
           phone: null,
         },
-      })
+      }
+      smoke.cclinkRemote.auth.currentSession = () => session
+      target.send('auth:sessionChanged', session)
       target.send('cclink:realtimeStatus', { state: 'online' })
     }
     smoke.disable = () => {
@@ -469,6 +698,14 @@ async function sessionSmoke(first) {
     await count(1)
     const html = () => run('main', 'document.body.innerText')
     const original = await html()
+    const originalSource = await s.app.evaluate(
+      (_electron, id) =>
+        globalThis.__cclinkSmoke.files[
+          '/simulated/.cclink-studio/capabilities/' + id + '/main.html'
+        ],
+      id,
+    )
+    assert.ok(originalSource)
     await check('healthy snapshot', async () =>
       (await api('snapshots', { workspaceRef: ref, id })).some((v) => v.health === 'ready'),
     )
@@ -482,20 +719,26 @@ async function sessionSmoke(first) {
     assert.equal(await html(), original)
     await button('信任并更新').click()
     await check('designed', async () => (await html()) === 'Designed ' + id)
-    await button('工作模式').click()
+    console.log(id, 'remote design OK')
+    await setHome(id, id)
+    await openFromHome('data/row.json', id, true)
+    await button('用它工作').click()
     await page.locator('.cc-agent[data-mode="work"]').waitFor()
     await check('work ready', () => button('新开会话').isEnabled())
+    await returnHome()
     const draft = await run(
       'main',
       'studioCapability.sendToWorkAgent({message:"Update data",submit:true})',
     )
     assert.equal(draft.status, 'drafted')
+    await page.locator('.cc-agent[data-mode="work"]').waitFor()
     await check('work draft', async () =>
       (await composerValue(composer, { timeout: 600 })).includes('Update data'),
     )
     await composer.press('Enter')
     await check('work session', () => bound('work'))
     assert.notEqual(await bound('work'), design)
+    console.log(id, 'home, file and work session OK')
     await page.locator('.cc-side').getByText('row.json').waitFor({ timeout: 10000 })
     assert.equal(
       await run('main', 'studioCapability.readFile("data/' + id + '/row.json").then(r=>r.content)'),
@@ -517,14 +760,42 @@ async function sessionSmoke(first) {
       .first()
       .click()
     await page.getByText(/仅本机预览，远端未改变/).waitFor()
+    console.log(id, 'preview and return OK')
     await button('恢复远端').click()
-    await page.getByText(/已完成 · 已恢复远端/).waitFor({ timeout: 12000 })
-    assert.equal(await html(), original)
+    await page
+      .locator('.cc-operation')
+      .filter({ hasText: '已回读远程文件并核验' })
+      .waitFor({ timeout: 12000 })
+    await page.getByText(/仅本机预览，远端未改变/).waitFor({ state: 'detached' })
+    await check('restored current page', async () => (await html()) === original)
+    assert.equal(
+      await s.app.evaluate(
+        (_electron, id) =>
+          globalThis.__cclinkSmoke.files[
+            '/simulated/.cclink-studio/capabilities/' + id + '/main.html'
+          ],
+        id,
+      ),
+      originalSource,
+    )
     assert.equal(await bound('design'), design)
     if (id === 'gamma') {
       await s.app.evaluate(() => globalThis.__cclinkSmoke.disable())
       await button('开启远程对话').waitFor({ timeout: 10000 })
       assert.equal(await html(), original)
+      await page.locator('.project-sidebar-footer button').filter({ hasText: '项目设置' }).click()
+      assert(
+        await homeSetting()
+          .getByRole('button', { name: /新建能力作首页/ })
+          .isDisabled(),
+      )
+      assert(
+        await homeSetting()
+          .locator('.cc-home-option')
+          .filter({ hasText: 'Remote Cards' })
+          .getByRole('button')
+          .isEnabled(),
+      )
     }
     console.log(
       'Remote ' +
@@ -550,8 +821,200 @@ async function close() {
       }
     })
 }
-try {
-  s = await makeHome(root, 'home', { browserAutomationMode: 'legacy-cdp' })
+async function releaseSmoke() {
+  const project = join(s.home, 'release-demo')
+  const dir = '.cclink-studio/capabilities/release'
+  const shots = '.cache/agent-artifacts/release-capability-dev'
+  await mkdir(shots, { recursive: true })
+  await cp(dir, join(project, dir), { recursive: true })
+  await launch()
+  await open(project)
+  await (await sidebarEntry(page, '发版')).click()
+  await trust().waitFor()
+  await count(0)
+  await page.screenshot({ path: join(shots, 'trust.png') })
+  await trust().click()
+  await count(1)
+  const guest = (code) => run('main', code)
+  const shown = (text) =>
+    check(text, async () => (await guest('document.body.innerText')).includes(text))
+  const capture = async (name) => {
+    await delay(300)
+    const png = await s.app.evaluate(async ({ webContents, nativeImage }) => {
+      const wc = webContents
+        .getAllWebContents()
+        .find((w) => w.getURL().startsWith('studio-capability:'))
+      const image = await wc.capturePage()
+      return nativeImage
+        .createFromBuffer(image.toPNG())
+        .resize({ width: await wc.executeJavaScript('innerWidth') })
+        .toPNG()
+        .toString('base64')
+    })
+    await writeFile(join(shots, name + '.png'), Buffer.from(png, 'base64'))
+  }
+  const click = async (id) => {
+    await s.app.evaluate(async ({ webContents }, id) => {
+      const wc = webContents
+        .getAllWebContents()
+        .find((w) => w.getURL().startsWith('studio-capability:'))
+      const { x, y, width, height } = await wc.executeJavaScript(
+        'document.getElementById("' + id + '").getBoundingClientRect().toJSON()',
+      )
+      wc.focus()
+      for (const type of ['mouseDown', 'mouseUp'])
+        wc.sendInputEvent({
+          type,
+          x: Math.round(x + width / 2),
+          y: Math.round(y + height / 2),
+          button: 'left',
+          clickCount: 1,
+        })
+    }, id)
+  }
+  await shown('尚未获取')
+  await click('btn-refresh')
+  await page
+    .getByText(/只运行一次 node scripts/)
+    .first()
+    .waitFor()
+  assert.equal(await guest('document.getElementById("btn-launch").disabled'), true)
+  const file = join(project, 'outputs/release-status.json')
+  await mkdir(join(project, 'outputs'))
+  const data = {
+    version: '0.3.71',
+    branch: 'main',
+    next: '0.3.72',
+    phase: 'idle',
+    blocked: [],
+    steps: Array(6).fill(false),
+    commits: ['修复主机互传覆盖与恢复竞态', '更新发版操作说明', '核对远程项目的文件变化'].map(
+      (title, i) => ({
+        title,
+        sha: createHash('sha256').update(title).digest('hex').slice(0, 9),
+        time: Date.now() - 60000 * i,
+      }),
+    ),
+  }
+  const update = async (patch) => {
+    await writeFile(file + '.tmp', JSON.stringify({ ...data, updated: Date.now(), ...patch }))
+    await rename(file + '.tmp', file)
+  }
+  await update({})
+  await shown('待发布 3 条提交')
+  await guest('document.getElementById("toast").classList.remove("show")')
+  await capture('ready')
+  await click('btn-opts')
+  await guest(
+    'document.getElementById("opt-ver").value="0.3.70";document.getElementById("opt-ver").dispatchEvent(new Event("input"))',
+  )
+  assert.equal(await guest('document.getElementById("btn-launch").disabled'), true)
+  await guest(
+    'document.getElementById("opt-ver").value="0.4.0";document.getElementById("opt-ver").dispatchEvent(new Event("input"));document.getElementById("opt-note").value="仅模拟，禁止执行"',
+  )
+  await shown('一键发版 v0.4.0')
+  await click('btn-launch')
+  await page
+    .getByText(/一键发版 v0.4.0.*仅模拟/)
+    .first()
+    .waitFor()
+  await check('two runtime messages', () =>
+    s.app.evaluate(() => globalThis.__cclinkSmoke.releaseMessages.length === 2),
+  )
+  const messages = await s.app.evaluate(() => globalThis.__cclinkSmoke.releaseMessages)
+  assert.match(messages[0], /status.mjs refresh/)
+  assert.match(messages[1], /一键发版 v0.4.0.*仅模拟/)
+  const active = {
+    target: '0.4.0',
+    steps: [true, true, true, false, false, false],
+    current: '123456789',
+    repairs: 1,
+    phase: 'fix',
+  }
+  await update(active)
+  await shown('自动修复中')
+  await guest('document.getElementById("toast").classList.remove("show")')
+  await capture('fix')
+  await update({ ...active, phase: 'ask' })
+  await shown('待你确认')
+  await capture('ask')
+  await update({ ...active, updated: Date.now() - 181000 })
+  await shown('进度已停更')
+  assert.equal(await guest('document.querySelectorAll(".pulse,.step.run,.step.fix").length'), 0)
+  await capture('stale')
+  await update({
+    ...active,
+    phase: 'done',
+    version: '0.4.0',
+    next: '0.4.1',
+    steps: Array(6).fill(true),
+    release: {
+      url: 'https://github.com/AwsomeName/cclink-studio/releases/tag/v0.4.0',
+      dmg: 'https://github.com/AwsomeName/cclink-studio/releases/download/v0.4.0/cclink-studio-0.4.0-arm64.dmg',
+    },
+  })
+  await shown('已发布内容')
+  await shown('复制 DMG 直链')
+  await capture('done')
+  await update({ branch: 'feature', blocked: ['当前分支不是 main'] })
+  await shown('不能发版')
+  assert.equal(await guest('document.querySelectorAll(".step.fail").length'), 0)
+  await capture('blocked')
+  await update({ commits: [] })
+  await shown('没有新的待发布提交')
+  assert(await guest('document.getElementById("btn-launch").disabled'))
+  await update({})
+  await shown('待发布 3 条提交')
+  await s.app.evaluate(({ BrowserWindow }) => {
+    const v = BrowserWindow.getAllWindows()[0].contentView.children.find((v) =>
+      v.webContents?.getURL().startsWith('studio-capability:'),
+    )
+    v.setBounds({ ...v.getBounds(), width: 480 })
+  })
+  await check('480px', () => guest('innerWidth===480'))
+  await capture('ready-480')
+  assert(
+    await guest(
+      'innerWidth===480 && document.body.scrollWidth<=480 && document.querySelector(".main").scrollWidth<=480 && getComputedStyle(document.getElementById("stepper")).gridTemplateColumns.split(" ").length===3',
+    ),
+  )
+  await seedRemote()
+  await close()
+  await launch()
+  await tab(project).waitFor()
+  const files = { '/simulated/outputs/release-status.json': await readFile(file, 'utf8') }
+  for (const entry of await readdir(dir))
+    files['/simulated/' + dir + '/' + entry] = await readFile(join(dir, entry), 'utf8')
+  await openRemoteFixture(files)
+  await (await sidebarEntry(page, '发版')).click()
+  await trust().click()
+  await count(1)
+  await shown('待发布 3 条提交')
+  assert.equal(await guest('studioCapability.getInfo().then(v=>v.workspaceKind)'), 'remote')
+  await s.app.evaluate(() => globalThis.__cclinkSmoke.connection(false))
+  await page.getByText(/离线，内容截至/).waitFor()
+  await guest('read()')
+  await shown('远程已断开')
+  await shown('修复主机互传覆盖')
+  assert(
+    await guest(
+      'document.getElementById("btn-refresh").disabled && document.getElementById("btn-launch").disabled',
+    ),
+  )
+  await capture('offline')
+  await s.app.evaluate(() => globalThis.__cclinkSmoke.connection(true))
+  await shown('待发布 3 条提交')
+  assert(
+    await guest(
+      '!document.getElementById("btn-refresh").disabled && !document.getElementById("btn-launch").disabled',
+    ),
+  )
+  console.log('Simulated remote disconnect, retained rows and reconnect OK')
+  console.log(
+    'Release discovery, trust, both submitted messages, atomic updates, stale, blockers and 480px OK',
+  )
+}
+async function standardSmoke() {
   const first = join(s.home, 'demo'),
     second = join(s.home, 'clone')
   const dir = join(first, '.cclink-studio/capabilities/cards')
@@ -655,6 +1118,7 @@ try {
   await page.locator('.cc-dialog header button').click()
   await count(2)
   await (await sidebarEntry(page, 'Cards')).click({ button: 'right' })
+  await page.locator('.unified-context-menu').getByText('设为项目首页', { exact: true }).waitFor()
   await page.getByText('重命名能力', { exact: true }).first().waitFor()
   await count(0)
   await page.keyboard.press('Escape')
@@ -762,11 +1226,10 @@ try {
   assert.equal(git('ls-files').trim().split('\n').length, 4)
   git('clone', '--no-local', '--quiet', '.', second)
   await open(second)
-  await (await sidebarEntry(page, 'Cards')).click()
-  await trust().waitFor()
-  await count(0)
+  await setHome('Cards', 'clone', true)
   assert.equal(await session('design'), null)
-  await trust().click()
+  await homeMenu('恢复默认首页')
+  await (await sidebarEntry(page, 'Cards')).click()
   await count(2)
   assert.equal(
     await run('main', '(async()=> (await studioCapability.getState()).state.selection??null)()'),
@@ -782,10 +1245,56 @@ try {
   assert.equal(await session('work'), work)
   assert.equal(await session('design'), design)
   console.log('7 Git clone, fresh trust and project isolation OK')
+  await (await sidebarEntry(page, '文件')).click()
+  await setHome('Cards', 'local')
+  await count(1)
+  await run('main', 'window.homeMarker="same-instance"')
+  await openFromHome('data/cards/row.json', 'local')
+  await button('用它工作').click()
+  await page.locator('.cc-agent[data-mode="work"]').waitFor()
+  await count(2)
+  assert.equal(await run('main', 'window.homeMarker'), 'same-instance')
+  await returnHome()
+  assert.equal(await run('main', 'window.homeMarker'), 'same-instance')
+  await homeActions('local')
+  await setHome('Cards', 'local-reset')
+  const beforeEdit = await run('main', 'document.body.innerText')
+  await writeFile(main, '<body>untrusted replacement</body>')
+  await button('查看并信任新版').waitFor()
+  assert.equal(await run('main', 'document.body.innerText'), beforeEdit)
+  assert.equal(await run('main', 'window.homeMarker'), 'same-instance')
+  await shot('local-trusted-previous')
+  await rm(main)
+  await page
+    .getByText(/暂显示默认首页。首页设置已保留/)
+    .first()
+    .waitFor()
+  await shot('local-missing')
+  await writeFile(main, html)
+  await button('用它工作').waitFor()
+  await count(2)
+  await tab(second).click()
+  await check(
+    'isolated second project',
+    async () =>
+      await page.evaluate(async () => {
+        const { ref } = await window.cclinkStudio.workspaceState.getActivation()
+        return (
+          ref.kind === 'local' &&
+          ref.path.endsWith('/clone') &&
+          (await window.cclinkStudio.customCapability.home({ workspaceRef: ref })) === null
+        )
+      }),
+  )
+  await tab(first).click()
+  await button('用它工作').waitFor()
   await seedRemote()
   await close()
-  await launch()
+  await launchWithHomeProbe()
   await tab(first).waitFor()
+  await button('用它工作').waitFor()
+  await shot('local-restart')
+  await button('用它工作').click()
   await check('restored active tab', () => page.locator('.cc-main').isVisible())
   await page.getByText('选区 · 第一项').first().waitFor()
   assert.equal(await mode('work'), work)
@@ -799,7 +1308,11 @@ try {
     await page.locator('.file-tree-item.file').filter({ hasText: filename }).first().click()
     const legacy = page.locator('.history-view:visible')
     await legacy.getByText('查看原文').click()
-    assert.equal(await legacy.locator('pre').textContent(), await readFile(path, 'utf8'))
+    const expected = await readFile(path, 'utf8')
+    await check(
+      'raw content of ' + filename,
+      async () => (await legacy.locator('pre').textContent()) === expected,
+    )
     assert.equal(await hash(path), original)
   }
   await page.locator('.file-tree-item.file').filter({ hasText: 'damaged.work.md' }).first().click()
@@ -844,8 +1357,15 @@ try {
   assert.equal(exit.remaining, 0, JSON.stringify(exit))
   assert.equal(exit.slots, 0)
   assert(exit.closed.includes('sourceWatch') && exit.closed.includes('stop'))
+}
+try {
+  s = await makeHome(root, 'home', { browserAutomationMode: 'legacy-cdp' })
+  if (process.argv.includes('--release')) await releaseSmoke()
+  else await standardSmoke()
 } catch (e) {
+  console.error(e)
   if (s?.app && page) {
+    await shot('failure').catch(() => {})
     console.error(
       JSON.stringify(
         await s.app

@@ -1,12 +1,9 @@
 import { z } from 'zod'
 import { projectResourcePath } from '../../project-resource-path'
 import { stepAssembly } from './assembly'
-import { digest, fitRecord } from '../speaker-fit'
+import { digest, fitRecord, lockedStep } from '../speaker-fit'
 
-export const adoptedVersion = z.strictObject({
-  file: z.string().regex(/^V[1-9]\d{0,5}\.step$/),
-  revision: z.uuid(),
-  hash: digest,
+export const adoptedVersion = lockedStep.extend({
   detail: z.string().optional(),
 })
 export type AdoptedVersion = z.infer<typeof adoptedVersion>

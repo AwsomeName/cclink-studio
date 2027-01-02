@@ -438,7 +438,8 @@ function MainLayout(): React.ReactElement {
   useLayoutEffect(() => {
     if (
       committingWorkspace ||
-      promotionProject?.kind !== 'local' ||
+      !promotionProject ||
+      (promotionProject.kind === 'remote' && hostingPanel === 'backend-hosting') ||
       !activeTab?.workspaceRef ||
       !sameWorkspaceIdentity(activeTab.workspaceRef, promotionProject)
     )
@@ -448,8 +449,8 @@ function MainLayout(): React.ReactElement {
     else if (projectAppTab(activeTab) && ui.activePanel === 'frontend-hosting')
       ui.showPanel('workspace-home')
     // Files and conversation links can open a page while the sidebar is unmounted.
-    if (!hostingPanel && frontendTab(activeTab, promotionProject.path))
-      closeFrontendLanding(promotionProject.path)
+    if (!hostingPanel && frontendTab(activeTab, promotionProject))
+      closeFrontendLanding(promotionProject)
   }, [activeTabId, activeWorkspaceKey, committingWorkspace, promotionProject, hostingPanel])
   useLayoutEffect(
     () =>

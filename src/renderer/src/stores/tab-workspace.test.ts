@@ -144,7 +144,10 @@ describe('workspace isolation', () => {
       const { captureClosedTabEntry } =
         await import('../features/tab-recovery/recently-closed-model')
       expect(captureClosedTabEntry(tab, 0, undefined)?.snapshot?.capabilityId).toBe('demo')
-      expect(captureClosedTabEntry({ ...tab, type: 'frontend-hosting' }, 0, undefined)).toBeNull()
+      expect(
+        captureClosedTabEntry({ ...tab, type: 'frontend-hosting' }, 0, undefined)?.tabType,
+      ).toBe('frontend-hosting')
+      expect(captureClosedTabEntry({ ...tab, type: 'backend-hosting' }, 0, undefined)).toBeNull()
       store.hydrateFromWorkspaceState(
         { tabs: [tab], activeTabId: tab.id },
         { workspaceRef: { ...ref, path: '/other' } },

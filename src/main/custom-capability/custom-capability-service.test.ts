@@ -225,3 +225,26 @@ it.each([true, false])(
     expect((await service.open(localWorkspaceRef(root), item.id)).status).toBe('changed')
   },
 )
+
+it('requires exact trusted bytes to choose a home and follows renames by id', async () => {
+  const { root, service, item, html } = await setup()
+  const ref = localWorkspaceRef(root)
+  const selection = { id: item.id, expectedHash: item.hash }
+  await writeFile(html, 'new')
+  await expect(service.home(ref, selection)).rejects.toMatchObject({ code: 'conflict' })
+  const changed = await service.open(ref, item.id)
+  selection.expectedHash = changed.hash
+  await expect(service.home(ref, selection)).rejects.toMatchObject({ code: 'denied' })
+  expect(await service.home(ref)).toBeNull()
+  await service.trust(ref, item.id, selection)
+  expect(await service.home(ref, selection)).toBe(item.id)
+  const renamed = await service.rename(ref, item.id, { ...selection, name: 'Another' })
+  expect(await service.home(ref)).toBe(item.id)
+  await rename(html, html + '.moved')
+  expect(await service.home(ref)).toBe(item.id)
+  await rename(html + '.moved', html)
+  vi.mocked(shell.trashItem).mockResolvedValueOnce(undefined)
+  await service.remove(ref, item.id, { expectedHash: renamed.hash })
+  expect(await service.home(ref)).toBeNull()
+  await service.dispose()
+})

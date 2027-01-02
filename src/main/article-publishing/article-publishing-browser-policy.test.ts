@@ -27,11 +27,13 @@ const DRAFT_URL = 'https://mp.csdn.net/mp_blog/creation/editor/164148817'
 function createPolicy(options?: {
   adapterId?: 'csdn' | 'weibo' | 'toutiao' | 'bilibili' | 'jike' | 'juejin'
   csdnRetry?: boolean
+  noAssets?: boolean
   musicChecked?: boolean | null
   weiboUid?: string
   stepId?: string
   publicationStatus?: string
   allowPublish?: boolean
+  submissionUnavailableReason?: string
   publicationBlocker?: string
   assetId?: string
   platformUrl?: string
@@ -159,19 +161,21 @@ function createPolicy(options?: {
         tags: options?.tags ?? [],
         category: options?.category ?? '',
       },
-      assets: [
-        {
-          id: options?.assetId ?? 'asset-a',
-          kind: 'local',
-          sourcePath: '/workspace/a.png',
-          platformUrl: options?.platformUrl,
-          displayPath: 'a.png',
-          occurrences: [],
-          status: options?.assetStatus ?? 'uploaded',
-          manualResolution: options?.manualResolution,
-          uploadAttempts: [],
-        },
-      ],
+      assets: options?.noAssets
+        ? []
+        : [
+            {
+              id: options?.assetId ?? 'asset-a',
+              kind: 'local',
+              sourcePath: '/workspace/a.png',
+              platformUrl: options?.platformUrl,
+              displayPath: 'a.png',
+              occurrences: [],
+              status: options?.assetStatus ?? 'uploaded',
+              manualResolution: options?.manualResolution,
+              uploadAttempts: [],
+            },
+          ],
       execution: {
         status: options?.executionStatus ?? 'running',
         currentAttemptId: 'attempt-a',
@@ -198,6 +202,9 @@ function createPolicy(options?: {
     },
   })
   const webAffairService = {
+    consumeArticlePublishingSideEffect: vi.fn().mockResolvedValue({ success: true }),
+    dispatchArticlePublishingSideEffect: vi.fn().mockResolvedValue({ success: true }),
+    recordPlatformReview: vi.fn().mockResolvedValue({ success: true }),
     recordBilibiliSubmissionObservation: vi.fn().mockResolvedValue({ success: true, data: {} }),
     recordBilibiliSubmissionReceipt: vi.fn().mockResolvedValue({ success: true, data: {} }),
     recordArticlePublishingImageObservation: vi.fn().mockResolvedValue({ success: true, data: {} }),
@@ -380,6 +387,8 @@ function createPolicy(options?: {
             url,
             pageKind,
             publicationBlocker: options?.publicationBlocker,
+            submissionUnavailableReason: options?.submissionUnavailableReason,
+            publishedArticleId: /details\/(\d+)/u.exec(url)?.[1],
             bodySelector: selectors['body'] ?? '#body',
             bodyFrameSelector: options?.bodyFrameSelector,
             bodyTextLength: 100,
@@ -1505,7 +1514,7 @@ describe('ArticlePublishingBrowserPolicy', () => {
       stepId: 'verify-publication',
       publicationStatus: 'result-unknown',
     })
-    const publicationUrl = 'https://blog.csdn.net/example/article/details/123456'
+    const publicationUrl = 'https://blog.csdn.net/test-user/article/details/164148817'
     await inspect({}, publicationUrl, 'published-article')
 
     expect(
@@ -1529,47 +1538,58 @@ describe('ArticlePublishingBrowserPolicy', () => {
     })
   })
 
-  it('refuses publication completion when the public body or images do not match', async () => {
-    verifyBodySpy.mockResolvedValueOnce({
-      matches: false,
-      textMatches: true,
-      textEvidence: 'text matches but image missing',
-      expectedImages: 1,
-      actualImages: 0,
-      images: [],
-    })
-    const { policy, inspect } = createPolicy({
-      stepId: 'verify-publication',
-      publicationStatus: 'result-unknown',
-    })
-    const url = 'https://blog.csdn.net/example/article/details/123456'
-    await inspect({}, url, 'published-article')
-    const reporter = {
-      workspaceId: 'workspace-a',
-      affairId: 'affair-a',
-      attemptId: 'attempt-a',
-      executionGeneration: 1,
-      launchOperationId: 'launch-a',
-      conversationId: 'conversation-a',
-      agentRunId: 'run-a',
-    }
-    expect(
-      policy.authorizeTrustedReport(
-        'web_affair_finish_attempt',
-        { outcome: 'succeeded', url },
-        context,
-        reporter,
-      ).success,
-    ).toBe(false)
-    expect(
-      policy.authorizeTrustedReport(
-        'article_publishing_report_checkpoint',
-        { stepId: 'verify-publication', status: 'completed', outputRefs: { publicationUrl: url } },
-        context,
-        reporter,
-      ).success,
-    ).toBe(false)
-  })
+  it.each([true, false])(
+    'CSDN requires matching frozen body only with images, noAssets=%s',
+    async (noAssets) => {
+      verifyBodySpy.mockClear()
+      if (!noAssets)
+        verifyBodySpy.mockResolvedValueOnce({
+          matches: false,
+          textMatches: true,
+          textEvidence: 'text matches but image missing',
+          expectedImages: 1,
+          actualImages: 0,
+          images: [],
+        })
+      const { policy, inspect } = createPolicy({
+        noAssets,
+        stepId: 'verify-publication',
+        publicationStatus: 'result-unknown',
+      })
+      const url = 'https://blog.csdn.net/test-user/article/details/164148817'
+      await inspect({}, url, 'published-article')
+      expect(verifyBodySpy).toHaveBeenCalledTimes(noAssets ? 0 : 1)
+      const reporter = {
+        workspaceId: 'workspace-a',
+        affairId: 'affair-a',
+        attemptId: 'attempt-a',
+        executionGeneration: 1,
+        launchOperationId: 'launch-a',
+        conversationId: 'conversation-a',
+        agentRunId: 'run-a',
+      }
+      expect(
+        policy.authorizeTrustedReport(
+          'web_affair_finish_attempt',
+          { outcome: 'succeeded', url },
+          context,
+          reporter,
+        ).success,
+      ).toBe(noAssets)
+      expect(
+        policy.authorizeTrustedReport(
+          'article_publishing_report_checkpoint',
+          {
+            stepId: 'verify-publication',
+            status: 'completed',
+            outputRefs: { publicationUrl: url },
+          },
+          context,
+          reporter,
+        ).success,
+      ).toBe(noAssets)
+    },
+  )
 
   it.each(['审核未通过', '审核中', '仅自己可见'])(
     'refuses author-visible success when CSDN reports %s',
@@ -1862,6 +1882,59 @@ describe('ArticlePublishingBrowserPolicy', () => {
     ).resolves.toMatchObject({ kind: 'handoff' })
   })
 
+  it('does not consume or dispatch if CSDN quota runs out after inspect', async () => {
+    const options = {
+      stepId: 'publish',
+      submissionUnavailableReason: '',
+      sideEffects: [
+        {
+          key: 'final',
+          kind: 'publish',
+          status: 'reserved',
+          executionGeneration: 1,
+          browserTaskRunId: 'task-a',
+        },
+      ],
+    }
+    const { policy, inspect, webAffairService } = createPolicy(options)
+    let page = await inspect({ publish: '#publish' })
+    const dispatch = () =>
+      policy.assertSideEffectDispatchAllowed(
+        task as never,
+        'final',
+        context,
+        page as never,
+        'click',
+        { selector: '#publish' },
+      )
+    options.submissionUnavailableReason = '今日发文额度已用完'
+    await expect(dispatch()).rejects.toThrow('额度已用完')
+    options.submissionUnavailableReason = ''
+    await expect(dispatch()).rejects.toThrow('页面证明已经失效')
+    expect(webAffairService.consumeArticlePublishingSideEffect).not.toHaveBeenCalled()
+    expect(webAffairService.dispatchArticlePublishingSideEffect).not.toHaveBeenCalled()
+    page = await inspect({ publish: '#publish' })
+    await expect(dispatch()).resolves.toBeTypeOf('function')
+    expect(webAffairService.consumeArticlePublishingSideEffect).toHaveBeenCalledTimes(1)
+    expect(webAffairService.dispatchArticlePublishingSideEffect).toHaveBeenCalledTimes(1)
+  })
+  it('binds CSDN review during host inspect only for the exact article', async () => {
+    for (const id of ['164148817', '164148818']) {
+      const { inspect, webAffairService } = createPolicy({
+        stepId: 'verify-publication',
+        publicationStatus: 'dispatched',
+        publicationBlocker: '审核中',
+      })
+      await inspect(
+        {},
+        'https://blog.csdn.net/test-user/article/details/' + id,
+        'published-article',
+      )
+      expect(webAffairService.recordPlatformReview).toHaveBeenCalledTimes(
+        id === '164148817' ? 1 : 0,
+      )
+    }
+  })
   it('persists a one-shot marker before allowing the authorized final publication', async () => {
     const { policy, webAffairService, inspect } = createPolicy({ stepId: 'publish' })
     const page = {
@@ -1882,7 +1955,7 @@ describe('ArticlePublishingBrowserPolicy', () => {
         page as never,
         context,
       ),
-    ).resolves.toMatchObject({ kind: 'allow-once' })
+    ).resolves.toMatchObject({ kind: 'allow-once', consumeAtDispatch: true })
     expect(webAffairService.reserveArticlePublishingSideEffect).toHaveBeenCalledWith(
       'affair-a',
       'attempt-a',

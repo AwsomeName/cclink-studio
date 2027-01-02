@@ -2,6 +2,8 @@ import { collectImageReferences } from './image-references'
 import { verifyFrozenPublication } from '../promotion/remote-publication'
 import {
   canVerifySubmissionOnly,
+  platformReviewReasonCode,
+  platformReviewLabel,
   hasUnknownSubmissionResult,
   publishingConversationId,
   type InspectManuscriptInput,
@@ -18,9 +20,11 @@ import { MAX_IMAGE_BYTES, SUPPORTED_IMAGE_TYPES } from './publishing-media'
 import { finalDraftBody, readFinalDraftFields } from '../../shared/article-publishing/final-draft'
 import {
   PublishingPageAccess,
+  readSettledWeiboResult,
   publishingTaskBinding,
   publishingTaskPage,
 } from './publishing-page-access'
+import { matchesCsdnPublication } from '../../shared/article-publishing/csdn-draft-anchor'
 import { hasCsdnRetryAuthorization } from '../../shared/article-publishing/csdn-retry'
 import {
   bilibiliPublishingTitle,
@@ -486,6 +490,44 @@ export class ArticlePublishingService {
         )
           throw new Error('发布恢复已取消或执行代次变化，停止继续打开页面')
       }
+      const finishReview = async (
+        status: string,
+        evidence: Parameters<WebAffairService['recordPlatformReview']>[0]['evidence'],
+        guard: () => boolean,
+      ) => {
+        assertRecoveryActive()
+        const result = await this.webAffairService.recordPlatformReview(
+          {
+            workspaceId: input.workspaceId,
+            affairId: input.affair.id,
+            attemptId: attempt.id,
+            executionGeneration: attempt.executionGeneration,
+            launchOperationId: attempt.launchOperationId,
+            uid: publishing.draft?.platformAccountId ?? '',
+            draftId: publishing.draft?.platformDraftId ?? '',
+            status,
+            evidence,
+          },
+          () => {
+            assertRecoveryActive()
+            return guard()
+          },
+        )
+        if (!result.success) throw new Error(result.error.message)
+        return {
+          success: true as const,
+          data: {
+            affair: result.data,
+            attemptId: attempt.id,
+            resumed: true,
+            executionGeneration: attempt.executionGeneration,
+            launchOperationId: attempt.launchOperationId,
+            conversationId: publishingConversationId(input.affair),
+            browserTabId: tabId,
+            reviewOnly: true as const,
+          },
+        }
+      }
       const navigateForRecovery = async (url: string) => {
         assertRecoveryActive()
         await browserManager.navigate(tabId, url)
@@ -521,6 +563,7 @@ export class ArticlePublishingService {
           publishingPlatform('toutiao').publicationManagementUrl ??
           'https://mp.toutiao.com/profile_v4/weitoutiao'
         const page = await navigateForRecovery(toutiaoPubUrl)
+        const currentReview = access.evidenceGuard(tabId)
         const review = await adapters.readPublicationReview?.('toutiao', page, {
           uid: publishing.draft?.platformAccountId ?? '',
           title: publishing.fields.title,
@@ -532,6 +575,12 @@ export class ArticlePublishingService {
             `头条结果只读核验尚未唯一对应原账号、原标题和逐张图片；页面有效=${review?.current ?? false}；候选=${review?.candidates.length ?? 0}；${(review?.diagnostics ?? []).join('；')}`,
           )
         const actual = review.candidates[0]
+        if (platformReviewReasonCode(actual.status))
+          return await finishReview(
+            actual.status,
+            { adapterId: 'toutiao', urls: actual.urls, images: actual.images },
+            () => currentReview() && !page.isClosed() && page.url() === toutiaoPubUrl,
+          )
         if (actual.status === '已发布' && !actual.urls.length) {
           const openedUrl = await adapters.openPublicationResult?.(
             'toutiao',
@@ -607,7 +656,21 @@ export class ArticlePublishingService {
         publicationRecoveryRequired &&
         ['weibo', 'bilibili', 'jike'].includes(publishing.adapterId)
       ) {
-        let recoveredWeiboPage: ReturnType<PlaywrightBridge['getPageById']> | undefined = undefined
+        const ownsWeiboPage = (
+          page: NonNullable<ReturnType<PlaywrightBridge['getPageById']>>,
+          url: string,
+        ) => {
+          assertRecoveryActive()
+          return (
+            browserManager.isViewVisible(tabId) &&
+            browserManager.getViewWorkspaceKey(tabId) === input.workspacePath &&
+            browserManager.getViewAccountId(tabId) === attempt.accountId &&
+            browserManager.getViewProfileId(tabId) === attempt.profileId &&
+            access.page(tabId) === page &&
+            parseWeiboPublicationUrl(page.url())?.url === url
+          )
+        }
+        let verifiedWeiboPage = false
         // A lost network receipt may still leave the exact public result in
         // the original account Tab. Treat that URL only as a candidate: main
         // must prove the frozen body and every uploaded media identity first.
@@ -638,41 +701,23 @@ export class ArticlePublishingService {
             parseWeiboPublicationUrl(page.url())?.url !== candidate.url
           )
             throw new Error('微博原公开页面已变化，停止只读核验')
-          await page.locator('article.woo-panel-main').waitFor({ state: 'visible', timeout: 8000 })
-          const identity = browserManager.getViewRuntimeIdentity(tabId)
-          const isCurrent = () => {
-            const snapshot = this.webAffairService.getProjectSnapshot(input.workspaceId)
-            const current = snapshot.success
-              ? snapshot.data.affairs.find((a) => a.id === input.affair.id)?.articlePublishing
-              : undefined
-            const view = browserManager.getViewRuntimeIdentity(tabId)
-            return (
-              !!identity &&
-              browserManager.isViewVisible(tabId) &&
-              access.page(tabId) === page &&
-              !page.isClosed() &&
-              parseWeiboPublicationUrl(page.url())?.url === candidate.url &&
-              view?.webContentsId === identity.webContentsId &&
-              view?.browserViewRuntimeGeneration === identity.browserViewRuntimeGeneration &&
-              view?.documentGeneration === identity.documentGeneration &&
-              current?.execution.currentAttemptId === attempt.id &&
-              current.execution.currentGeneration === attempt.executionGeneration &&
-              current.execution.currentLaunchOperationId === attempt.launchOperationId &&
-              current.execution.status === 'preparing'
-            )
-          }
-          const adapter = bindPublishingAdapter(adapters, publishing.adapterId)
-          const observed = await adapter.probe(page)
-          const body = await adapter.verifyBody(page, await prepareArticleBody(publishing))
-          if (
-            !isCurrent() ||
-            observed.pageKind !== 'published-article' ||
-            observed.platformAccountId !== candidate.uid ||
-            observed.publishedArticleId !== candidate.id ||
-            observed.publicationBlocker ||
-            !body.matches
+          const resultPage = page
+          const { observed, isCurrent } = await readSettledWeiboResult(
+            resultPage,
+            adapters,
+            { uid: candidate.uid, id: candidate.id, imageCount: publishing.assets.length },
+            () => browserManager.getViewRuntimeIdentity(tabId),
+            () => ownsWeiboPage(resultPage, candidate.url),
+            async () =>
+              (
+                await adapters.verifyBody(
+                  resultPage,
+                  await prepareArticleBody(publishing),
+                  [],
+                  'weibo',
+                )
+              ).matches,
           )
-            throw new Error('微博公开页账号、公开范围、冻结全文或逐图不符；保留结果未知，不重发')
           const located = await this.webAffairService.recordWeiboPublicationLocation(
             {
               workspaceId: input.workspaceId,
@@ -688,7 +733,7 @@ export class ArticlePublishingService {
           )
           if (!located.success) throw new Error(located.error.message)
           publishing.publication.url = candidate.url
-          recoveredWeiboPage = page
+          verifiedWeiboPage = true
         }
         if (publishing.adapterId === 'jike' && !publishing.publication.url) {
           const effect = publishing.sideEffects.find(
@@ -772,24 +817,41 @@ export class ArticlePublishingService {
                 ? parsed.username
                 : publishing.composer?.platformAccountId,
         }
-        if (!receipt || !receipt.uid || receipt.uid !== publishing.composer?.platformAccountId)
-          throw new Error('动态提交结果未知且缺少本次回执地址，只允许核验，不会再次发送')
         if (
-          !recoveredWeiboPage &&
-          publishing.adapterId === 'weibo' &&
-          parseWeiboPublicationUrl(browserManager.getCurrentURL(tabId))?.url === receipt.url
-        ) {
-          recoveredWeiboPage = await access.acquire(tabId, 'weibo_publication_recovery')
-        }
-        const page = recoveredWeiboPage ?? (await navigateForRecovery(receipt.url))
-        await page.waitForLoadState('domcontentloaded')
-        const observed = await adapters.probe(page, undefined, undefined, [], publishing.adapterId)
-        if (
-          observed.pageKind !== 'published-article' ||
-          (publishing.adapterId !== 'bilibili' && observed.platformAccountId !== receipt.uid) ||
-          observed.publishedArticleId !== receipt.id
+          !receipt ||
+          typeof receipt.uid !== 'string' ||
+          !receipt.uid ||
+          receipt.uid !== publishing.composer?.platformAccountId
         )
-          throw new Error('本次动态回执页面尚不能核验内容及文章 ID；保留结果未知，不重复发送')
+          throw new Error('动态提交结果未知且缺少本次回执地址，只允许核验，不会再次发送')
+        if (!verifiedWeiboPage) {
+          const visibleWeibo =
+            publishing.adapterId === 'weibo' &&
+            parseWeiboPublicationUrl(browserManager.getCurrentURL(tabId))?.url === receipt.url
+          const page =
+            (visibleWeibo ? await access.acquire(tabId, 'weibo_publication_recovery') : null) ??
+            (await navigateForRecovery(receipt.url))
+          const probe = () => adapters.probe(page, undefined, undefined, [], publishing.adapterId)
+          if (publishing.adapterId !== 'weibo') await page.waitForLoadState('domcontentloaded')
+          const observed =
+            publishing.adapterId === 'weibo'
+              ? (
+                  await readSettledWeiboResult(
+                    page,
+                    adapters,
+                    { uid: receipt.uid, id: receipt.id, imageCount: publishing.assets.length },
+                    () => browserManager.getViewRuntimeIdentity(tabId),
+                    () => ownsWeiboPage(page, receipt.url),
+                  )
+                ).observed
+              : await probe()
+          if (
+            observed.pageKind !== 'published-article' ||
+            (publishing.adapterId !== 'bilibili' && observed.platformAccountId !== receipt.uid) ||
+            observed.publishedArticleId !== receipt.id
+          )
+            throw new Error('本次动态回执页面尚不能核验内容及文章 ID；保留结果未知，不重复发送')
+        }
         recoveredPublicationUrl = receipt.url
         draftAnchor = null
       } else if (publicationRecoveryRequired) {
@@ -797,6 +859,7 @@ export class ArticlePublishingService {
         if (!expectedPlatformAccountId) {
           throw new Error('发布结果未知，但任务缺少原 CSDN 账号；已停止自动核查')
         }
+        let currentReview = () => false
         const recoveredPublication = await this.recoveryCoordinator(
           adapters,
           publishing.adapterId,
@@ -807,11 +870,11 @@ export class ArticlePublishingService {
             /^https:\/\/zhuanlan\.zhihu\.com\/p\/(\d+)\/?$/u.exec(visibleUrl)?.[1] ===
               publishing.draft?.platformDraftId) ||
           (publishing.adapterId === 'csdn' &&
-            /^https:\/\/blog\.csdn\.net\/([^/]+)\/article\/details\/(\d+)\/?$/u
-              .exec(visibleUrl)
-              ?.slice(1)
-              .join(':') ===
-              `${expectedPlatformAccountId.slice('csdn:'.length)}:${publishing.draft?.platformDraftId}`)
+            matchesCsdnPublication(
+              visibleUrl,
+              expectedPlatformAccountId,
+              publishing.draft?.platformDraftId ?? '',
+            ))
             ? { visiblePublicationUrl: visibleUrl }
             : {}),
           ...(publishing.adapterId === 'xiaohongshu' && publishing.publication.url
@@ -830,8 +893,25 @@ export class ArticlePublishingService {
             : {}),
           expectedPlatformAccountId,
           expectedTitle: publishing.fields.title,
-          navigate: navigateForRecovery,
+          expectedDraftId:
+            publishing.adapterId === 'csdn' ? publishing.draft?.platformDraftId : undefined,
+          navigate: async (url) => {
+            const page = await navigateForRecovery(url)
+            const guard = access.evidenceGuard(tabId)
+            currentReview = () => guard() && !page.isClosed() && page.url() === url
+            return page
+          },
         })
+        if (
+          publishing.adapterId === 'csdn' &&
+          recoveredPublication.publicationBlocker &&
+          platformReviewReasonCode(recoveredPublication.publicationBlocker)
+        )
+          return await finishReview(
+            recoveredPublication.publicationBlocker,
+            { adapterId: 'csdn', url: recoveredPublication.url },
+            currentReview,
+          )
         recoveredPublicationUrl = recoveredPublication.url
         draftAnchor = null
       } else if (recoveryRequired && recovery) {
@@ -2467,6 +2547,15 @@ export class ArticlePublishingService {
         },
       }
     }
+    const originalAttemptId = publishing.execution.currentAttemptId
+    const originalAttempt = affair.attempts.find((item) => item.id === originalAttemptId)
+    if (
+      publishing.publication.reviewEffectKey &&
+      (parsed.data.csdnRetry ||
+        parsed.data.bilibiliRetry ||
+        !canVerifySubmissionOnly(publishing, originalAttempt))
+    )
+      return invalid('平台已接收原稿，仅允许只读核验本次提交')
     let preview: ArticlePublishingSourcePreview | null
     if (affair.submission) {
       const checked = await this.inspectSource(
@@ -2712,6 +2801,8 @@ export class ArticlePublishingService {
         reasonCode: 'MAIN_LAUNCH_FAILED',
         reason,
       })
+      if (platformReviewLabel(publishing))
+        return invalid('本次只读核验未确认新结果，保留上次审核记录，不重发。' + reason)
       return invalid(`发布 Runtime 启动失败：${reason}；已恢复为可继续状态`)
     }
   }
@@ -3549,7 +3640,7 @@ function buildPlatformAgentPrompt(
       'fill-body：bodyMatchesFrozen 不为 true 时，用 browser_fill(selectors.body,value=原文)，由 main 注入带首行标题的冻结全文并保存，图片保持独立图集。每次写入只有服务端全文和逐图回读一致才完成。已有匹配原图不再要求用户认领。',
       '原稿保存由 Studio 比较平台回读的全文、draftId 和逐图地址，不由你报告成功。已在其他平台发布，不得声明头条首发。配乐在重新加载后可能重置，必须在最后保存之后、提交之前重新核验。作品声明不得代用户选择。',
       '到 publish 检查点，若 inspect 签发 selectors.disableMusic，先按需 click selectors.dismissAssistant 关闭遮挡，再重新 inspect 并 click 最新 selectors.disableMusic 一次，随后 inspect 回读 checked=false；不重复切换，不沿用旧 selector。没有 selectors.publish 时停止并报告其具体原因，不绕过主进程。',
-      '已有图集但未关联冻结原图时，不能猜 matchedAssets 或重复上传。在 publish 且配乐已关闭后，只 click 最新 inspect.selectors.publish 一次。工具返回结果未知时，只 inspect 当前结果及读取页面，不得重发；保留主进程记录的实际响应证据。只有公开结果实际核验通过才能完成任务。当前步骤确实缺证据时报告 waiting-human，error={code:"toutiao_evidence_missing",message:"inspect 返回的具体缺口"}；不绕过工具限制。',
+      '已有图集但未关联冻结原图时，不能猜 matchedAssets 或重复上传。在 publish 且配乐已关闭后，只 click 最新 inspect.selectors.publish 一次。工具返回结果未知时，只 inspect 当前结果及读取页面，不得重发；保留主进程记录的实际响应证据。管理页审核中或未通过由 Studio 核实并记录，立即停止操作，不自行报告审核状态。只有公开结果实际核验通过才能完成任务。当前步骤确实缺证据时报告 waiting-human，error={code:"toutiao_evidence_missing",message:"inspect 返回的具体缺口"}；不绕过工具限制。',
       '检查点按 currentStepId 串行 running→verifying→completed；只有主进程实际证据通过才完成。保存不是发布，未知提交只能核验，不得再次点击发布。',
     ].join('\n')
   if (publishing.adapterId === 'bilibili')
@@ -3684,8 +3775,8 @@ function buildPlatformAgentPrompt(
     `文章发布动作由主进程根据当前事务、步骤、账号、页面和适配器三态核验；普通“确认上传”和已授权的单篇常规发布可继续，人工专属或未知动作会自动暂停。`,
     `单图最多 3 次安全尝试；派发后结果不明必须报告 result-unknown 并先对账，禁止盲目重复上传。`,
     `验证码、风控、法律/版权声明、账号或内容不一致、未知页面必须暂停给用户。`,
-    'inspect.publicationBlocker 是平台状态栏的真实阻塞；审核未通过、审核中或仅自己可见都不得回报成功。调用 article_publishing_report_checkpoint 将 verify-publication 设为 waiting-human，error={code:"PLATFORM_REVIEW_BLOCKED",message:该平台原因}，携带当前页面证据转人工，保留已派发记录，不重发、不擅自改文或申诉。',
-    `verify-publication 是 Agent 必须自动执行的只读核验，不要求用户确认。成功页不是核验终点：用 browser_navigate 打开 inspect.publishedLinks 中匹配当前账号和原稿 ID 的唯一文章链接，再 inspect 核对 published-article、账号、标题和 URL；可信证据齐全后回报 checkpoint verifying/completed 和 web_affair_finish_attempt(outcome=succeeded, url=actual URL)。审核中、不可访问或不匹配则报告具体等待原因，绝不重发。`,
+    'inspect.publicationBlocker 是平台状态栏的真实阻塞。审核中或审核未通过由 Studio 根据原账号、原稿 ID 和页面证据记录，立即停止，不自行回报审核状态。仅自己可见等其他阻塞据实报告人工处理。禁止标成功、重发、改文或申诉。',
+    `verify-publication 是 Agent 必须自动执行的只读核验，不要求用户确认。成功页不是核验终点：用 browser_navigate 打开 inspect.publishedLinks 中匹配当前账号和原稿 ID 的唯一文章链接，再 inspect 核对 published-article、账号、标题和 URL；可信证据齐全后回报 checkpoint verifying/completed 和 web_affair_finish_attempt(outcome=succeeded, url=actual URL)。不可访问或不匹配则报告具体等待原因，绝不重发。`,
     `发布动作派发后必须立即进入结果核验；断线或证据不足只报告 result-unknown，禁止再次点击发布。`,
   ].join('\n')
 }

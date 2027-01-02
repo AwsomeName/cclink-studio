@@ -70,17 +70,49 @@ export function hasUnknownSubmissionResult(publishing: ArticlePublishingState) {
   )
 }
 
-// Only this interrupted attempt can resume at the existing result-verification checkpoint.
+export function platformReviewReasonCode(status?: string) {
+  if (status === '审核中' || status === '正在审核中') return 'PLATFORM_REVIEW_BLOCKED'
+  if (status === '未通过' || status === '审核未通过' || status === '审核不通过')
+    return 'PLATFORM_REVIEW_REJECTED'
+}
+
+export function platformReviewLabel(publishing?: ArticlePublishingState) {
+  if (
+    !publishing ||
+    publishing.execution.status !== 'waiting-human' ||
+    !['csdn', 'toutiao'].includes(publishing.adapterId) ||
+    !publishing.publication?.reviewEffectKey ||
+    publishing.publication.status !== 'dispatched' ||
+    publishing.execution.currentStepId !== 'verify-publication' ||
+    !publishing.sideEffects.some(
+      (effect) =>
+        effect.key === publishing.publication.reviewEffectKey &&
+        effect.attemptId === publishing.execution.currentAttemptId &&
+        effect.kind === 'publish' &&
+        effect.dispatchedAt &&
+        effect.status === 'verified',
+    )
+  )
+    return
+  const code = publishing.checkpoints.find(
+    (step) => step.stepId === 'verify-publication' && step.status === 'waiting-human',
+  )?.error?.code
+  if (code === 'PLATFORM_REVIEW_BLOCKED') return '等待平台审核'
+  if (code === 'PLATFORM_REVIEW_REJECTED') return '平台审核未通过'
+}
+
+// Only the original interrupted or host-confirmed review attempt can resume verification.
 // A missing attempt must never fall through to the fresh-attempt branch.
 export function canVerifySubmissionOnly(
   publishing: ArticlePublishingState,
   attempt?: { id: string; status: string },
 ) {
   return (
-    attempt?.status === 'interrupted' &&
+    ((attempt?.status === 'waiting-human' && !!platformReviewLabel(publishing)) ||
+      (attempt?.status === 'interrupted' &&
+        publishing.execution.status === 'result-unknown' &&
+        publishing.publication.status === 'result-unknown')) &&
     attempt.id === publishing.execution.currentAttemptId &&
-    publishing.execution.status === 'result-unknown' &&
-    publishing.publication.status === 'result-unknown' &&
     !canCarryUnusedBilibiliRetry(publishing) &&
     !hasCsdnRetryAuthorization(publishing)
   )

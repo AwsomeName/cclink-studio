@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
+import { openTarget } from './open-home-target'
 import { studioHomeFile, studioHomeRules } from '@shared/studio-home'
 import { useRemoteRecovery } from '../cclink-remote/remote-recovery'
 import {
@@ -12,12 +13,8 @@ import {
 } from './remote-home'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { useToastStore } from '../../components/common/Toast'
-import { useUIStore } from '../../stores/ui-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
-import { openFileTreeNode } from '../../components/sidebar/FileTree'
-import { openDefaultBrowserTab } from '../web-resources/open-default-browser-tab'
-import { openRemoteFile, refreshRemoteTree } from '../cclink-remote/remote-file-navigation'
-import { revealInFileTree } from './diary-files'
+import { refreshRemoteTree } from '../cclink-remote/remote-file-navigation'
 import { WorkspaceBriefHome } from './WorkspaceBriefHome'
 import { MarkdownHome } from '../project-home/MarkdownHome'
 import { homeLayout } from '../project-home/home-layout'
@@ -61,40 +58,6 @@ async function readHome(workspace: Ref, verify = false) {
   if (text === null) return null
   const rules = /^# [^\n]+$/.test(text.trim()) ? undefined : await readRemoteRules(workspace)
   return { text, evidence: undefined, rules }
-}
-
-async function openTarget(workspace: Ref, target: string) {
-  if (/^https?:\/\//i.test(target)) {
-    await openDefaultBrowserTab(workspace, { initialUrl: target })
-    return
-  }
-  if (workspace.kind === 'remote') {
-    if (!openRemoteFile(workspace, target)) throw Error()
-    return
-  }
-  const generation = useWorkspaceStore.getState().generation
-  const { status } = await window.cclinkStudio.workspaceState.homeFile(workspace.path, {
-    action: 'locate',
-    relative: target,
-  })
-  const current = useWorkspaceStore.getState()
-  if (
-    current.generation !== generation ||
-    workspaceRefKey(current.activeWorkspaceRef) !== workspaceRefKey(workspace)
-  )
-    return
-  const path = workspace.path + '/' + target
-  if (status === 'directory') {
-    useUIStore.getState().showPanel('files')
-    await revealInFileTree(path)
-    return
-  }
-  if (status !== 'file') throw Error()
-  const name = target.split('/').at(-1)!
-  openFileTreeNode(
-    { type: 'file', name, path, extension: /\.[^.]+$/.exec(name)?.[0].toLowerCase() },
-    workspace.path,
-  )
 }
 
 // WorkspaceHome keys this subtree by workspace and generation. Reloads within it can also race.

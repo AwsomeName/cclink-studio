@@ -12,9 +12,12 @@ export function targetVersion(input, current) {
 
 export function blockers(git, cloud, host, version) {
   const reasons = []
-  if (git.branch !== 'main') reasons.push('主目录不在 main')
+  if (git.primary === false) reasons.push('当前项目不是主工作目录')
+  if (git.branch !== 'main') reasons.push('当前分支不是 main')
+  if (cloud.contents?.length === 0) reasons.push('没有新的待发布提交')
+  if (host.concurrent) reasons.push('已有发版任务进行中')
   if (git.operation) reasons.push('Git 操作未结束 ' + git.operation)
-  if (host.other) reasons.push('已有发版会话运行 ' + host.other.threadId)
+  if (host.other) reasons.push('已有发版会话运行')
   for (const lock of git.locks) {
     if (lock.active || lock.primary) reasons.push(lock.label)
   }
@@ -54,7 +57,9 @@ export function answerBody(question, values) {
 }
 
 // Only the first source commit is the integration proof. Later pushes replace the gate SHA.
-export function candidates(run, cloud) {
+// With local facts, the starting remote only counts when nothing local is ahead of it.
+// Otherwise it is the previous release, and its checks say nothing about this one.
+export function candidates(run, cloud, git) {
   const chain = cloud.chain || []
   const last = chain.at(-1)
   const version = last?.version === run.version && last.sha === cloud.tagSha ? last : null
@@ -64,7 +69,8 @@ export function candidates(run, cloud) {
   const direct =
     !source.length && (version ? version.parent === run.remote : cloud.remote === run.remote)
   const tree = run.local === run.remote ? run.tree : cloud.baseTree
-  const first = source[0] || (direct && tree ? { sha: run.remote, tree } : null)
+  const baseline = !git || run.local === run.remote || (!!tree && git.fastForwardTree === tree)
+  const first = source[0] || (direct && tree && baseline ? { sha: run.remote, tree } : null)
   const current = source.at(-1)?.sha || first?.sha
   return {
     first,
@@ -76,7 +82,7 @@ export function candidates(run, cloud) {
 
 export function evidence(run, git, cloud) {
   const fresh = cloud.runId === run.runId && cloud.at > run.started && git.at > run.started
-  const { current, version } = candidates(run, cloud)
+  const { current, version } = candidates(run, cloud, git)
   // The verified version commit was remote main at the atomic tag push.
   const synced = run.synced || (fresh && git.commits.has(version?.sha || cloud.remote))
   const failed = new Set(run.failed)
@@ -160,7 +166,7 @@ export function project(run, git, cloud, host, errors = []) {
       canAbandon: attempts >= 2,
     }
   }
-  const { first, current, version, pushed } = candidates(run, cloud)
+  const { first, current, version, pushed } = candidates(run, cloud, git)
   const { synced, failed } = evidence(run, git, cloud)
   const fresh =
     !errors.length && cloud.runId === run.runId && cloud.at > run.started && git.at > run.started
@@ -209,13 +215,14 @@ export function project(run, git, cloud, host, errors = []) {
     if (pids.length) return show('residual', '会话已停，本机发布进程仍在运行', { pids })
     return show('stopping', '正在核对停止结果')
   }
-  if (pending.length) return show('ask', '等待你确认')
-  if (steps.every(Boolean) && !run.test && run.threadId) return show('done', '发版成功')
+  if (run.waiting || pending.length) return show('ask', '等待你确认')
+  if (steps.every(Boolean) && !run.test && (run.threadId || run.studio))
+    return show('done', '发版成功')
   if (visible && !local && !run.test) return show('closing', '发版收尾未完成', { resume: terminal })
   if (run.test && status === 'completed' && !errors.length) return show('testComplete', '测试完成')
   if (terminal) return show('paused', '会话已停止，发版未完成', { resume: true })
   if (errors.length) return show('stale', '事实过期')
-  if (!run.threadId) return show('dispatch', '正在派发会话')
+  if (!run.threadId && !run.studio) return show('dispatch', '正在派发会话')
   if (view.workflow && view.workflow !== 'success') {
     if (['failure', 'cancelled', 'timed_out', 'action_required', 'skipped'].includes(view.workflow))
       return show('failed', view.retry ? '云端重试失败' : '云端打包失败')

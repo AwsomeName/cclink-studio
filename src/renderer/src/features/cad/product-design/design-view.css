@@ -77,3 +77,42 @@
 .design-library .assembly-sidebar {
   overflow: visible;
 }
+
+.bambu-open-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding-top: 6px;
+}
+.bambu-target {
+  padding: 3px 8px;
+  border: 1px solid var(--border-color, #555);
+  background: #8881;
+  border-radius: 4px;
+}
+.bambu-target code {
+  color: var(--accent-color, #70b8ed);
+}
+.bambu-target[data-status='working'] code {
+  color: #d99736;
+}
+.bambu-target[data-status='missing'] code {
+  color: #ee7575;
+}
+.bambu-open-bar [role='status'] {
+  font-size: 11.5px;
+  flex: 1 1 190px;
+  color: var(--text-secondary, inherit);
+}
+.design-versions .bambu-feedback {
+  margin-top: 5px;
+  border-radius: 3px;
+  color: inherit;
+  border-left-color: #e56d6d;
+  background: #e56d6d18;
+}
+.design-versions .bambu-feedback[data-state='accepted'] {
+  border-left-color: #3399ee;
+  background: #3399ee18;
+}

@@ -31,6 +31,7 @@ capability.json 为清单，instructions.md 为工作说明，main.html 是中�
 先调用 getInfo()，只读时隐藏保存按钮并提供「交给 Agent 处理」。
 getState() → {revision,state}，setState(patch)，onStateChange(cb)，共享 selection 为 {id,title,path?,summary?}。
 listFiles(pattern?) → {files,truncated}，readFile(path) → {path,content,hash}，writeFile(path,content,{expectedHash})（新建用 null），onFilesChange(cb)。
+openFile(path) 仅在用户操作时打开项目相对路径文件的新标签，远程只读，不返回内容。
 sendToWorkAgent({message,selection?,submit?})，reportError({message,stack?})。只可通过桥接访问清单声明的数据。`
 
 export class CapabilityAgentBinding implements ConversationRunBinding {

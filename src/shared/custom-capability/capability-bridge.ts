@@ -1,4 +1,5 @@
 import type { ProjectFileCode as BridgeCode } from '../project-file-error'
+import { validHomePath } from '../studio-home'
 import { z } from 'zod'
 import { isCapabilityDataPath, isCapabilityDataPattern } from './capability-schema'
 
@@ -30,6 +31,7 @@ export interface StudioCapability {
       source: 'sidebar' | 'main' | 'host'
     }) => void,
   ): () => void
+  openFile(path: string): Promise<void>
   readFile(path: string): Promise<{ path: string; content: string; hash: string }>
   writeFile(
     path: string,
@@ -71,6 +73,7 @@ export type BridgeResponse<T = unknown> =
   | { ok: true; value: T }
   | { ok: false; code: BridgeCode; message: string }
 
+export const capabilityFilePath = z.string().max(1024).refine(validHomePath)
 const path = z.string().refine(isCapabilityDataPath)
 export const statePatch = z.custom<CapabilityState>(
   (value) => !!value && typeof value === 'object' && !Array.isArray(value),
@@ -83,6 +86,7 @@ export const bridgeRequest = z.discriminatedUnion('type', [
     type: z.literal('setState'),
     patch: statePatch,
   }),
+  z.strictObject({ type: z.literal('openFile'), path: capabilityFilePath }),
   z.strictObject({ type: z.literal('readFile'), path }),
   z.strictObject({
     type: z.literal('writeFile'),

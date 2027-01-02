@@ -405,7 +405,7 @@ export function SubmissionSidebar({ workspaceRef }: { workspaceRef: ProjectRef }
                 >
                   <span className="article-publishing-history-title">{row.title}</span>
                   <span className={'article-publishing-status ' + row.status}>
-                    {STATUS_LABELS[row.status]}
+                    {row.reviewLabel ?? STATUS_LABELS[row.status]}
                   </span>
                   <small>
                     {(row.phone || row.submission) && (

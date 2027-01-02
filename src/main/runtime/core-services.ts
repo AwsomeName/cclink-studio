@@ -139,6 +139,7 @@ import { applyWindowZoomLevel } from './window-runtime'
 import { RendererWorkspaceStateFlushCoordinator } from '../workspace/renderer-workspace-state-flush'
 import { RuntimeComponentManager } from '../runtime-components/runtime-component-manager'
 import { registerRuntimeComponentsIpc } from '../runtime-components/runtime-components-ipc'
+import { BambuOpenService } from '../cad/product-design/open-bambu'
 import { createStudioExternalToolService } from '../external-tools/studio-external-tools'
 import {
   createCclinkAgentHostService,
@@ -1317,6 +1318,22 @@ export async function bootstrapMainProcessServices(
   )
   console.log('[CCLink Studio] 诊断日志 IPC 已注册')
 
+  const externalTools = createStudioExternalToolService({
+    files: runtime.fileService,
+    workspace: () => {
+      const service = runtime.workspaceStateService!
+      const active = service.getActiveLocalWorkspace()
+      return active.workspacePath &&
+        isFixedSpacePath(service.getFixedSpaces(), active.workspacePath)
+        ? { ...active, workspacePath: null }
+        : active
+    },
+    settings: () => runtime.settingsService,
+    mediaRender: () => runtime.mediaRenderService,
+    adbBridge: () => runtime.adbBridge,
+    mainWindow: () => runtime.mainWindow,
+  })
+  const bambu = (runtime.bambu = new BambuOpenService(runtime.fileService, externalTools))
   registerRuntimeComponentsIpc(runtime.runtimeComponentManager!, runtime.trustedRendererGuard, {
     beginManagedClaudeMutation: async () => {
       const agentBridge = runtime.agentBridge
@@ -1342,21 +1359,7 @@ export async function bootstrapMainProcessServices(
         await runtime.cclinkRemoteService?.disconnect()
       }
     },
-    externalTools: createStudioExternalToolService({
-      files: runtime.fileService,
-      workspace: () => {
-        const service = runtime.workspaceStateService!
-        const active = service.getActiveLocalWorkspace()
-        return active.workspacePath &&
-          isFixedSpacePath(service.getFixedSpaces(), active.workspacePath)
-          ? { ...active, workspacePath: null }
-          : active
-      },
-      settings: () => runtime.settingsService,
-      mediaRender: () => runtime.mediaRenderService,
-      adbBridge: () => runtime.adbBridge,
-      mainWindow: () => runtime.mainWindow,
-    }),
+    externalTools,
   })
   console.log('[CCLink Studio] Runtime 组件管理 IPC 已注册')
 
@@ -1527,6 +1530,7 @@ export async function bootstrapMainProcessServices(
         !!(await sessionOpenCoordinator.inspect(id, root))
       )
     },
+    (path) => isFixedSpacePath(runtime.workspaceStateService!.getFixedSpaces(), path),
   )
   const remote = runtime.cclinkRemoteService
   const offPresence = remote?.onServerPresence((id, online) =>
@@ -1624,6 +1628,7 @@ export async function bootstrapMainProcessServices(
       isFixedSpacePath(workspace.getFixedSpaces(), root) ? null : workspace.getLocalProjectId(root),
   })
   const stopTaskIpc = registerTaskIpc({
+    bambu,
     projects: projectFiles,
     affairs,
     notifyAffair,
@@ -2024,7 +2029,7 @@ export async function bootstrapMainProcessServices(
       return result.canceled ? undefined : result.filePaths[0]
     },
   )
-  runtime.projectFrontends ??= new ProjectFrontendsService()
+  runtime.projectFrontends = new ProjectFrontendsService(projectFiles)
   registerProjectFrontendsIpc(
     runtime.trustedRendererGuard,
     runtime.projectFrontends,
@@ -2212,6 +2217,7 @@ export async function shutdownMainProcessServices(
   await runShutdownStep('CustomCapabilities', async () => {
     runtime.projectFiles?.dispose()
     runtime.projectFiles = undefined
+    runtime.bambu = undefined
     runtime.customCapabilities?.off()
     await runtime.customCapabilities?.views.dispose()
     runtime.customCapabilities = null

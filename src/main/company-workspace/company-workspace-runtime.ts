@@ -1,3 +1,4 @@
+import { platformReviewLabel } from '../../shared/article-publishing/submission'
 import { companyLinkedWorkspaceSchema } from '../../shared/company-workspace/company-workspace-schema'
 import type { CompanyPublishingSource } from '../../shared/company-workspace/company-workspace-types'
 import { lstat, realpath } from 'node:fs/promises'
@@ -86,6 +87,7 @@ export function createCompanyWorkspaceRuntime(runtime: CclinkStudioRuntimeState)
                   status: article.publication.status,
                   accountId: article.accountId,
                   execution: article.execution.status,
+                  reviewLabel: platformReviewLabel(article),
                   adapterId: article.adapterId,
                   updatedAt: affair.updatedAt,
                   url: article.publication.url,

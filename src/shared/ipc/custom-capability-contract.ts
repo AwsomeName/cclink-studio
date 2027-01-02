@@ -31,6 +31,7 @@ export const capabilityAction = z.discriminatedUnion('type', [
 export type CapabilityAction = z.infer<typeof capabilityAction>
 const inputs = {
   preview: mounted.extend({ snapshotId: z.uuid().optional() }),
+  home: base.extend({ selection: remoteEdit.nullable().optional() }),
   list: base,
   open: item,
   create: base.extend({ name, description: description.optional() }),
@@ -61,6 +62,7 @@ export const customCapabilityIpcContracts = {
   preview: bindIpcParser(customCapabilityIpc.preview, (args) =>
     z.tuple([inputs.preview]).parse(args),
   ),
+  home: bindIpcParser(customCapabilityIpc.home, (args) => z.tuple([inputs.home]).parse(args)),
   list: bindIpcParser(customCapabilityIpc.list, (args) => z.tuple([inputs.list]).parse(args)),
   open: bindIpcParser(customCapabilityIpc.open, (args) => z.tuple([inputs.open]).parse(args)),
   create: bindIpcParser(customCapabilityIpc.create, (args) => z.tuple([inputs.create]).parse(args)),

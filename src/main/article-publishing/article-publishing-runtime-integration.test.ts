@@ -490,6 +490,7 @@ describe('article publishing Runtime cross-service convergence', () => {
         return
       }
       if (!launch.success) throw new Error(launch.error.message)
+      if (launch.data.reviewOnly) throw Error('预期创建可执行 Runtime')
       if (onDemand) {
         expect(playwrightBridge.ensureConnected).not.toHaveBeenCalled()
         expect(playwrightBridge.switchToPage).not.toHaveBeenCalled()

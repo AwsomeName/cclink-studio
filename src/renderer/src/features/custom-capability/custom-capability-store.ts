@@ -1,3 +1,14 @@
+import { useCclinkStore } from '../../stores/cclink-store'
+import {
+  codexHostWorkspaceEntry,
+  useCodexHostSessionStore,
+} from '../codexhost-workspace/codexhost-session-store'
+import { useRemoteRecovery } from '../cclink-remote/remote-recovery'
+import { showWorkspaceHome } from '../workspace-open/workspace-home-navigation'
+import { isFixedSpacePath } from '@shared/fixed-spaces'
+import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-state'
+import { useToastStore } from '../../components/common/Toast'
+import type { CapabilityDetailDto } from '@shared/ipc/custom-capability'
 import type { CapabilityAction } from '@shared/ipc/custom-capability-contract'
 import {
   sameWorkspaceIdentity,
@@ -12,6 +23,7 @@ import type {
   AgentRequestStatus,
 } from '@shared/ipc/custom-capability'
 import type { Tab } from '../../types'
+import { isStandardProject } from '../../stores/workspace-store'
 import { useTabStore, useUIStore, useWorkspaceStore } from '../../stores'
 import { captureWorkbenchIntent } from '../../utils/workbench-intent'
 import { runChange } from '../remote-session/project-change'
@@ -41,6 +53,92 @@ function patch(p: Page, update: Partial<Page>) {
 function target(p: Page) {
   return { workspaceRef: get().root!, id: p.id, instance: p.instance }
 }
+export function useHomeSupported() {
+  const ref = useWorkspaceStore((s) => s.activeWorkspaceRef)
+  const standard = useWorkspaceStore(isStandardProject)
+  const fixed = useFixedSpacesStore(
+    (s) => ref.kind === 'local' && isFixedSpacePath(s.spaces, ref.path),
+  )
+  return ref.kind === 'remote' || (standard && !fixed)
+}
+
+export function useCanCreateCapability() {
+  const ref = useWorkspaceStore((s) => s.activeWorkspaceRef)
+  const agent = useCapabilities((s) => s.canUseAgent)
+  const closed = useCodexHostSessionStore((s) =>
+    ref.kind === 'remote' && ref.transport === 'codexhost'
+      ? codexHostWorkspaceEntry(s, ref)?.data?.chatEnabled === false
+      : false,
+  )
+  return ref.kind !== 'remote' || (!!agent && !closed)
+}
+
+let homeRevision = 0
+async function readHome(root: ProjectRef) {
+  const current = projectCurrent(root)
+  const revision = ++homeRevision
+  try {
+    const homeId = await api().home({ workspaceRef: root })
+    if (current() && revision === homeRevision) set({ homeId, homeError: undefined })
+  } catch (e) {
+    if (current() && revision === homeRevision) set({ homeId: null, homeError: message(e) })
+  }
+}
+export function homeNavigation(settings = false) {
+  const ref = get().root
+  if (!ref || !projectCurrent(ref)()) return
+  if (settings) set({ focusHome: true })
+  showWorkspaceHome(ref, 'user', settings ? 'workspace' : undefined)
+}
+export async function chooseHome(id: string | null, stay = false, confirm?: CapabilityDetailDto) {
+  const { root, savingHome, homeId } = get()
+  if (!root || savingHome || homeId === undefined) return
+  const active = projectCurrent(root)
+  const current = () => active() && root === get().root
+  set({ savingHome: true })
+  try {
+    let detail = confirm
+    if (id) {
+      if (confirm)
+        detail = await api().trust({ workspaceRef: root, id, expectedHash: confirm.hash })
+      else detail = await api().open({ workspaceRef: root, id })
+      if (!current()) return
+      if (detail.status === 'untrusted' || detail.status === 'changed') {
+        set({ choosing: { detail, stay } })
+        return
+      }
+      if (detail.status !== 'ready') throw Error(detail.reason || '能力不可用')
+    }
+    const saved = await api().home({
+      workspaceRef: root,
+      selection: detail ? { id: detail.id, expectedHash: detail.hash } : null,
+    })
+    if (!current()) return
+    homeRevision++
+    set({ homeId: saved, temporaryDefault: false, choosing: undefined, homeError: undefined })
+    if (!stay) homeNavigation()
+    useToastStore.getState().show(
+      detail ? '已将「' + detail.name + '」设为项目首页' : '已恢复默认首页',
+      'success',
+      stay
+        ? {
+            action: {
+              label: '查看首页',
+              run: () => {
+                if (current()) homeNavigation()
+              },
+            },
+            durationMs: 6000,
+          }
+        : undefined,
+    )
+  } catch (e) {
+    if (current()) useToastStore.getState().show('首页未保存：' + message(e), 'error')
+  } finally {
+    if (current()) set({ savingHome: false })
+  }
+}
+
 let listing = 0
 export function refreshCapabilityList() {
   const { root, canUseAgent } = get()
@@ -77,6 +175,7 @@ async function readCapabilityList() {
     if (active() && listing === sequence && get().root === workspaceRef)
       set({
         items,
+        offline: false,
         canUseAgent,
         ...(workspaceRef.kind === 'remote' && { sessions: { ...sessions, ...get().sessions } }),
         warning: truncated ? '能力数量超过上限，已截断' : undefined,
@@ -137,7 +236,7 @@ async function refreshOnce(id: string) {
     patch(p, {
       detail,
       dataError: undefined,
-      ...(workspaceRef.kind === 'remote' ? { notice: undefined } : {}),
+      notice: undefined,
     })
     const tab = useTabStore
       .getState()
@@ -150,7 +249,7 @@ async function refreshOnce(id: string) {
     if (tab && tab.title !== detail.name) useTabStore.getState().updateTabTitle(tab.id, detail.name)
     const now = get().pages[id]
     if (detail.status !== 'ready') {
-      if (!detail.designRunning && workspaceRef.kind === 'local') {
+      if (!detail.designRunning && detail.status !== 'changed' && !now.view?.preview) {
         patch(p, { view: undefined, files: [] })
         if (now.view)
           void api()
@@ -172,11 +271,16 @@ async function refreshOnce(id: string) {
       patch(p, { loading: false })
     }
   } catch (e) {
-    if (live())
-      patch(p, {
-        notice: message(e),
-        ...(workspaceRef.kind === 'local' ? { view: undefined } : {}),
-      })
+    if (!live() || get().pages[id]?.view?.offlineAsOf) return
+    if (get().pages[id]?.view && workspaceRef.kind === 'local')
+      void api()
+        .unmount(target(p))
+        .catch(() => {})
+    patch(p, {
+      notice: message(e),
+      detail: undefined,
+      ...(workspaceRef.kind === 'local' ? { view: undefined } : {}),
+    })
   }
 }
 
@@ -286,15 +390,24 @@ function listen(root: ProjectRef) {
   const offList = api().onChanged((event) => {
     if (!sameWorkspaceIdentity(event.workspaceRef, root)) return
     const p = event.id && Object.hasOwn(get().pages, event.id) ? get().pages[event.id] : undefined
+    if (event.reason === 'removed' && get().homeId === event.id) {
+      homeRevision++
+      set({ homeId: null, temporaryDefault: false })
+      useToastStore.getState().show('首页能力已删除，已恢复默认首页', 'success')
+    }
     if (p && event.reason === 'unmounted') patch(p, { view: undefined })
     if (event.reason === 'files') {
       if (p) void dataFiles(p)
       return
     }
     if (event.reason === 'offline') {
-      set({ canUseAgent: false })
+      listing++
+      for (const p of Object.values(get().pages))
+        reads.set(p.instance, (reads.get(p.instance) ?? 0) + 1)
+      set({ offline: true, canUseAgent: false })
       return
     }
+    if (event.reason === 'refresh' && root.kind === 'remote' && get().homeError) void readHome(root)
     void refreshCapabilityList()
     if (!event.id) for (const page of Object.values(get().pages)) void refresh(page.id)
     if (event.id && p) void refresh(event.id)
@@ -316,10 +429,37 @@ function listen(root: ProjectRef) {
           .join(' '),
       })
   })
+  const offFile = api().onOpenFile(async ({ workspaceRef, id, instance, generation, path }) => {
+    const current = projectCurrent(root)
+    const { openTarget } = await import('../workspace-open/open-home-target')
+    const p = get().pages[id]
+    if (
+      !current() ||
+      !sameWorkspaceIdentity(workspaceRef, root) ||
+      p?.instance !== instance ||
+      p.view?.generation !== generation ||
+      p.view.offlineAsOf
+    )
+      return
+    await openTarget(root, path, true).catch(() =>
+      useToastStore.getState().show('打开项目文件失败', 'error'),
+    )
+  })
   const offRequest = api().onAgentRequest(
     async ({ workspaceRef, id, instance, requestId, message, selection, submit }) => {
       if (!sameWorkspaceIdentity(root, workspaceRef) || get().pages[id]?.instance !== instance)
         return
+      const page = get().pages[id]
+      const { tabs, activeTabId } = useTabStore.getState()
+      const tab = tabs.find((t) => t.id === activeTabId)
+      if (
+        get().homeId === id &&
+        !get().temporaryDefault &&
+        (!tab || tab.type === 'workspace-home') &&
+        page.detail &&
+        !page.view?.offlineAsOf
+      )
+        openCapability(root, page.detail)
       const status = await showMode(id, 'work', {
         draft:
           message +
@@ -341,15 +481,48 @@ function listen(root: ProjectRef) {
     void refreshCapabilityList()
     // Blocked definitions have no active native file watcher.
     for (const p of Object.values(get().pages))
-      if ((root.kind === 'remote' || !p.view) && !p.loading) void refresh(p.id)
+      if ((root.kind === 'remote' || !p.view || get().homeId === p.id) && !p.loading)
+        void refresh(p.id)
   }
   window.addEventListener('focus', focus)
   return () => {
     offList()
     offView()
     offDesign()
+    offFile()
     offRequest()
     window.removeEventListener('focus', focus)
+  }
+}
+function refreshRemoteCapabilities() {
+  const { root, pages, homeError } = get()
+  if (root?.kind !== 'remote') return
+  if (homeError) void readHome(root)
+  void refreshCapabilityList()
+  for (const p of Object.values(pages)) void refresh(p.id)
+}
+export async function reconnectHome() {
+  const { root } = get()
+  if (root?.kind !== 'remote') return
+  const current = projectCurrent(root)
+  try {
+    if (root.transport === 'codexhost') {
+      const { checkHostNow } = await import('../codexhost-workspace/host-connection')
+      if (!current()) return
+      const error = await checkHostNow(root.endpointId)
+      if (error) throw Error(error)
+    } else {
+      const account = useCclinkStore.getState()
+      if (account.realtime.state !== 'online') await account.connectRealtime()
+      if (current()) await account.refreshServers(true)
+    }
+  } catch (e) {
+    if (current()) useToastStore.getState().show(message(e), 'error')
+  } finally {
+    if (current()) {
+      void useWorkspaceStore.getState().refreshRemoteStatus()
+      refreshRemoteCapabilities()
+    }
   }
 }
 function release(p: Page) {
@@ -363,10 +536,23 @@ export function useCapabilityWorkspace(active: Tab | undefined, tabs: Tab[]) {
   const canUseAgent = useCapabilities((s) => s.canUseAgent)
   const generation = useWorkspaceStore((s) => s.generation)
   const root = ref.kind === 'global' ? undefined : ref
+  const supported = useHomeSupported()
+  const account = useCclinkStore((s) =>
+    root?.kind === 'remote' && root.transport === 'cclink' ? s.session.user?.id : undefined,
+  )
+  useRemoteRecovery(root?.kind === 'remote' ? root : null, refreshRemoteCapabilities)
+  const homeId = useCapabilities((s) => s.homeId)
   useEffect(() => {
     set({
       root,
       items: [],
+      homeId: undefined,
+      offline: false,
+      homeError: undefined,
+      choosing: undefined,
+      savingHome: false,
+      temporaryDefault: false,
+      focusHome: false,
       canUseAgent: undefined,
       pages: {},
       sessions: {},
@@ -380,17 +566,26 @@ export function useCapabilityWorkspace(active: Tab | undefined, tabs: Tab[]) {
     void refreshCapabilityList()
     return () => {
       off()
+      homeRevision++
       listing++
       switching++
       Object.values(get().pages).forEach(release)
     }
-  }, [root, generation])
+  }, [root, generation, account])
+  useEffect(() => {
+    if (root && supported) void readHome(root)
+    else set({ homeId: undefined })
+    return () => {
+      homeRevision++
+    }
+  }, [root, generation, supported, account])
   useEffect(() => {
     if (!root) return
     const pages = { ...get().pages }
     let removed = false
     for (const p of Object.values(pages))
       if (
+        p.id !== get().homeId &&
         !tabs.some(
           (t) =>
             t.capabilityId === p.id &&
@@ -403,7 +598,7 @@ export function useCapabilityWorkspace(active: Tab | undefined, tabs: Tab[]) {
         removed = true
       }
     if (removed) set({ pages, selected: pages[get().selected ?? '']?.id })
-  }, [root, tabs])
+  }, [root, tabs, homeId])
   const id =
     active?.type === 'custom-capability' &&
     active.workspaceRef &&
@@ -421,7 +616,7 @@ export function useCapabilityWorkspace(active: Tab | undefined, tabs: Tab[]) {
       if (root.kind === 'local') void showMode(id, 'work')
       else if (canUseAgent && get().canUseAgent) void showMode(id, p.mode)
     }
-  }, [root, generation, id, canUseAgent])
+  }, [root, generation, id, canUseAgent, account])
 }
 
 export async function previewSnapshot(id: string, snapshotId?: string) {

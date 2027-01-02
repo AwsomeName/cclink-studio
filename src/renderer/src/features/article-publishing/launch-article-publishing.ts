@@ -1,4 +1,7 @@
-import { publishingConversationId } from '@shared/article-publishing/submission'
+import {
+  publishingConversationId,
+  platformReviewLabel,
+} from '@shared/article-publishing/submission'
 import { captureWorkbenchIntent } from '../../utils/workbench-intent'
 import type { WebAffair } from '@shared/web-affairs/web-affair-types'
 import type {
@@ -97,7 +100,9 @@ export async function launchArticlePublishing(
   )
     throw Error('发布会话已切换')
   agent.addUserMessage(
-    publishing.execution.status === 'result-unknown' && (affair.submission || options.fromPromotion)
+    platformReviewLabel(publishing) ||
+      (publishing.execution.status === 'result-unknown' &&
+        (affair.submission || options.fromPromotion))
       ? `只读核查发布结果：${affair.title}`
       : publishing.execution.status === 'interrupted'
         ? `从已核验的中断位置继续发布：${affair.title}`

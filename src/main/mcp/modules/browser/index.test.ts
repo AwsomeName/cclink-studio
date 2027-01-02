@@ -669,6 +669,7 @@ describe('BrowserToolModule 可视浏览器同步', () => {
   })
 
   it.each([
+    ['quota', 'click'],
     ['not-actionable', 'click'],
     ['before-persist', 'click'],
     ['after-persist', 'click'],
@@ -709,6 +710,7 @@ describe('BrowserToolModule 可视浏览器同步', () => {
       const guard = () => {
         throw new Error('网页副作用派发前授权已被取消、接管或改代')
       }
+      if (phase === 'quota') throw Error('今日发文额度已用完')
       if (phase === 'before-persist') guard()
       return guard
     })
@@ -737,6 +739,7 @@ describe('BrowserToolModule 可视浏览器同步', () => {
         classifyAction: vi.fn().mockResolvedValue({
           kind: 'allow-once',
           sideEffectKey: 'effect-a',
+          consumeAtDispatch: phase === 'quota',
         }),
         consumeSideEffect,
         assertSideEffectDispatchAllowed,
@@ -773,7 +776,15 @@ describe('BrowserToolModule 可视浏览器同步', () => {
           },
         },
       ),
-    ).rejects.toThrow(phase === 'not-actionable' ? '尚未点击' : '授权已被取消')
+    ).rejects.toThrow(
+      phase === 'quota' ? '额度已用完' : phase === 'not-actionable' ? '尚未点击' : '授权已被取消',
+    )
+    if (phase === 'quota') {
+      expect(consumeSideEffect).not.toHaveBeenCalled()
+      expect(observeSideEffect).not.toHaveBeenCalled()
+      expect(page.click).not.toHaveBeenCalled()
+      return
+    }
     expect(consumeSideEffect).toHaveBeenCalledOnce()
     expect(assertSideEffectDispatchAllowed).toHaveBeenCalledTimes(
       phase === 'not-actionable' ? 0 : 1,

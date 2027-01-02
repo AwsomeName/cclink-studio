@@ -61,3 +61,6 @@ Desktop.ini
 
 # Expanded copy of the compressed KiCad demo board (kept as .br)
 /scripts/fixtures/kicad-demos/jetson-agx-thor-baseboard/jetson-agx-thor-baseboard.kicad_pcb
+
+# Local release progress
+/outputs/release-status.json

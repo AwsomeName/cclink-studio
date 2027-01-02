@@ -2,6 +2,7 @@ import './PartEdit.css'
 import type { Tab } from '../../../types'
 import type { DesignDocument } from '@shared/cad/product-design/design-document'
 import { nextVersion } from '@shared/cad/product-design/design-data'
+import { BambuOpen } from './BambuOpen'
 import { VersionControls } from './VersionControls'
 import { updateDirectoryTab } from '../../agent-conversations/directory-capability'
 import { useTabStore } from '../../../stores/tab-store'
@@ -203,8 +204,41 @@ export function PartEditTop({
   const scope = useAssemblyView(taskPath, target)
   const assembled = useAssemblyMeshes(root, assembly)
   const history = design.versions
-  const [historic, setHistoric] = useState<{ file: string; buffer: ArrayBuffer } | null>(null)
-  const [saving, setSaving] = useState(false)
+  const current = tab.designView?.version
+  const locked = history.find((v) => v.file === current)
+  const [attempt, setAttempt] = useState(0)
+  const selection = JSON.stringify([
+    root,
+    taskPath,
+    current,
+    locked?.revision,
+    locked?.hash,
+    attempt,
+  ])
+  const [preview, setPreview] = useState<{ selection: string; buffer?: ArrayBuffer }>()
+  const historic = current
+    ? { file: current, buffer: preview?.selection === selection ? preview.buffer : undefined }
+    : null
+  const missing = !!historic && preview?.selection === selection && !preview.buffer
+  useEffect(() => {
+    if (!current) return
+    let stale = false
+    const rel = partDir.slice(root.replace(/\/+$/, '').length + 1) + '/' + current
+    const load = async () => {
+      try {
+        if (!locked) throw Error('未登记的版本')
+        const [item] = await inspectFiles(root, [rel], () => stale)
+        if (!item || item.hash !== locked.hash) throw Error('版本文件已改变')
+        if (!stale) setPreview({ selection, buffer: item.buffer })
+      } catch {
+        if (!stale) setPreview({ selection })
+      }
+    }
+    void load()
+    return () => {
+      stale = true
+    }
+  }, [selection, root, partDir, current, locked])
   const saved = history.find((v) => v.revision === after?.revision?.id)
   const form = useOuterForm({
     path: taskPath,
@@ -219,7 +253,6 @@ export function PartEditTop({
       !!assembled?.meshes &&
       !!after?.stl &&
       (!generated || !!saved) &&
-      !saving &&
       !fitOpen &&
       !historic &&
       !running,
@@ -231,29 +264,6 @@ export function PartEditTop({
     : form.fit && scope.selected === target && !scope.exploded
       ? { ...emptyFixture, fit: form.fit, point: form.fit, clip: form.section ? 'wire' : null }
       : emptyFixture
-  const review = async (file: string) => {
-    if (!file) {
-      patch({ version: undefined })
-      setHistoric(null)
-      return
-    }
-    setSaving(true)
-    try {
-      const rel = partDir.slice(root.replace(/\/+$/, '').length + 1) + '/' + file
-      const [item] = await inspectFiles(root, [rel], () => false)
-      if (!item || item.hash !== history.find((v) => v.file === file)?.hash)
-        throw Error('版本文件已改变')
-      patch({ version: file })
-      setHistoric({ file, buffer: item.buffer })
-    } catch (e) {
-      toast(String(e), 'error')
-    } finally {
-      setSaving(false)
-    }
-  }
-  useEffect(() => {
-    if (tab.designView?.version) void review(tab.designView.version)
-  }, [taskPath])
   const layer: AssemblyLayer | undefined =
     !fitOpen && assembled?.meshes
       ? {
@@ -268,7 +278,7 @@ export function PartEditTop({
             scope.exploded || scope.isolate ? undefined : (camera) => scope.update({ camera }),
         }
       : undefined
-  const effectiveView: View = fitOpen || form.editing || !generated ? 'after' : view
+  const effectiveView: View = historic || fitOpen || form.editing || !generated ? 'after' : view
   useEffect(() => {
     if (
       assembly &&
@@ -312,17 +322,33 @@ export function PartEditTop({
         revision={after?.revision?.id}
         hash={hash}
         picked={picked}
-        disabled={running || saving || form.editing || !after?.stl}
+        disabled={running || form.editing || !after?.stl}
         current={historic?.file}
         review={(file) => {
-          setPicked(null)
-          setFitOpen(false)
-          void review(file)
+          setAttempt((n) => n + 1)
+          patch({ version: file || undefined, fitOpen: false, picked: null })
         }}
         reload={reload}
         section={tab.designView?.section}
         show={(section) => patch({ section })}
-      />
+      >
+        <BambuOpen
+          key={selection}
+          root={root}
+          path={taskPath}
+          title={title}
+          file={current}
+          saved={
+            saved?.file ??
+            (!after?.revision && after?.stl
+              ? history.find((v) => v.hash === design.initialCopy?.step)?.file
+              : undefined)
+          }
+          version={historic?.buffer ? locked : undefined}
+          missing={missing}
+          invalidate={() => setPreview({ selection })}
+        />
+      </VersionControls>
       <div className="part-edit-bar" role="toolbar" aria-label="零件视图">
         {assembly && (
           <>
@@ -422,11 +448,17 @@ export function PartEditTop({
       {form.panel}
       <div className="part-edit-stage">
         <div className="part-edit-canvas">
-          {assembly && !assembled && !fitOpen ? (
+          {historic && !historic.buffer ? (
+            <p className="history-empty" role="status">
+              {missing
+                ? historic.file + ' 文件缺失或已变化，请切换版本，或恢复文件后重新选择。'
+                : '正在读取 ' + historic.file + '…'}
+            </p>
+          ) : assembly && !assembled && !fitOpen ? (
             <p className="history-empty">正在恢复整机…</p>
-          ) : state.error ? (
+          ) : !historic && state.error ? (
             <p className="history-empty">读取零件失败：{state.error}</p>
-          ) : !after?.stl && !before?.stl ? (
+          ) : !historic && !after?.stl && !before?.stl ? (
             <p className="history-empty">
               这个零件目录还没有 model.stl 预览；Agent 第一次生成后这里显示 3D 外形。
             </p>
@@ -449,8 +481,8 @@ export function PartEditTop({
               inward={form.inward}
               readOnly={form.readOnly || !!historic || effectiveView === 'before'}
               current={
-                form.current ??
                 historic?.buffer ??
+                form.current ??
                 fixture.candidate ??
                 (effectiveView === 'before' ? null : (after?.stl ?? null))
               }
@@ -465,7 +497,7 @@ export function PartEditTop({
                         ? null
                         : before?.stl
               }
-              solidBefore={effectiveView === 'before' ? (before?.stl ?? null) : null}
+              solidBefore={!historic && effectiveView === 'before' ? (before?.stl ?? null) : null}
               picked={form.editing && (form.patch || form.current) ? null : picked}
               onPick={(p) => {
                 form.onPick()

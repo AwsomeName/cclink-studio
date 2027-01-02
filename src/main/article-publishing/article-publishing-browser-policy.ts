@@ -1,7 +1,13 @@
+import { platformReviewReasonCode } from '../../shared/article-publishing/submission'
+import { matchesCsdnPublication } from '../../shared/article-publishing/csdn-draft-anchor'
 import { projectIdentity } from '../agent-core/tools/workspace-identity'
 import { areArticlePublishingRuntimeSnapshotsEqual } from '../../shared/article-publishing/article-publishing-types'
 import { browserSiteKey } from '../../shared/web-resources/browser-site-key'
-import { publishingTaskBinding, publishingTaskPage } from './publishing-page-access'
+import {
+  publishingTaskBinding,
+  publishingTaskPage,
+  readSettledWeiboResult,
+} from './publishing-page-access'
 import { hasCsdnRetryAuthorization } from '../../shared/article-publishing/csdn-retry'
 import { hasBilibiliRetryAuthorization } from '../../shared/article-publishing/bilibili-retry'
 import {
@@ -79,7 +85,7 @@ const CSDN_ARTICLE_SUPPORTED_ORIGIN_SET = new Set<string>(CSDN_ARTICLE_SUPPORTED
 
 export type ArticlePublishingBrowserActionDecision =
   | { kind: 'allow' }
-  | { kind: 'allow-once'; sideEffectKey: string }
+  | { kind: 'allow-once'; sideEffectKey: string; consumeAtDispatch?: true }
   | { kind: 'handoff'; reason: string }
   | { kind: 'runtime-error'; reason: string }
   | { kind: 'unknown'; reason: string }
@@ -671,6 +677,14 @@ export class ArticlePublishingBrowserPolicy {
         if (existing) matchedAssets[asset.id] = existing
       }
     }
+    if (
+      ['csdn', 'toutiao'].includes(scope.adapterId) &&
+      scope.publicationStatus !== 'not-started' &&
+      !scope.csdnRetryAuthorized &&
+      probe.selectors.publish
+    ) {
+      probe = { ...probe, selectors: { ...probe.selectors, publish: undefined } }
+    }
     const inspection: ArticlePublishingPageInspection = {
       ...probe,
       adapterId: scope.adapterId,
@@ -964,6 +978,36 @@ export class ArticlePublishingBrowserPolicy {
     )
     if (!planRecorded.success) return publishingEvidenceError(planRecorded.error.message)
     if (!observationIsCurrent()) return retryCurrentPage()
+    if (
+      scope.adapterId === 'csdn' &&
+      inspection.pageKind === 'published-article' &&
+      inspection.publicationBlocker &&
+      platformReviewReasonCode(inspection.publicationBlocker) &&
+      ['publish', 'verify-publication'].includes(scope.currentStepId ?? '') &&
+      inspection.platformAccountId &&
+      inspection.platformAccountId === scope.expectedPlatformAccountId &&
+      inspection.publishedArticleId &&
+      inspection.publishedArticleId === scope.expectedPlatformDraftId &&
+      matchesCsdnPublication(
+        inspection.url,
+        inspection.platformAccountId,
+        inspection.publishedArticleId,
+      )
+    ) {
+      const recorded = await this.webAffairService.recordPlatformReview(
+        {
+          ...scope,
+          uid: inspection.platformAccountId,
+          draftId: inspection.publishedArticleId,
+          status: inspection.publicationBlocker,
+          evidence: { adapterId: 'csdn', url: inspection.url },
+        },
+        observationIsCurrent,
+      )
+      if (!recorded.success) return publishingEvidenceError(recorded.error.message)
+      this.attestations.delete(this.attestationKey(context))
+      return { success: true, data: inspection }
+    }
     this.attestations.set(this.attestationKey(context), {
       scope: currentScope,
       inspection,
@@ -2319,6 +2363,15 @@ export class ArticlePublishingBrowserPolicy {
         current?.status === 'running' &&
         current.tabId === task.tabId &&
         current.correlation?.agentRunId === context?.agentRunId &&
+        current.correlation?.accountId === scope.accountId &&
+        current.correlation.affairAttemptId === scope.attemptId &&
+        current.correlation.affairExecutionGeneration === scope.executionGeneration &&
+        current.correlation.affairLaunchOperationId === scope.launchOperationId &&
+        manager.getViewAccountId(task.tabId) === scope.accountId &&
+        !!context?.workspaceKey &&
+        manager.getViewWorkspaceKey(task.tabId) === context.workspaceKey &&
+        current.correlation?.profileId === task.correlation?.profileId &&
+        current.correlation?.affairId === scope.affairId &&
         manager.getViewProfileId(task.tabId) === task.correlation?.profileId &&
         manager.isViewVisible(task.tabId) &&
         publishing?.execution.status === 'running' &&
@@ -2333,6 +2386,7 @@ export class ArticlePublishingBrowserPolicy {
     }
     assertActive()
     let url: string | undefined
+    let weiboId: string | undefined
     if (scope.adapterId === 'weibo') {
       const ids = scope.assets.map((a) => weiboImageIdentity(a.platformUrl ?? ''))
       if (ids.some((id) => !id)) throw new Error('微博原上传图片标识不完整')
@@ -2340,18 +2394,51 @@ export class ArticlePublishingBrowserPolicy {
         uid: scope.expectedPlatformAccountId ?? '',
         imageIds: ids as string[],
       })
-      url = candidate?.url
+      const anchor = parseWeiboPublicationUrl(candidate?.url ?? '')
+      if (!anchor || anchor.uid !== scope.expectedPlatformAccountId || anchor.id !== candidate?.id)
+        throw new Error('微博公开地址不属于原账号或候选作品')
+      url = anchor.url
+      weiboId = anchor.id
     } else if (scope.adapterId === 'toutiao') {
       const expected = {
         uid: scope.expectedPlatformAccountId ?? '',
         title: scope.expectedTitle,
         images: scope.assets.map((a) => a.platformUrl ?? ''),
       }
+      const before = manager.getViewRuntimeIdentity(task.tabId)
+      const managementUrl = page.url()
+      const reviewCurrent = () => {
+        const now = manager.getViewRuntimeIdentity(task.tabId)
+        return (
+          active() &&
+          !!before &&
+          now?.webContentsId === before.webContentsId &&
+          now.browserViewRuntimeGeneration === before.browserViewRuntimeGeneration &&
+          now.documentGeneration === before.documentGeneration &&
+          !page.isClosed() &&
+          page.url() === managementUrl &&
+          publishingTaskPage(bridge, this.browserTaskRuntime, task.id, task.tabId) === page
+        )
+      }
       const review = await this.adapter.readPublicationReview?.('toutiao', page, expected)
       assertActive()
       if (!review?.current || review.candidates.length !== 1)
         throw new Error('头条管理页尚未唯一对应本次提交，只核验，不重发')
       const candidate = review.candidates[0]
+      if (platformReviewReasonCode(candidate.status)) {
+        const recorded = await this.webAffairService.recordPlatformReview(
+          {
+            ...scope,
+            uid: expected.uid,
+            draftId: scope.expectedPlatformDraftId ?? '',
+            status: candidate.status,
+            evidence: { adapterId: 'toutiao', urls: candidate.urls, images: candidate.images },
+          },
+          reviewCurrent,
+        )
+        if (!recorded.success) throw new Error(recorded.error.message)
+        return
+      }
       if (candidate.status !== '已发布')
         throw new Error(`头条管理页状态 ${candidate.status}；等待平台结果，不重发`)
       if (candidate.urls.length > 1) throw new Error('头条公开结果有多个候选，停止认领')
@@ -2373,29 +2460,56 @@ export class ArticlePublishingBrowserPolicy {
     assertActive()
     const resultPage = publishingTaskPage(bridge, this.browserTaskRuntime, task.id, task.tabId)
     if (!resultPage || resultPage.isClosed()) throw new Error('公开结果页面不可用')
-    const identity = manager.getViewRuntimeIdentity(task.tabId)
-    const isCurrent = () => {
-      const now = manager.getViewRuntimeIdentity(task.tabId)
-      return (
-        active() &&
-        !!identity &&
-        publishingTaskPage(bridge, this.browserTaskRuntime, task.id, task.tabId) === resultPage &&
-        !resultPage.isClosed() &&
-        resultPage.url() === url &&
-        now?.webContentsId === identity.webContentsId &&
-        now?.browserViewRuntimeGeneration === identity.browserViewRuntimeGeneration &&
-        now?.documentGeneration === identity.documentGeneration
+    const ownsPage = () =>
+      active() &&
+      publishingTaskPage(bridge, this.browserTaskRuntime, task.id, task.tabId) === resultPage &&
+      !resultPage.isClosed() &&
+      resultPage.url() === url
+    const runtime = () => manager.getViewRuntimeIdentity(task.tabId)
+    const readOnce = async () => {
+      const identity = runtime()
+      const isCurrent = () => {
+        const now = runtime()
+        return (
+          ownsPage() &&
+          !!identity &&
+          now?.webContentsId === identity.webContentsId &&
+          now?.browserViewRuntimeGeneration === identity.browserViewRuntimeGeneration &&
+          now?.documentGeneration === identity.documentGeneration
+        )
+      }
+      const observed = await this.adapter.probe(
+        resultPage,
+        undefined,
+        undefined,
+        [],
+        scope.adapterId,
       )
+      if (
+        !isCurrent() ||
+        observed.pageKind !== 'published-article' ||
+        observed.platformAccountId !== scope.expectedPlatformAccountId ||
+        observed.publicationBlocker ||
+        !(await this.verifyFrozenBody(scope, resultPage, isCurrent))
+      )
+        throw new Error('公开页账号、范围、冻结全文或逐图未通过，保持未知，不重发')
+      return { observed, isCurrent }
     }
-    const observed = await this.adapter.probe(resultPage, undefined, undefined, [], scope.adapterId)
-    if (
-      !isCurrent() ||
-      observed.pageKind !== 'published-article' ||
-      observed.platformAccountId !== scope.expectedPlatformAccountId ||
-      observed.publicationBlocker ||
-      !(await this.verifyFrozenBody(scope, resultPage, isCurrent))
-    )
-      throw new Error('公开页账号、范围、冻结全文或逐图未通过，保持未知，不重发')
+    const { observed, isCurrent } =
+      scope.adapterId === 'weibo'
+        ? await readSettledWeiboResult(
+            resultPage,
+            this.adapter,
+            {
+              uid: scope.expectedPlatformAccountId!,
+              id: weiboId!,
+              imageCount: scope.assets.length,
+            },
+            runtime,
+            ownsPage,
+            (current) => this.verifyFrozenBody(scope, resultPage, current),
+          )
+        : await readOnce()
     const input = {
       workspaceId: scope.workspaceId,
       affairId: scope.affairId,
@@ -2723,6 +2837,9 @@ export class ArticlePublishingBrowserPolicy {
           (completion ??= (async () => {
             const settled = await session.settle(continueAfterSubmit ? 'continue' : 'receipt-only')
             if (settled.kind === 'unknown') {
+              await this.webAffairService
+                .recordWeiboRequestShape(scope, sideEffectKey, settled.message)
+                .catch(() => undefined)
               if (!continueAfterSubmit) throw new Error(settled.message)
               await this.recoverSubmittedPublication(task, scope, page, context)
               return
@@ -3064,10 +3181,11 @@ export class ArticlePublishingBrowserPolicy {
     const effect = affair?.articlePublishing?.sideEffects.find(
       (candidate) => candidate.key === sideEffectKey,
     )
+    const deferred = scope.adapterId === 'csdn' && effect?.kind === 'publish'
     if (
       affair?.articlePublishing?.execution.status !== 'running' ||
       effect?.status !== 'reserved' ||
-      !effect.consumedAt ||
+      (deferred ? !!effect.consumedAt : !effect.consumedAt) ||
       effect.executionGeneration !== scope.executionGeneration ||
       effect.browserTaskRunId !== scope.browserTaskRunId
     ) {
@@ -3102,6 +3220,32 @@ export class ArticlePublishingBrowserPolicy {
       if (check.kind === 'reject') {
         throw new Error(check.reason)
       }
+    }
+    if (deferred) {
+      if (!dispatchPage || dispatchPage !== attestation.page || !params || actionType !== 'click')
+        throw new Error('CSDN 发布页面已变化')
+      const live = await this.adapter.probe(
+        dispatchPage,
+        undefined,
+        undefined,
+        scope.assets,
+        'csdn',
+      )
+      if (live.submissionUnavailableReason) {
+        this.attestations.delete(this.attestationKey(context))
+        throw new Error(live.submissionUnavailableReason)
+      }
+      if (
+        live.pageKind !== 'editor' ||
+        !live.selectors.publish ||
+        live.selectors.publish !== params.selector ||
+        live.platformAccountId !== scope.expectedPlatformAccountId ||
+        live.draftId !== scope.expectedPlatformDraftId ||
+        !this.attestationRuntimeIsCurrent(attestation)
+      )
+        throw new Error('CSDN 发布前页面、账号或原稿已变化')
+      context?.abortSignal?.throwIfAborted()
+      await this.consumeSideEffect(task, sideEffectKey, context)
     }
     const dispatched = await this.webAffairService.dispatchArticlePublishingSideEffect(
       scope.affairId,
@@ -3372,6 +3516,9 @@ export class ArticlePublishingBrowserPolicy {
     })
     return {
       kind: 'allow-once',
+      ...(scope.adapterId === 'csdn' && kind === 'publish'
+        ? { consumeAtDispatch: true as const }
+        : {}),
       sideEffectKey: `${scope.affairId}:${scope.attemptId}:g${scope.executionGeneration}:${kind}:${targetId}`,
     }
   }
@@ -4020,6 +4167,20 @@ export class ArticlePublishingBrowserPolicy {
     const requestedUrl = String(params['url'] ?? outputRefs['publicationUrl'] ?? '')
     if (!requestedUrl) return null
     const { inspection, scope } = attestation
+    if (
+      scope.adapterId === 'csdn' &&
+      (!scope.expectedPlatformAccountId ||
+        !scope.expectedPlatformDraftId ||
+        !matchesCsdnPublication(
+          requestedUrl,
+          scope.expectedPlatformAccountId,
+          scope.expectedPlatformDraftId,
+        ) ||
+        inspection.platformAccountId !== scope.expectedPlatformAccountId ||
+        inspection.publishedArticleId !== scope.expectedPlatformDraftId ||
+        (scope.assets.length > 0 && inspection.bodyMatchesFrozen !== true))
+    )
+      return null
     if (
       scope.adapterId === 'toutiao' &&
       (!scope.publicationUrl ||

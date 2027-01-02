@@ -154,7 +154,7 @@ export function classifyWork(
       rows.push({
         key: 'web:' + web.id,
         group,
-        title: web.title,
+        title: web.reviewLabel ? web.title + ' · ' + web.reviewLabel : web.title,
         path,
         time: Date.parse(web.updatedAt),
         failure: group === 'failed' ? JSON.stringify(['web', web.id, web.updatedAt]) : undefined,

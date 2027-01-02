@@ -57,6 +57,24 @@ const PLAN_REQUIRED = [
 
 const CAD_TOOL_DEFINITIONS: ToolDefinition[] = [
   {
+    name: 'cad_open_in_bambu_studio',
+    description:
+      '在本机 Bambu Studio 中打开指定的已锁定 STEP。系统受理后仍需用户在应用内检查模型。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        partDir: { type: 'string', description: '项目内零件相对目录，例如 产品设计/底座' },
+        versionFile: {
+          type: 'string',
+          pattern: '^V[1-9]\\d{0,5}\\.step$',
+          description: '清单内指定的锁定版本，例如 V2.step',
+        },
+      },
+      required: ['partDir', 'versionFile'],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  },
+  {
     name: 'cad_get_backend_status',
     description: '读取 CAD 预览后端状态。编辑能力由 cad_plan_modification 独立检测 FreeCADCmd。',
     inputSchema: { type: 'object', properties: {} },
@@ -180,6 +198,7 @@ export class CadToolModule implements ToolModule {
     private readonly cadConversionService: CadConversionService,
     private readonly cadModificationService: CadModificationService,
     private readonly fileService: FileService,
+    private readonly bambu?: import('../../../cad/product-design/open-bambu').BambuOpenService,
   ) {}
 
   getExecutionPolicy(toolName: string): ToolExecutionPolicy | null {
@@ -242,6 +261,15 @@ export class CadToolModule implements ToolModule {
         )
       }
       switch (toolName) {
+        case 'cad_open_in_bambu_studio': {
+          if (!this.bambu) throw Error('打开服务不可用')
+          return this.bambu.openForAgent(
+            trustedWorkspace.rootPath,
+            stringParam(params, 'partDir'),
+            stringParam(params, 'versionFile'),
+            context?.abortSignal,
+          )
+        }
         case 'cad_get_model_support': {
           const inputPath = await this.fileService.assertReadableFile(
             stringParam(params, 'inputPath'),

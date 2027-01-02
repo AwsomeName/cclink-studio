@@ -160,9 +160,11 @@ it('partitions remote trust by transport, endpoint, opaque workspace id, path an
   account = 'first'
   const hash = (await service.open(cc, 'demo')).hash
   await service.trust(cc, 'demo', { expectedHash: hash })
+  expect(await service.home(cc, { id: 'demo', expectedHash: hash })).toBe('demo')
   expect(await service.snapshots(cc, 'demo')).toMatchObject([{ reason: 'trust', hash }])
   const previous = await service.loadView(cc, 'demo')
   account = 'second'
+  expect(await service.home(cc)).toBeNull()
   expect(() => previous.project.assertCurrent()).toThrow()
   await expect(service.loadView(cc, 'demo')).rejects.toMatchObject({ code: 'denied' })
   account = 'first'
@@ -176,6 +178,7 @@ it('partitions remote trust by transport, endpoint, opaque workspace id, path an
     provider: () => provider,
     accountId: () => account,
   })
+  expect(await restarted.home(cc)).toBe('demo')
   await expect(restarted.loadView(cc, 'demo')).rejects.toMatchObject({ code: 'unavailable' })
 })
 it.each([500, 2000])('refuses directory at %i items even with no next page', async (limit) => {
@@ -427,12 +430,15 @@ it.each(['codexhost', 'cclink'] as const)(
     })
     await apply(restore.text)
     expect((await verify(restore.marker))?.hash).toBe(created.hash)
+    await service.home(ref, { id, expectedHash: created.hash })
     const remove = await prepare({ type: 'remove', id, expectedHash: created.hash })
     await expect(verify(remove.marker)).rejects.toThrow('未核对成功')
     await (
       await import('node:fs/promises')
     ).rename(join(root, created.definitionPath), join(root, 'removed'))
+    expect(await service.home(ref)).toBe(id)
     expect(await verify(remove.marker)).toBeNull()
+    expect(await service.home(ref)).toBeNull()
     expect(await service.remoteSession(ref, id, 'work')).toBeUndefined()
     service.reset()
     await expect(work.commit('late')).rejects.toThrow()
@@ -572,3 +578,31 @@ it.each(['restart', 'reactivation'] as const)(
     await service.dispose()
   },
 )
+
+it('cancels a remote home change on disconnect and checks fresh bytes again after reconnect', async () => {
+  const { ref, provider, user, fs } = await setup()
+  const service = new CustomCapabilityService(user, fs, undefined, {
+    provider: () => provider,
+    accountId: () => undefined,
+  })
+  const { hash } = await service.open(ref, 'demo')
+  await service.trust(ref, 'demo', { expectedHash: hash })
+  let release!: () => void
+  provider.readDocumentAsset.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        release = () => resolve(Buffer.from('late'))
+      }),
+  )
+  const selection = { id: 'demo', expectedHash: hash }
+  const pending = service.home(ref, selection)
+  await vi.waitFor(() => expect(release).toBeDefined())
+  service.remoteChanged(() => true, true)
+  await expect(pending).rejects.toThrow()
+  release()
+  expect(await service.home(ref)).toBeNull()
+  service.remoteChanged(() => true)
+  expect(await service.home(ref, selection)).toBe('demo')
+  expect(await service.home({ ...ref, endpointId: 'another' })).toBeNull()
+  await service.dispose()
+})

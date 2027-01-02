@@ -4,18 +4,22 @@ import { useFloatingSurfaceRegistration } from '../common/floating-surface-regis
 import { IconClose } from '../common/Icons'
 import type { ProjectRef } from '@shared/workspace-ref'
 import {
+  chooseHome,
   runCapabilityAction,
   openCapability,
+  useCapabilities,
 } from '../../features/custom-capability/custom-capability-store'
 import { captureWorkbenchIntent } from '../../utils/workbench-intent'
 import { useUIStore } from '../../stores/ui-store'
 export function CreateCapability({
   root,
   initial,
+  asHome,
   names,
   close,
 }: {
   root: ProjectRef
+  asHome?: boolean
   initial: string
   names: string[]
   close: () => void
@@ -53,6 +57,11 @@ export function CreateCapability({
       if (!intent.workspaceCurrent()) return
       useUIStore.getState().pinCapability(detail.identity, pin)
       if (root.kind === 'local') close()
+      if (asHome) {
+        await chooseHome(detail.id, true)
+        // Without a request there is nothing to customize yet. Stay in settings.
+        if (!input.description || useCapabilities.getState().homeId !== detail.id) return
+      }
       if (intent.current()) openCapability(root, detail, true)
     } catch (e) {
       setError(e instanceof Error ? e.message : '创建失败，请重试')
@@ -109,7 +118,11 @@ export function CreateCapability({
               onChange={(e) => setDescription(e.target.value)}
             />
           </label>
-          <small>创建后进入定制模式。填写的需求会发送给定制 Agent。</small>
+          <small>
+            {asHome
+              ? '创建后设为首页。填写的需求会发送给定制 Agent，留空则停在项目设置。'
+              : '创建后进入定制模式。填写的需求会发送给定制 Agent。'}
+          </small>
           <label>
             <input
               type="checkbox"

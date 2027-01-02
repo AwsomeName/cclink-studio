@@ -46,3 +46,10 @@ export function isSameCsdnDraft(leftUrl: string, rightUrl: string): boolean {
   const right = parseCsdnDraftAnchor(rightUrl)
   return Boolean(left && right && left.draftId === right.draftId)
 }
+
+export function matchesCsdnPublication(raw: string, uid: string, draftId: string) {
+  const url = URL.parse(raw)
+  if (!url || url.origin !== 'https://blog.csdn.net' || url.username || url.password) return false
+  const match = /^\/([^/]+)\/article\/details\/(\d+)\/?$/u.exec(url.pathname)
+  return !!match && 'csdn:' + match[1] === uid && match[2] === draftId
+}

@@ -168,3 +168,48 @@
   border: 1px solid var(--border-color, #8884);
   border-radius: 6px;
 }
+.cc-home-loading {
+  display: grid;
+  place-items: center;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.cc-home-settings:focus {
+  outline: 2px solid var(--text-accent);
+  outline-offset: 2px;
+}
+.cc-home-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid var(--border-color, #8884);
+  border-radius: 7px;
+  padding: 10px 12px;
+  margin-block: 8px;
+}
+.cc-home-option > div {
+  flex: 1;
+  min-width: 0;
+}
+.cc-home-option small {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.cc-home-option[data-current='true'] {
+  border-color: var(--text-accent);
+  background: color-mix(in srgb, var(--text-accent) 8%, transparent);
+}
+.cc-home-option strong,
+.cc-home-option span {
+  color: var(--text-accent);
+  font-size: 11px;
+}
+.cc-home-option span {
+  margin-left: 6px;
+}
+.cc-home-settings,
+.cc-home {
+  --cc-accent: var(--text-accent, #367dc5);
+}

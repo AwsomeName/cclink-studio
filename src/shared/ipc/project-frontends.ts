@@ -1,6 +1,10 @@
+import type { ProjectRef } from '../workspace-ref'
+import type { ChangeFile } from './project-change'
 import { z } from 'zod'
 import { defineIpcCall } from './contract'
 
+export const frontendFile = '.cclink-studio/frontends.json'
+export const frontendLimit = 512 * 1024
 const name = z
   .string()
   .trim()
@@ -64,17 +68,23 @@ export const frontendInput = z.discriminatedUnion('action', [
 ])
 export type FrontendInput = z.infer<typeof frontendInput>
 export type FrontendEntry = z.infer<typeof frontendManifest>['entries'][number]
-export type FrontendList = { entries: FrontendEntry[]; revision: string | null; missing: string[] }
+export type FrontendList = {
+  entries: FrontendEntry[]
+  revision: string | null
+  missing: string[]
+  writeReason?: string
+}
 export type FrontendResult =
   | { error: string }
+  | { text: string; plan: { scope: 'frontend'; marker: string; files: ChangeFile[] } }
   | FrontendList
   | { paths: string[]; truncated: boolean }
 export const projectFrontendsIpc = {
-  request: defineIpcCall<[string, FrontendInput], FrontendResult>(
+  request: defineIpcCall<[{ workspaceRef: ProjectRef }, FrontendInput], FrontendResult>(
     'project-frontends:request',
-    'local-root',
+    'workspace-ref',
   ),
 }
 export interface ProjectFrontendsApi {
-  request(root: string, input: FrontendInput): Promise<FrontendResult>
+  request(ref: ProjectRef, input: FrontendInput): Promise<FrontendResult>
 }

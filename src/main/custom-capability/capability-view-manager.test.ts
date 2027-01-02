@@ -2,7 +2,7 @@ import { localWorkspaceRef } from '../../shared/workspace-ref'
 import { expect, it, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
 import type { BrowserWindow, IpcMain } from 'electron'
-import { writeFile } from 'node:fs/promises'
+import { symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fixture } from './test-fixture'
 import { CustomCapabilityService } from './custom-capability-service'
@@ -82,8 +82,13 @@ it('mounts one or both slots only from trusted bytes, broadcasts selection and c
     user,
     new FileService({ getActiveWorkspace: () => root }),
   )
-  const views = new CapabilityViewManager(win, service, ipc as unknown as IpcMain, () =>
-    localWorkspaceRef(root),
+  const openFile = vi.fn()
+  const views = new CapabilityViewManager(
+    win,
+    service,
+    ipc as unknown as IpcMain,
+    () => localWorkspaceRef(root),
+    { openFile },
   )
   try {
     const item = await service.create(localWorkspaceRef(root), { name: 'Demo' })
@@ -116,6 +121,31 @@ it('mounts one or both slots only from trusted bytes, broadcasts selection and c
     views.bounds('both', 'sidebar', rect, 1)
     expect(addChildView).toHaveBeenCalledTimes(2)
     expect(removeChildView).not.toHaveBeenCalled()
+    const sender = addChildView.mock.calls[0][0].webContents
+    const request = (path: string) =>
+      ipc.handle.mock.calls[0][1](
+        { sender, senderFrame: sender.mainFrame },
+        { type: 'openFile', path },
+      )
+    await writeFile(join(root, 'notes.md'), 'ok')
+    await symlink(join(root, 'notes.md'), join(root, 'link.md'))
+    const click = () => sender.emit('input-event', {}, { type: 'mouseDown' })
+    for (const invalid of [
+      '../notes.md',
+      '/tmp/notes.md',
+      'a/../../notes.md',
+      'https://example.org',
+      'a\\b',
+      '.git/config',
+    ])
+      expect(await request(invalid)).toMatchObject({ code: 'invalid' })
+    expect(await request('notes.md')).toMatchObject({ code: 'denied' })
+    click()
+    expect(await request('link.md')).toMatchObject({ code: 'denied' })
+    click()
+    expect(await request('notes.md')).toMatchObject({ ok: true })
+    expect(await request('notes.md')).toMatchObject({ code: 'denied' })
+    expect(openFile).toHaveBeenCalledExactlyOnceWith('both', 'notes.md')
     views.bounds('both', 'main', null, 4)
     views.bounds('both', 'main', rect, 3)
     expect(removeChildView).toHaveBeenCalledTimes(1)

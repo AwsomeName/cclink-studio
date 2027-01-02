@@ -12,7 +12,7 @@ interface ReadAccess {
 // Opening and restoring remain available when disconnected. Only main can
 // establish current file capabilities, so the view can explain and retry.
 export function supportsRemoteView(id: string) {
-  return id === 'app-development' || id === 'product-design'
+  return id === 'frontend-hosting' || id === 'app-development' || id === 'product-design'
 }
 
 export function projectView(ref: WorkspaceRef, id: string, access?: ReadAccess) {

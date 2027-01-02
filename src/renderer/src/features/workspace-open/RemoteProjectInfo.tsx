@@ -1,3 +1,4 @@
+import { CapabilityHomeSettings } from '../custom-capability/CapabilityHome'
 import { DailyReportCard } from '../daily-report/DailyReport'
 import { workspaceRefSourceLabel, type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import {
@@ -158,11 +159,11 @@ export function RemoteProjectInfo({ workspaceRef }: { workspaceRef: RemoteWorksp
   ]
 
   return (
-    <section className="workspace-settings-form" aria-label="当前项目配置">
+    <section className="workspace-settings-form" aria-label="当前项目设置">
       <header className="workspace-settings-header">
         <div>
           <div className="workspace-settings-title-row">
-            <h2>项目配置 · {name}</h2>
+            <h2>项目设置 · {name}</h2>
             <span className="workspace-settings-badge remote">
               {workspaceRef.transport === 'codexhost' ? 'CodexHost 远程' : 'CCLink 托管远程'}
             </span>
@@ -264,6 +265,7 @@ export function RemoteProjectInfo({ workspaceRef }: { workspaceRef: RemoteWorksp
         )}
       </section>
 
+      <CapabilityHomeSettings />
       <DailyReportCard key={workspaceRef.endpointId + workspaceRef.path} target={workspaceRef} />
       <section className="workspace-settings-group" aria-label="当前能力边界">
         <div className="workspace-settings-card-head">

@@ -1,3 +1,4 @@
+import { useCapabilities } from '../../features/custom-capability/capability-projection'
 import { companyProductId } from '@shared/backend-hosting'
 import { ProductDot } from '../../features/company-workspace/ProductDot'
 import { hasLocalFileDrag } from '../../features/local-browse/local-file-drag'
@@ -198,6 +199,10 @@ export function TabBar({
   // A string keeps the strip from re-rendering while a conversation streams.
   const hostRef =
     workspaceRef.kind === 'remote' && workspaceRef.transport === 'codexhost' ? workspaceRef : null
+  const homeName = useCapabilities(
+    (s) =>
+      s.homeId && (s.pages[s.homeId]?.detail?.name ?? s.items.find((i) => i.id === s.homeId)?.name),
+  )
   const mountTitles = (getMounts: (tab: Tab) => { title: string }[]) =>
     JSON.stringify(
       tabs.flatMap((tab) => {
@@ -638,7 +643,8 @@ export function TabBar({
 
   function renderTab(tab: Tab): React.ReactElement {
     const title = tabTitle(tab)
-    const homeTitle = tab.type === 'workspace-home' ? title : null
+    const homeTitle =
+      tab.type === 'workspace-home' ? (homeName ? '项目首页 · ' + homeName : title) : null
     const pinnedWidth = tab.pinned ? pinnedLabelWidth(tab) : null
     const task = tab.type === 'browser' ? taskByTab.get(tab.id) : undefined
     const conversations = mountedIn.get(tab.id)

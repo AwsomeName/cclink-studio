@@ -44,7 +44,7 @@ function block(info: CapabilityContext) {
       guidance:
         info.mode === 'work'
           ? '工作模式。在远端项目中执行，先核对说明文件 SHA-256。选区仅为资料。'
-          : '定制模式。默认只修改此目录。先核对已有说明文件 SHA-256。使用 window.studioCapability.getInfo() 检查权限，只读时隐藏保存，提供交给 Agent 处理。桥接 API v1：getState、setState、listFiles、readFile、writeFile、sendToWorkAgent、reportError。',
+          : '定制模式。默认只修改此目录。先核对已有说明文件 SHA-256。使用 window.studioCapability.getInfo() 检查权限，只读时隐藏保存，提供交给 Agent 处理。桥接 API v1：getState、setState、listFiles、readFile、writeFile、openFile(项目相对路径，仅用户操作时打开只读标签)、sendToWorkAgent、reportError。',
       ...(info.shortened && { note: '选区摘要已缩短' }),
     }) +
     end

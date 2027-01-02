@@ -43,12 +43,13 @@ export function projectCurrent(ref: ProjectRef) {
 
 type ObjectBinding =
   | { folder: string }
-  | { plan: string }
+  | { plan: string; frontend?: boolean }
   | { capabilityId: string; mode: CapabilityMode; name: string; session?: string | null }
 function target(
   ref: RemoteWorkspaceRef,
   object: Exclude<ObjectBinding, { capabilityId: string }>,
 ): CommandTarget {
+  const frontend = 'plan' in object && object.frontend
   const folder = 'folder' in object ? object.folder : undefined
   const key = 'plan' in object ? 'plan:' + object.plan : storageKey(ref, object.folder)
   const current = projectCurrent(ref)
@@ -57,12 +58,14 @@ function target(
     bindingKey: key,
     name: folder
       ? (remoteTitle(ref, folder) ?? '宣发 · ' + folder.split('/').pop())
-      : '更新开发计划',
+      : frontend
+        ? '更新前端清单'
+        : '更新开发计划',
     created(id) {
       if (folder && current() && !localStorage.getItem(key)) localStorage.setItem(key, id)
     },
     async enableChat() {
-      const task = folder ? '发送本次宣发指令' : '保存开发计划'
+      const task = folder ? '发送本次宣发指令' : frontend ? '更新前端清单' : '保存开发计划'
       if (
         useSettingsStore.getState().settings.permissionMode !== 'full' &&
         !window.confirm('开启此主机的远程对话授权并' + task + '？')

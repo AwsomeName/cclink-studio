@@ -25,11 +25,12 @@ const registry = z.strictObject({
   entries: z.record(z.string().regex(/^[0-9a-f]{64}:[a-z0-9-]{1,48}$/), record),
 })
 
-export async function atomicJson(path: string, value: unknown) {
+export async function atomicJson(path: string, value: unknown, check?: () => void) {
   const temp = path + '.' + randomUUID() + '.tmp'
   await mkdir(dirname(path), { recursive: true, mode: 0o700 })
   try {
     await writeFile(temp, JSON.stringify(value), { mode: 0o600, flag: 'wx' })
+    check?.()
     await rename(temp, path)
   } finally {
     await rm(temp, { force: true })
@@ -57,7 +58,32 @@ export class CapabilityLocalStore {
     return { version: 1, entries: {} }
   }
   private serial<T>(operation: (data: z.infer<typeof registry>) => Promise<T>) {
-    const task = this.writing.then(async () => operation(await this.load()))
+    return this.enqueue(async () => operation(await this.load()))
+  }
+  // Older clients quarantine registries with unknown keys. Keep preferences separate.
+  home(
+    project: Pick<ProjectRef, 'key' | 'assertCurrent'>,
+    selection?: string | null,
+    removeOnly?: string,
+  ) {
+    const path = join(this.directory, 'homes', hashSchema.parse(project.key) + '.json')
+    return this.enqueue(async () => {
+      project.assertCurrent()
+      if (selection === undefined || removeOnly) {
+        const raw = await readFile(path, 'utf8').catch((e) => {
+          if (!missing(e)) throw e
+        })
+        project.assertCurrent()
+        const current = raw === undefined ? null : capabilityId.nullable().parse(JSON.parse(raw))
+        if (selection === undefined || current !== removeOnly) return current
+      }
+      const next = capabilityId.nullable().parse(selection)
+      await atomicJson(path, next, () => project.assertCurrent())
+      return next
+    })
+  }
+  private enqueue<T>(operation: () => Promise<T>) {
+    const task = this.writing.then(operation)
     this.writing = task.then(
       () => {},
       () => {},

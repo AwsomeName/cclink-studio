@@ -233,7 +233,7 @@ export function DesignView({ project, dir, tab }: { project: ProjectRef; dir: st
   return projectView(project, 'product-design').readOnly && project.kind === 'remote' ? (
     <DesignInspection key={key} project={project} dir={dir} tab={tab} />
   ) : (
-    <LocalDesignView root={project.path} dir={dir} tab={tab} />
+    <LocalDesignView key={dir} root={project.path} dir={dir} tab={tab} />
   )
 }
 function LocalDesignView({ root, dir, tab }: { root: string; dir: string; tab: Tab }) {

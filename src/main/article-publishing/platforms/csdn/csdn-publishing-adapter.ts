@@ -20,6 +20,7 @@ export type CsdnDraftListProbe = PublishingDraftListProbe
 
 interface RawCsdnPageProbe {
   publicationBlocker?: string
+  submissionUnavailableReason?: string
   url: string
   pageKind: CsdnPageProbe['pageKind']
   publishedArticleId?: string
@@ -589,20 +590,68 @@ export class CsdnPublishingAdapter {
         }
         if (tagEditor) fieldValues.tags = (tagForms[0] as HTMLInputElement).value
         if (categoryEditor) fieldValues.category = (categoryForms![0] as HTMLInputElement).value
+        let submissionUnavailableReason: string | undefined
+        if (isEditorUrl) {
+          const regions = document.querySelectorAll(
+            'footer, [role="status"], [role="alert"], [role="dialog"], [aria-live], .el-dialog, .el-message-box, [class*="modal" i], [class*="popup" i], [class*="footer" i], [class*="bottom" i], [class*="status" i], [class*="quota" i], [class*="limit" i]',
+          )
+          const chromeText = (element: Element): string => {
+            if (
+              !visible(element) ||
+              getComputedStyle(element).opacity === '0' ||
+              element.closest(
+                'input,textarea,[contenteditable],[role="textbox"],[data-contents],.cke_editable,[class*="summary" i],[class*="abstract" i]',
+              ) ||
+              body?.element.contains(element) ||
+              title?.element.contains(element) ||
+              summary?.element.contains(element)
+            )
+              return ''
+            return Array.from(element.childNodes, (node) =>
+              node instanceof Element
+                ? chromeText(node)
+                : node.nodeType === Node.TEXT_NODE
+                  ? node.textContent
+                  : '',
+            ).join('')
+          }
+          for (const region of regions) {
+            let ancestor = region.parentElement
+            while (
+              ancestor &&
+              getComputedStyle(ancestor).opacity !== '0' &&
+              getComputedStyle(ancestor).display !== 'none'
+            )
+              ancestor = ancestor.parentElement
+            if (ancestor) continue
+            const text = chromeText(region).replace(/\s+/gu, '')
+            if (
+              /今日发文额度已用完|今日发文已达上限|你今天已经发了\d+篇[，,]?已达日发文上限|发文上限卡住了[？?]/u.test(
+                text,
+              )
+            ) {
+              submissionUnavailableReason = 'CSDN 今日发文额度已用完，可保存草稿，不能提交发布'
+              delete selectors.publish
+              break
+            }
+          }
+        }
         const reviewRegions = document.querySelectorAll(
           '.article-info-box .article-bar-top .bar-content.active',
         )
         const publicationBlocker =
           publishedMatch && reviewRegions.length === 1
             ? Array.from(reviewRegions[0].querySelectorAll('span'))
+                .filter(visible)
                 .map((e) => (e.textContent ?? '').trim())
                 .find((text) =>
-                  /^(审核未通过|审核不通过|审核中|正在审核中|仅自己可见)$/u.test(text),
+                  /^(未通过|审核未通过|审核不通过|审核中|正在审核中|仅自己可见)$/u.test(text),
                 )
             : undefined
         return {
           url,
           publicationBlocker,
+          submissionUnavailableReason,
           tagEditor,
           categoryEditor,
           pageKind: publishedMatch
@@ -659,6 +708,9 @@ export class CsdnPublishingAdapter {
       url: raw.url,
       ...(platformAccountId ? { platformAccountId } : {}),
       pageKind: raw.pageKind,
+      ...(raw.submissionUnavailableReason
+        ? { submissionUnavailableReason: raw.submissionUnavailableReason }
+        : {}),
       ...(raw.publicationBlocker ? { publicationBlocker: raw.publicationBlocker } : {}),
       ...(anchor ? { draftId: anchor.draftId } : {}),
       ...(raw.publishedArticleId ? { publishedArticleId: raw.publishedArticleId } : {}),

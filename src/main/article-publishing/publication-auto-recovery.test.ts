@@ -14,23 +14,44 @@ describe('same-Run read-only publication recovery', () => {
     'body-mismatch',
     'navigation-cancelled',
     'document-changed',
+    'document-timeout',
+    'document-during-verify',
+    'late-image',
+    'unloaded-image',
+    'wrong-image',
+    'symlink-weibo',
+    'symlink-toutiao',
+    'foreign-workspace',
     'no-candidate',
     'multiple-candidates',
     'under-review',
     'wrong-draft',
+    'redirect',
+    'timeout',
+    'redirect-cancel',
+    'redirect-swap',
+    'redirect-owner',
+    'non-navigation',
   ])('requires public account, frozen body and current owner: %s', async (mode) => {
-    const adapterId = ['toutiao', 'multiple-candidates', 'under-review', 'wrong-draft'].includes(
-      mode,
-    )
+    const adapterId = [
+      'toutiao',
+      'symlink-toutiao',
+      'multiple-candidates',
+      'under-review',
+      'wrong-draft',
+    ].includes(mode)
       ? 'toutiao'
       : 'weibo'
     const url =
       adapterId === 'weibo'
         ? 'https://weibo.com/5961101548/RhAKon2wi'
         : 'https://www.toutiao.com/w/123456789/'
+    const workspaceKey = mode.startsWith('symlink') ? '/link/workspace' : '/workspace'
     const scope = {
       adapterId,
       workspaceId: 'workspace',
+      accountId: 'account',
+      workspacePath: '/workspace',
       affairId: 'affair',
       attemptId: 'attempt',
       executionGeneration: 3,
@@ -53,9 +74,35 @@ describe('same-Run read-only publication recovery', () => {
       id: 'task',
       tabId: 'tab',
       status: 'running',
-      correlation: { agentRunId: 'agent', profileId: 'profile' },
+      correlation: {
+        agentRunId: 'agent',
+        profileId: 'profile',
+        accountId: 'account',
+        affairId: 'affair',
+        affairAttemptId: 'attempt',
+        affairExecutionGeneration: 3,
+        affairLaunchOperationId: 'launch',
+      },
     }
-    const page = { url: () => url, isClosed: () => false }
+    let address = url
+    let reads = 0
+    let elapsed = 0
+    let imageLoaded = false
+    const visible = vi.fn(async () => undefined)
+    const page = {
+      url: () => address,
+      isClosed: () => false,
+      locator: () => ({ waitFor: visible }),
+      waitForTimeout: vi.fn(async (ms: number) => {
+        elapsed += ms
+      }),
+    }
+    const submit = vi.fn()
+    const review = vi.fn(async () => ({ success: true }))
+    if (mode === 'timeout' || mode === 'document-timeout')
+      vi.spyOn(Date, 'now').mockImplementation(() => 1000 + reads * 2000)
+    if (mode === 'unloaded-image' || mode === 'late-image')
+      vi.spyOn(Date, 'now').mockImplementation(() => 1000 + elapsed)
     let generation = 1
     const navigate = vi.fn(async () => {
       if (mode === 'navigation-cancelled') controller.abort()
@@ -85,10 +132,15 @@ describe('same-Run read-only publication recovery', () => {
           success: true,
           data: { affairs: [{ id: 'affair', articlePublishing: { execution } }] },
         }),
+        recordPlatformReview: review,
+        dispatchArticlePublishingSideEffect: submit,
         recordWeiboPublicationLocation: record,
         recordToutiaoPublicationLocation: record,
       },
       browserManager: {
+        getViewAccountId: () => (mode === 'redirect-owner' && reads ? 'another' : 'account'),
+        getViewWorkspaceKey: () =>
+          mode === 'foreign-workspace' ? '/another-project' : workspaceKey,
         getViewProfileId: () => 'profile',
         isViewVisible: () => true,
         navigate,
@@ -102,28 +154,77 @@ describe('same-Run read-only publication recovery', () => {
       playwrightBridge: { getPageById: () => page },
       awaitRuntimeConvergence: vi.fn(),
       adapter: {
+        selectors: () => ({ bodyReady: 'article .body' }),
+        openPublicationSession: submit,
         findPublicationCandidate,
         readPublicationReview,
         openPublicationResult: vi.fn(),
         probe: async () => {
-          if (mode === 'document-changed') generation++
+          reads++
+          if (mode === 'non-navigation') throw new Error('other')
+          if (mode === 'timeout' || (mode.startsWith('redirect') && reads === 1)) {
+            generation++
+            if (mode === 'redirect-swap') address = 'https://weibo.com/111111/abc123'
+            if (mode === 'redirect-cancel') controller.abort()
+            throw new Error(
+              'page.evaluate: Execution context was destroyed, most likely because of a navigation',
+            )
+          }
+          if ((mode === 'document-changed' && reads === 1) || mode === 'document-timeout')
+            generation++
+          imageLoaded = mode !== 'unloaded-image' && (mode !== 'late-image' || elapsed >= 650)
           return {
             pageKind: 'published-article',
+            publishedArticleId: 'RhAKon2wi',
             platformAccountId: mode === 'wrong-account' ? 'other' : scope.expectedPlatformAccountId,
             publicationBlocker: mode === 'private' ? '仅自己可见' : undefined,
-            editor: { images: [{ src: scope.assets[0].platformUrl }] },
+            editor: {
+              images: [
+                {
+                  src:
+                    mode === 'wrong-image'
+                      ? 'https://wx1.sinaimg.cn/large/imageB.jpg'
+                      : scope.assets[0].platformUrl,
+                  loaded: imageLoaded,
+                },
+              ],
+            },
           }
         },
       },
-      verifyFrozenBody: vi.fn(
-        async (_scope, _page, current) => mode !== 'body-mismatch' && current(),
-      ),
+      verifyFrozenBody: vi.fn(async (_scope, _page, current) => {
+        if (mode === 'document-during-verify' && reads === 1) generation++
+        return imageLoaded && mode !== 'wrong-image' && mode !== 'body-mismatch' && current()
+      }),
     }
     const result = Reflect.get(
       ArticlePublishingBrowserPolicy.prototype,
       'recoverSubmittedPublication',
-    ).call(receiver, task, scope, page, { agentRunId: 'agent', abortSignal: controller.signal })
-    if (['weibo', 'toutiao'].includes(mode)) {
+    ).call(receiver, task, scope, page, {
+      agentRunId: 'agent',
+      abortSignal: controller.signal,
+      workspaceKey,
+      trustedWorkspace: { kind: 'local', rootPath: scope.workspacePath, workspaceKey },
+    })
+    if (mode === 'under-review') {
+      await expect(result).resolves.toBeUndefined()
+      expect(review).toHaveBeenCalledWith(
+        expect.objectContaining({ status: '审核中', draftId: scope.expectedPlatformDraftId }),
+        expect.any(Function),
+      )
+      expect(record).not.toHaveBeenCalled()
+    } else if (
+      [
+        'weibo',
+        'toutiao',
+        'redirect',
+        'document-changed',
+        'document-during-verify',
+        'late-image',
+        'symlink-weibo',
+        'symlink-toutiao',
+      ].includes(mode)
+    ) {
       await expect(result).resolves.toBeUndefined()
       expect(record).toHaveBeenCalledTimes(1)
       expect(record.mock.calls[0]?.[0]).toMatchObject({
@@ -136,6 +237,26 @@ describe('same-Run read-only publication recovery', () => {
       await expect(result).rejects.toThrow()
       expect(record).not.toHaveBeenCalled()
     }
+    expect(submit).not.toHaveBeenCalled()
+    if (['redirect', 'document-changed', 'document-during-verify'].includes(mode)) {
+      expect(visible).toHaveBeenCalledTimes(2)
+      expect(reads).toBe(2)
+    }
+    if (mode === 'timeout' || mode === 'document-timeout') expect(reads).toBe(4)
+    if (mode === 'late-image' || mode === 'unloaded-image') {
+      expect(reads).toBeGreaterThan(1)
+      expect(receiver.verifyFrozenBody).toHaveBeenCalledTimes(1)
+      expect(elapsed).toBeLessThan(8000)
+      if (mode === 'unloaded-image') expect(elapsed).toBeGreaterThanOrEqual(7000)
+      expect(imageLoaded).toBe(mode === 'late-image')
+    }
+    if (mode === 'foreign-workspace') {
+      expect(reads).toBe(0)
+      expect(navigate).not.toHaveBeenCalled()
+    }
+    if (['wrong-image', 'wrong-account', 'body-mismatch'].includes(mode)) expect(reads).toBe(1)
+    if (['non-navigation', 'redirect-swap', 'redirect-cancel', 'redirect-owner'].includes(mode))
+      expect(reads).toBe(1)
     if (
       [
         'cancelled',

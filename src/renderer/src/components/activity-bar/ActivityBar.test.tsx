@@ -995,7 +995,7 @@ describe('ActivityBar', () => {
       try {
         await act(async () => root.render(<ActivityBar />))
         const ids = Object.keys(localProjectEntries).filter(
-          (id) => id !== 'app-development' && id !== 'product-shape',
+          (id) => id !== 'app-development' && id !== 'product-shape' && id !== 'frontend-hosting',
         )
         for (const capabilities of [
           defaultCapabilities(),
@@ -1011,7 +1011,7 @@ describe('ActivityBar', () => {
           )
           expect(new Set(popupIds).size).toBe(popupIds.length)
           for (const [id, name] of Object.entries(localProjectEntries)) {
-            if (id === 'app-development' || id === 'product-shape') {
+            if (id === 'app-development' || id === 'product-shape' || id === 'frontend-hosting') {
               expect(popupButton(name).disabled).toBe(false)
               continue
             }

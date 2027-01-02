@@ -2,7 +2,10 @@
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
-import { localWorkspaceRef } from '@shared/workspace-ref'
+import { loopbackHint, useFrontendRows } from './frontend-rows'
+import { PageDialog } from './PageDialog'
+import * as projectChange from '../remote-session/project-change'
+import { localWorkspaceRef, remoteWorkspaceRef } from '@shared/workspace-ref'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useTabStore } from '../../stores/tab-store'
 import { openHosting } from '../personal-app/hosting-navigation'
@@ -63,8 +66,8 @@ async function show() {
   await act(async () =>
     root.render(
       <>
-        <FrontendSidebar root={ref.path} />
-        <FrontendLanding root={ref.path} tabId={tab.id} />
+        <FrontendSidebar root={ref} />
+        <FrontendLanding root={ref} tabId={tab.id} />
       </>,
     ),
   )
@@ -157,6 +160,96 @@ it.each(['workspace', 'focus'])('drops a late list after changing %s', async (ch
   expect(openLocalFile).not.toHaveBeenCalled()
 })
 
+it.each(['local', 'remote'])(
+  'keeps a %s draft through conflict and refresh until explicit retry',
+  async (kind) => {
+    const target =
+      kind === 'local'
+        ? ref
+        : remoteWorkspaceRef(
+            { endpointId: 'device', workspaceId: 'demo', path: ref.path },
+            'codexhost',
+          )
+    useWorkspaceStore.setState({ activeWorkspaceRef: target, remoteStatus: undefined })
+    const close = vi.fn()
+    const run = vi.spyOn(projectChange, 'runChange').mockResolvedValue(undefined)
+    const dialog = HTMLDialogElement.prototype
+    const previous = { showModal: dialog.showModal, close: dialog.close }
+    Object.assign(dialog, { showModal: vi.fn(), close: vi.fn() })
+    const draft = {
+      mode: 'html' as const,
+      id: 'a',
+      value: 'demo.html',
+      name: '原名',
+      template: false,
+    }
+    const original = { ...list, revision: 'a'.repeat(64) }
+    const latest = { ...list, revision: 'b'.repeat(64) }
+    request
+      .mockResolvedValueOnce(original)
+      .mockResolvedValueOnce(latest)
+      .mockResolvedValueOnce({ error: '清单已变化，请刷新后重试' })
+      .mockResolvedValueOnce({ error: '读取超时' })
+      .mockResolvedValueOnce(latest)
+      .mockResolvedValueOnce(
+        kind === 'local' ? latest : { plan: { scope: 'frontend' }, text: 'test' },
+      )
+      .mockResolvedValue(latest)
+    function Editor({ open = false }) {
+      const model = useFrontendRows(target)
+      return (
+        <>
+          <button onClick={() => void model.pages.refresh()}>列表刷新</button>
+          {open && <PageDialog draft={draft} model={model} close={close} />}
+        </>
+      )
+    }
+    try {
+      await act(async () => root.render(<Editor />))
+      await act(async () => root.render(<Editor open />))
+      const name = () => document.querySelector<HTMLInputElement>('[aria-label="页面名称"]')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+          name(),
+          '我的修改',
+        )
+        name().dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      // A list update during editing must not silently rebase the first save.
+      await act(async () => node.querySelector('button')!.click())
+      const click = (label: string) =>
+        act(async () => {
+          Array.from(document.querySelectorAll<HTMLButtonElement>('dialog button'))
+            .find((b) => b.textContent === label)!
+            .click()
+        })
+      const updates = () =>
+        request.mock.calls.map(([, input]) => input).filter((input) => input.action === 'update')
+      await click('保存登记')
+      expect(document.querySelector('dialog [role=alert]')?.textContent).toContain('清单已变化')
+      expect(updates()[0].revision).toBe(original.revision)
+      await click('刷新清单并保留输入')
+      expect(document.querySelector('dialog [role=alert]')?.textContent).toContain('读取超时')
+      expect(name().value).toBe('我的修改')
+      await click('刷新清单并保留输入')
+      expect(name().value).toBe('我的修改')
+      expect(updates()).toHaveLength(1)
+      expect(close).not.toHaveBeenCalled()
+      expect(run).not.toHaveBeenCalled()
+      await click('保存登记')
+      expect(updates()).toHaveLength(2)
+      expect(updates()[1]).toEqual({ ...updates()[0], revision: latest.revision })
+      expect(updates()[1].entry.name).toBe('我的修改')
+      expect(close).toHaveBeenCalledOnce()
+      expect(run).toHaveBeenCalledTimes(kind === 'remote' ? 1 : 0)
+    } finally {
+      await act(async () => root.render(null))
+      Object.assign(dialog, previous)
+      run.mockRestore()
+    }
+  },
+)
+
 it('scans only inside the picker, never on list refresh or cancel', async () => {
   const paths = Array.from({ length: 240 }, (_, i) => 'demo/' + i + '/index.html')
   request.mockImplementation(async (_, input) =>
@@ -188,4 +281,78 @@ it('scans only inside the picker, never on list refresh or cancel', async () => 
   } finally {
     Object.assign(dialog, previous)
   }
+})
+
+it.each(['codexhost', 'cclink'] as const)(
+  'opens %s pages under the original workspace and drops an earlier activation',
+  async (transport) => {
+    const remote = remoteWorkspaceRef(
+      { endpointId: 'device', workspaceId: 'demo', path: ref.path },
+      transport,
+    )
+    const projectChange = vi.fn(async (_input: { request: { op: string } }) => ({}))
+    const resolveSiteLogin = vi.fn(async () => ({
+      success: true,
+      data: { kind: 'draft', draftId: 'd', browserProfileId: 'p' },
+    }))
+    vi.stubGlobal('cclinkStudio', {
+      projectFrontends: { request },
+      projectChange,
+      webResources: { resolveSiteLogin },
+    })
+    let finish!: () => void
+    request.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ ...list, entries: [{ ...list.entries[0], name: '旧结果' }] })
+        }),
+    )
+    async function activate() {
+      await act(async () => {
+        useWorkspaceStore.setState({
+          activeWorkspaceRef: remote,
+          generation: ++generation,
+          remoteStatus: undefined,
+        })
+        openHosting(remote, 'frontend')
+        root.render(<FrontendSidebar root={remote} />)
+      })
+    }
+    await activate()
+    await act(async () =>
+      useWorkspaceStore.setState({ activeWorkspaceRef: ref, generation: ++generation }),
+    )
+    request.mockResolvedValue({
+      ...list,
+      entries: [...list.entries, { kind: 'url', url: 'http://[::1]:8000/', name: '网站', id: 'b' }],
+    })
+    await activate()
+    await act(async () => finish())
+    expect(node.textContent).not.toContain('旧结果')
+    expect(node.textContent).not.toContain('新建 HTML')
+    expect(node.textContent).toContain('指向本机')
+    expect(request.mock.calls.every(([, input]) => input.action === 'list')).toBe(true)
+    const click = async (name: string) =>
+      act(async () => node.querySelector<HTMLButtonElement>('[aria-label="' + name + '"]')!.click())
+    await click('demo.html')
+    expect(tabs().getActiveTab()).toMatchObject({
+      type: 'remote-file',
+      workspaceRef: remote,
+      filePath: '/demo/demo.html',
+    })
+    await click('网站')
+    expect(tabs().getActiveTab()).toMatchObject({
+      type: 'browser',
+      workspaceRef: remote,
+      hostingEntryId: 'b',
+    })
+    await click('网站')
+    expect(resolveSiteLogin).toHaveBeenCalledTimes(1)
+    expect(openLocalFile).not.toHaveBeenCalled()
+    expect(projectChange.mock.calls.every((args) => args[0].request.op === 'pending')).toBe(true)
+  },
+)
+it.each(['localhost', 'LOCALHOST.', '127.0.0.1', '[::1]'])('marks %s as this machine', (host) => {
+  expect(loopbackHint('http://' + host + ':5173/help')).toContain('本机')
+  expect(loopbackHint('https://example.org/localhost')).toBeUndefined()
 })

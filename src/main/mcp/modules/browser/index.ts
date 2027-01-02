@@ -1088,7 +1088,7 @@ export class BrowserToolModule implements ToolModule {
     }
     let actionLogId: string | null = null
     let activeTask: BrowserTaskRun | null = null
-    let sideEffectCapability: { sideEffectKey: string } | null = null
+    let sideEffectCapability: { sideEffectKey: string; consumeAtDispatch?: true } | null = null
     if (tabId) {
       const task = this.browserTaskRuntime?.assertCanRunAction(tabId)
       if (expectedTask && task?.id !== expectedTask.id)
@@ -1160,12 +1160,14 @@ export class BrowserToolModule implements ToolModule {
             page,
             context,
           )) ?? null
-        await this.articlePublishingBrowserPolicy?.consumeSideEffect(
-          activeTask,
-          sideEffectCapability.sideEffectKey,
-          context,
-        )
-        sideEffectConsumed = true
+        if (!sideEffectCapability.consumeAtDispatch) {
+          await this.articlePublishingBrowserPolicy?.consumeSideEffect(
+            activeTask,
+            sideEffectCapability.sideEffectKey,
+            context,
+          )
+          sideEffectConsumed = true
+        }
       }
       const switching = activeTask && actionType === 'switchTab' && params.tabId !== tabId
       const targetId = String(params.tabId ?? '')
@@ -1206,6 +1208,7 @@ export class BrowserToolModule implements ToolModule {
                   actionType,
                   params,
                 )
+              sideEffectConsumed = true
             }
           : undefined,
         () => {
@@ -1377,7 +1380,7 @@ export class BrowserToolModule implements ToolModule {
     params: Record<string, unknown>,
     page: ReturnType<PlaywrightBridge['getPage']>,
     context?: ToolExecutionContext,
-  ): Promise<{ sideEffectKey: string } | null> {
+  ): Promise<{ sideEffectKey: string; consumeAtDispatch?: true } | null> {
     if (!task.correlation) return null
     const registered = Boolean(task.correlation.accountId)
     const articleFrameFill = this.assertPageActionScope(task, actionType, params, context)
@@ -1416,9 +1419,7 @@ export class BrowserToolModule implements ToolModule {
       if (articleDecision.kind === 'unknown') {
         throw new Error(`${articleDecision.reason}；这是内部适配器或执行状态问题，未转人工`)
       }
-      return articleDecision.kind === 'allow-once'
-        ? { sideEffectKey: articleDecision.sideEffectKey }
-        : null
+      return articleDecision.kind === 'allow-once' ? articleDecision : null
     }
     if (articleFrameFill) {
       throw new Error('正文 iframe 操作没有取得当前文章任务的精确授权')

@@ -46,6 +46,7 @@ export type TrustedDefinition = Definition & {
   project: CapabilityProject
   source: CapabilityWorkspaceSource
   signal: AbortSignal
+  verified?: boolean
   selection?: CapabilitySelection
 }
 interface DesignRunInput {
@@ -106,7 +107,10 @@ export class CustomCapabilityService {
     this.controllers.get(id)?.abort()
     this.controllers.delete(id)
   }
+  private offHome?: () => void
   reset() {
+    this.offHome?.()
+    this.offHome = undefined
     for (const id of this.controllers.keys()) this.cancel(id)
     if (this.remote) this.changes?.forgetCommand(this.remote.project)
     this.unsubscribe?.()
@@ -184,6 +188,56 @@ export class CustomCapabilityService {
   }
   private changed(project: CapabilityProject, id: string) {
     for (const listener of this.listeners) listener(project.ref, id, 'definition')
+  }
+  async isHome(project: CapabilityProject, id: string) {
+    return (await this.store.home(project)) === id
+  }
+  async checkOpenFile(def: TrustedDefinition, path: string, signal: AbortSignal) {
+    def.project.assertCurrent()
+    const source = this.sources.open(def.project.ref)
+    if (source.project.key !== def.project.key) throw new CapabilityError('stale')
+    const scope = source.scope(signal)
+    if (!(await source.access(scope)).online) throw new CapabilityError('unavailable')
+    if (!(await source.stat(path, scope))) throw new CapabilityError('not-found')
+    scope.throwIfAborted()
+    def.project.assertCurrent()
+  }
+  async home(root: Workspace, selection?: { id: string; expectedHash: string } | null) {
+    const source = this.source(root)
+    const id = await this.saveOrReadHome(source, selection)
+    source.project.assertCurrent()
+    this.offHome?.()
+    this.offHome = undefined
+    if (id && source instanceof LocalCapabilitySource) {
+      try {
+        this.offHome = source.watchHome(id, () => this.changed(source.project, id))
+      } catch {
+        // A removed parent directory can still be rechecked on focus.
+      }
+    }
+    return id
+  }
+  private async saveOrReadHome(
+    source: CapabilityWorkspaceSource,
+    selection?: { id: string; expectedHash: string } | null,
+  ) {
+    if (!selection) return this.store.home(source.project, selection)
+    const { id } = selection
+    return this.mutate(source, id, selection, async (p, current, _snapshots, signal) => {
+      parseDefinition(current, id)
+      const { trust } = await this.store.transaction(p.key, id)
+      if (trust?.hash !== current.hash) throw new CapabilityError('denied', '请先信任当前版本')
+      return this.store.home(
+        {
+          key: p.key,
+          assertCurrent: () => {
+            signal.throwIfAborted()
+            p.assertCurrent()
+          },
+        },
+        id,
+      )
+    })
   }
   async list(root: Workspace) {
     const source = this.source(root)
@@ -377,6 +431,14 @@ export class CustomCapabilityService {
   async setSidebar(root: Workspace, id: string, input: Expected & { enabled: boolean }) {
     return this.edit(root, id, input, 'sidebar', { hasSidebar: input.enabled })
   }
+  private async clearRemovedHome(p: CapabilityProject, id: string) {
+    const remaining = await this.store.home(p, null, id)
+    if (remaining === null) {
+      this.offHome?.()
+      this.offHome = undefined
+      for (const listener of this.listeners) listener(p.ref, id, 'removed')
+    }
+  }
   async remove(root: Workspace, id: string, input: Expected) {
     const source = this.writable(root)
     return this.mutate(source, id, input, async (p, current, snapshots) => {
@@ -385,6 +447,7 @@ export class CustomCapabilityService {
       await this.store.transaction(p.key, id, (entry) => {
         clearRecord(entry)
       })
+      await this.clearRemovedHome(p, id)
       this.changed(p, id)
     })
   }
@@ -426,7 +489,14 @@ export class CustomCapabilityService {
         lease.gitVersion === this.gitVersion(project.ref.path)
       if (!livePreview && entry.trust?.hash !== definition.hash) throw new CapabilityError('denied')
       signal.throwIfAborted()
-      return { ...definition, source, signal, project, selection: entry.selection }
+      return {
+        ...definition,
+        source,
+        signal,
+        project,
+        verified: entry.trust?.hash === definition.hash,
+        selection: entry.selection,
+      }
     })
   }
   data(def: TrustedDefinition, current: () => void, signal = def.signal) {
@@ -621,6 +691,8 @@ export class CustomCapabilityService {
           clearRecord(entry)
           delete entry.sessions
         })
+        check()
+        await this.clearRemovedHome(p, id)
         check()
         this.changed(p, id)
         return null

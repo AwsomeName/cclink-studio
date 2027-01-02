@@ -1,0 +1,1107 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>CCLink Studio · 结构设计（在 Bambu Studio 中打开锁定 STEP · 第三版原型）</title>
+<style>
+  :root {
+    --bg-app: #141416;
+    --bg-bar: #18181b;
+    --bg-sidebar: #161619;
+    --bg-canvas: #1c1c1e;
+    --bg-input: #141518;
+    --border: #2a2b30;
+    --border-strong: #383a42;
+    --text: #e2e4e9;
+    --text-muted: #9aa0aa;
+    --text-dim: #737985;
+    --blue: #0678bf;
+    --blue-hover: #0a87d6;
+    --blue-soft: rgba(22, 138, 220, 0.22);
+    --blue-line: #2196f3;
+    --amber: #e5a252;
+    --amber-bg: rgba(229, 162, 82, 0.12);
+    --green: #3fb950;
+    --red: #f14c4c;
+    --red-bg: rgba(241, 76, 76, 0.13);
+    --status-bar: #0c5f99;
+    --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%;
+    background: var(--bg-app);
+    color: var(--text);
+    font-family: var(--font);
+    font-size: 12px;
+    line-height: 1.45;
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button, input, select { font: inherit; color: inherit; }
+
+  .app-shell {
+    display: grid;
+    grid-template-rows: 34px 1fr 24px;
+    height: 100vh;
+    width: 100vw;
+  }
+
+  /* 顶部全局栏（贴合真实截图） */
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 10px;
+    background: var(--bg-bar);
+    border-bottom: 1px solid var(--border);
+    gap: 8px;
+    user-select: none;
+  }
+  .topbar-left, .topbar-right { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .icon-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+    height: 24px; padding: 0 7px; border-radius: 4px;
+    border: 1px solid transparent; background: transparent;
+    color: var(--text-muted); cursor: pointer; font-size: 11.5px;
+  }
+  .icon-btn:hover { background: rgba(255,255,255,0.06); color: var(--text); }
+  .icon-btn.active { background: rgba(6,120,191,0.28); border-color: rgba(33,150,243,0.45); color: #cde8ff; }
+  .icon-btn svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.5; }
+
+  .project-pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    height: 24px; padding: 0 9px; border-radius: 4px;
+    background: #23252a; border: 1px solid var(--border-strong);
+    color: var(--text); font-size: 12px; font-weight: 500;
+  }
+  .global-search {
+    display: flex; align-items: center; justify-content: space-between;
+    width: 240px; max-width: 28vw; height: 23px; padding: 0 8px;
+    border-radius: 4px; background: var(--bg-input); border: 1px solid var(--border);
+    color: var(--text-dim); font-size: 11px;
+  }
+  .global-search kbd {
+    font-family: var(--mono); font-size: 10px;
+    padding: 0 4px; border-radius: 3px; background: #23252a; color: var(--text-muted);
+  }
+  .topbar-chip {
+    display: inline-flex; align-items: center; gap: 4px;
+    height: 23px; padding: 0 7px; border-radius: 4px;
+    color: var(--text-muted); font-size: 11.5px;
+  }
+
+  /* 三栏主体 */
+  .body-grid {
+    display: grid;
+    grid-template-columns: 204px 1fr 272px;
+    min-height: 0;
+    overflow: hidden;
+  }
+  @media (max-width: 1160px) {
+    .body-grid { grid-template-columns: 186px 1fr 236px; }
+  }
+  .body-grid.no-sidebar { grid-template-columns: 0 1fr 272px; }
+  .body-grid.no-agent { grid-template-columns: 204px 1fr 0; }
+  .body-grid.no-sidebar.no-agent { grid-template-columns: 0 1fr 0; }
+
+  /* 左侧栏（结构设计） */
+  .sidebar {
+    display: flex; flex-direction: column; min-height: 0;
+    background: var(--bg-sidebar); border-right: 1px solid var(--border);
+    overflow: hidden;
+  }
+  .sidebar-head {
+    display: flex; align-items: center; justify-content: space-between;
+    height: 36px; padding: 0 10px; border-bottom: 1px solid var(--border); flex: none;
+  }
+  .cap-title { font-size: 12.5px; font-weight: 600; display: flex; align-items: center; gap: 5px; }
+  .pill-all {
+    font-size: 11px; padding: 1px 7px; border-radius: 4px;
+    border: 1px solid rgba(33,150,243,0.45); background: rgba(6,120,191,0.18); color: #90ccf8;
+  }
+  .sidebar-body {
+    flex: 1; overflow-y: auto; padding: 10px 8px;
+    display: flex; flex-direction: column; gap: 14px;
+  }
+  .sb-label {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 11px; color: var(--text-dim); padding: 0 4px; margin-bottom: 4px;
+  }
+  .sb-item {
+    width: 100%; display: flex; align-items: center; justify-content: space-between;
+    padding: 5px 8px; border-radius: 4px; border: 1px solid transparent;
+    background: transparent; color: var(--text-muted); text-align: left; cursor: pointer;
+    font-size: 12px;
+  }
+  .sb-item:hover { background: rgba(255,255,255,0.04); color: var(--text); }
+  .sb-item.active { background: #212731; border-color: #2f3b4d; color: var(--text); }
+  .sb-outline-btn {
+    width: 100%; padding: 6px 8px; border-radius: 4px;
+    border: 1px solid var(--border-strong); background: #1d1e22;
+    color: var(--text-muted); font-size: 11.5px; text-align: center; cursor: default;
+  }
+  .sb-link {
+    display: block; padding: 3px 6px; color: var(--text-muted); font-size: 11.5px;
+  }
+  .sidebar-foot {
+    flex: none; padding: 8px 10px; border-top: 1px solid var(--border);
+    color: var(--text-muted); font-size: 11.5px; display: flex; align-items: center; gap: 6px;
+  }
+
+  /* 中间工作台 */
+  .workbench {
+    display: flex; flex-direction: column; min-width: 0; min-height: 0;
+    background: var(--bg-canvas);
+  }
+  .tab-strip {
+    display: flex; align-items: center; justify-content: space-between;
+    height: 36px; padding: 0 10px; background: var(--bg-bar);
+    border-bottom: 1px solid var(--border); flex: none;
+  }
+  .tab-list { display: flex; align-items: center; gap: 2px; height: 100%; }
+  .tab-item {
+    display: inline-flex; align-items: center; gap: 6px;
+    height: 100%; padding: 0 12px; font-size: 12px; color: var(--text-muted);
+    border-right: 1px solid var(--border); cursor: pointer;
+  }
+  .tab-item.active {
+    background: var(--bg-canvas); color: var(--text);
+    box-shadow: inset 0 2px 0 var(--blue-line);
+  }
+
+  /* 现行 VersionControls 区域（沿用 design-view.css） */
+  .design-versions {
+    flex: none;
+    font-size: 12px;
+    line-height: 1.55;
+    border-bottom: 1px solid var(--border-strong);
+    padding: 8px 12px;
+    background: #191a1d;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .design-versions nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+  }
+  .design-versions button {
+    color: inherit;
+    font: inherit;
+    background: rgba(136, 136, 136, 0.14);
+    border: 0;
+    border-radius: 4px;
+    padding: 4px 8px;
+    cursor: pointer;
+    transition: background 0.12s;
+  }
+  .design-versions button:hover:not(:disabled) { background: var(--blue-soft); }
+  .design-versions button[aria-pressed="true"] {
+    background: var(--blue-soft);
+    color: #dbeeff;
+    box-shadow: inset 0 0 0 1px rgba(33, 150, 243, 0.45);
+  }
+  .design-versions button:disabled { opacity: 0.45; cursor: not-allowed; }
+  .design-versions button.primary {
+    background: var(--blue);
+    color: #ffffff;
+  }
+  .design-versions button.primary:hover:not(:disabled) { background: var(--blue-hover); }
+  .design-versions input {
+    width: 56px;
+    color: inherit;
+    background: var(--bg-input);
+    border: 1px solid rgba(136, 136, 136, 0.35);
+    border-radius: 3px;
+    padding: 3px 5px;
+  }
+  .nav-meta {
+    margin-left: 4px;
+    color: var(--text-muted);
+    font-size: 11.5px;
+  }
+
+  .version-context-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .design-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+  }
+  .bambu-open-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding-top: 2px;
+  }
+  .target-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 8px;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.045);
+    border: 1px solid var(--border-strong);
+    font-size: 11.5px;
+    color: var(--text);
+  }
+  .target-badge .mono {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: #93c8f5;
+  }
+  .target-badge.unlocked .mono { color: var(--amber); }
+  .target-badge.missing .mono { color: #ff8c8c; }
+
+  .open-inline-hint {
+    font-size: 11.5px;
+    color: var(--text-muted);
+  }
+  .design-versions aside.open-feedback {
+    font-size: 11.5px;
+    padding: 5px 9px;
+    border-radius: 3px;
+    border-left: 3px solid var(--amber);
+    background: var(--amber-bg);
+    color: #f3c88c;
+    overflow-wrap: anywhere;
+  }
+  .design-versions aside.open-feedback.info {
+    border-left-color: var(--blue-line);
+    background: rgba(33, 150, 243, 0.12);
+    color: #cbe7ff;
+  }
+  .design-versions aside.open-feedback.error {
+    border-left-color: var(--red);
+    background: var(--red-bg);
+    color: #ffb3b3;
+  }
+
+  /* 二级视图条与 3D 视口 */
+  .sub-bar {
+    display: flex; align-items: center; gap: 14px;
+    height: 30px; padding: 0 12px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-canvas); flex: none;
+  }
+  .sub-tab {
+    height: 100%; background: none; border: 0; border-bottom: 2px solid transparent;
+    color: var(--text-muted); cursor: pointer; font-size: 12px; padding: 0 2px;
+  }
+  .sub-tab.active { color: var(--text); border-bottom-color: var(--blue-line); font-weight: 500; }
+
+  .viewport-meta {
+    display: flex; align-items: center; justify-content: space-between;
+    height: 28px; padding: 0 12px; flex: none;
+    color: var(--text-muted); font-size: 11.5px;
+  }
+  .viewport-wrap {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    background: var(--bg-canvas);
+    overflow: hidden;
+    cursor: grab;
+  }
+  .viewport-wrap:active { cursor: grabbing; }
+  .viewport-wrap canvas { display: block; width: 100%; height: 100%; }
+
+  .viewport-missing-state {
+    position: absolute; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    padding: 20px; pointer-events: auto;
+    background: radial-gradient(circle at center, rgba(241,76,76,0.06), transparent 65%);
+  }
+  .missing-card {
+    max-width: 420px; padding: 15px 17px; border-radius: 6px;
+    background: #1f1b1c; border: 1px solid rgba(241, 76, 76, 0.45);
+    display: flex; flex-direction: column; gap: 7px;
+  }
+  .missing-card h3 { font-size: 13px; color: #ff9c9c; font-weight: 600; }
+  .missing-card p { font-size: 12px; color: var(--text-muted); }
+  .missing-card .mono { font-family: var(--mono); color: var(--text); font-size: 11.5px; }
+
+  .viewport-readonly {
+    position: absolute; inset: 0; padding: 16px; overflow: auto;
+    background: var(--bg-canvas); font-family: var(--mono); font-size: 11.5px;
+    color: var(--text-muted); white-space: pre-wrap;
+  }
+
+  .viewport-corner {
+    position: absolute; left: 12px; bottom: 10px;
+    padding: 4px 8px; border-radius: 4px;
+    background: rgba(20, 20, 22, 0.78); border: 1px solid var(--border);
+    font-size: 11px; color: var(--text-muted); pointer-events: none;
+  }
+
+  /* 右侧对话栏（保持原工作台自然外观） */
+  .agent-panel {
+    display: flex; flex-direction: column; min-height: 0;
+    background: var(--bg-sidebar); border-left: 1px solid var(--border);
+    overflow: hidden;
+  }
+  .agent-head {
+    display: flex; align-items: center; justify-content: space-between;
+    height: 36px; padding: 0 12px; border-bottom: 1px solid var(--border); flex: none;
+  }
+  .agent-title {
+    display: flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 600;
+  }
+  .agent-title::before {
+    content: ""; width: 3px; height: 12px; border-radius: 2px; background: var(--blue-line);
+  }
+  .idle-pill {
+    font-size: 11px; padding: 1px 7px; border-radius: 99px;
+    background: #23252a; color: var(--text-muted);
+  }
+  .agent-body {
+    flex: 1; padding: 12px; display: flex; flex-direction: column; gap: 10px;
+    overflow-y: auto;
+  }
+  .agent-note {
+    padding: 10px; border-radius: 5px;
+    background: #1d1f24; border: 1px solid var(--border);
+    color: var(--text-muted); font-size: 11.5px; line-height: 1.55;
+  }
+  .agent-composer {
+    flex: none; padding: 10px; border-top: 1px solid var(--border);
+  }
+  .composer-box {
+    border: 1px solid var(--border-strong); border-radius: 6px;
+    background: #1b1c20; padding: 8px;
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .composer-placeholder {
+    min-height: 44px; color: var(--text-dim); font-size: 11.5px;
+  }
+  .composer-foot {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 11px; color: var(--text-dim);
+  }
+
+  /* 底部全局状态栏 */
+  .statusbar {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 10px; background: var(--status-bar); color: #e8f5ff;
+    font-size: 11px; user-select: none;
+  }
+  .sb-group { display: flex; align-items: center; gap: 10px; }
+
+  /* 独立演示控件浮条（收紧并留在中央视口右下，绝不遮挡右侧输入区） */
+  .demo-dock {
+    position: fixed;
+    right: 284px;
+    bottom: 30px;
+    z-index: 40;
+    max-width: min(500px, calc(100vw - 500px));
+    background: rgba(24, 20, 14, 0.94);
+    border: 1px solid rgba(229, 162, 82, 0.6);
+    border-radius: 6px;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+    padding: 5px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .demo-dock.agent-hidden {
+    right: 12px;
+    max-width: min(540px, calc(100vw - 24px));
+  }
+  @media (max-width: 1160px) {
+    .demo-dock { right: 246px; max-width: min(460px, calc(100vw - 445px)); }
+  }
+  .demo-dock-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    font-size: 10.5px; color: #f5ca8a;
+  }
+  .demo-dock-buttons {
+    display: flex; flex-wrap: wrap; gap: 4px;
+  }
+  .demo-btn {
+    padding: 2px 7px; border-radius: 4px; font-size: 10.5px; cursor: pointer;
+    border: 1px solid rgba(229, 162, 82, 0.35);
+    background: rgba(255, 255, 255, 0.04); color: #e5d8c5;
+  }
+  .demo-btn:hover { background: rgba(229, 162, 82, 0.16); color: #fff; }
+  .demo-btn.active {
+    background: #c77b24; border-color: #f0ab55; color: #16110a; font-weight: 600;
+  }
+  .demo-dock.collapsed .demo-dock-buttons { display: none; }
+
+  .toast {
+    position: fixed; top: 44px; left: 50%; transform: translateX(-50%);
+    z-index: 50; padding: 6px 12px; border-radius: 5px;
+    background: #23262e; border: 1px solid var(--border-strong);
+    color: var(--text); font-size: 11.5px; opacity: 0; pointer-events: none;
+    transition: opacity 0.16s;
+  }
+  .toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <!-- 顶部全局栏 -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <button class="icon-btn" id="btnToggleSidebar" title="折叠/展开左侧栏">
+        <svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><line x1="5.5" y1="2.5" x2="5.5" y2="13.5"/></svg>
+      </button>
+      <span class="project-pill">结构试件</span>
+    </div>
+    <div class="global-search" aria-hidden="true">
+      <span>全局搜索</span>
+      <kbd>⌘P</kbd>
+    </div>
+    <div class="topbar-right">
+      <span class="topbar-chip">设置</span>
+      <span class="topbar-chip">CCLink 登录 / 注册</span>
+      <button class="icon-btn active" id="btnToggleAgent" title="折叠/展开右侧对话栏">
+        <svg viewBox="0 0 16 16"><path d="M2.5 3.5h11v7.5H6.5L3 13.5v-2.5h-.5z"/></svg>
+        <span>对话</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- 三栏主体 -->
+  <div class="body-grid" id="bodyGrid">
+    <!-- 左侧栏：结构设计 -->
+    <aside class="sidebar">
+      <div class="sidebar-head">
+        <span class="cap-title">结构设计</span>
+        <span class="pill-all">全部</span>
+      </div>
+      <div class="sidebar-body">
+        <div>
+          <div class="sb-label"><span>已有零件 · 产品设计</span><span>1</span></div>
+          <button class="sb-item active" type="button">
+            <span>底座</span>
+            <span id="sidebarVerTag" style="font-size:10.5px;color:var(--text-dim);">V2</span>
+          </button>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:5px;">
+          <div class="sb-label"><span>设计工具</span></div>
+          <div class="sb-outline-btn">从项目文件选择 STEP</div>
+          <div class="sb-outline-btn">使用已有零件目录（高级）</div>
+          <span class="sb-link">◇ 底座.step</span>
+          <span class="sb-link" style="color:var(--text-dim);">新建设计 · 简单造型</span>
+        </div>
+
+        <div>
+          <div class="sb-label"><span>项目会话</span><span>2</span></div>
+          <div class="sb-item active" style="cursor:default;"><span>能力 · 设计 · 底座</span><span style="font-size:10.5px;color:var(--text-dim);">18:27</span></div>
+          <div class="sb-item" style="cursor:default;"><span>新会话</span></div>
+        </div>
+      </div>
+      <div class="sidebar-foot">项目设置</div>
+    </aside>
+
+    <!-- 中央主工作台 -->
+    <main class="workbench" id="workbench"></main>
+
+    <!-- 右侧对话栏（自然外观） -->
+    <aside class="agent-panel">
+      <div class="agent-head">
+        <span class="agent-title">能力 · 设计 · 底座</span>
+        <span class="idle-pill">● 空闲</span>
+      </div>
+      <div class="agent-body">
+        <div class="agent-note">
+          当前已绑定零件目录 产品设计/底座。你可以在这里继续修改底座尺寸、补充结构要求或核对装配位置。
+        </div>
+      </div>
+      <div class="agent-composer">
+        <div class="composer-box">
+          <div class="composer-placeholder">继续提问，或用 @ 引用资源…</div>
+          <div class="composer-foot">
+            <span>本机对话</span>
+            <span>仅展示原型外观</span>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- 底部全局状态栏 -->
+  <footer class="statusbar">
+    <div class="sb-group">
+      <span>后台</span>
+      <span>|</span>
+      <span>结构试件</span>
+    </div>
+    <div class="sb-group">
+      <span>2027/01/02 周六 · 19:40</span>
+    </div>
+    <div class="sb-group">
+      <span>CCLink Studio v0.3.61</span>
+    </div>
+  </footer>
+</div>
+
+<!-- 独立原型演示控件（不遮挡右侧输入区） -->
+<section class="demo-dock" id="demoDock" aria-label="原型状态演示控件">
+  <div class="demo-dock-head">
+    <span><strong>原型模拟（不会拉起软件）</strong> · <span id="demoCurrentName">1. 可打开</span></span>
+    <button class="demo-btn" id="btnDemoToggle" type="button">收起</button>
+  </div>
+  <div class="demo-dock-buttons" id="demoButtons"></div>
+</section>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  const esc = (s) => String(s ?? '')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+  const DEMO_SCENARIOS = [
+    { key: 'ready', label: '1. 可打开' },
+    { key: 'unlocked', label: '2. 版本未锁定（工作副本）' },
+    { key: 'missing_step', label: '3. 没有 STEP 或文件丢失' },
+    { key: 'no_bambu', label: '4. 未安装 Bambu Studio' },
+    { key: 'open_failed', label: '5. 打开失败' },
+  ];
+
+  function createInitialState() {
+    return {
+      sidebarOpen: true,
+      agentOpen: true,
+      demoCollapsed: false,
+      demoKey: 'ready',
+      subTab: '3d', // '3d' | 'step'
+      section: '', // '' | 'trial'
+      part: {
+        title: '底座',
+        dir: '产品设计/底座',
+        working: { file: 'model.step', dim: [60.0, 40.0, 20.0], vol: 45120, revision: 'rev-work-03', adoptedAs: null },
+        versions: [
+          { file: 'V1.step', revision: 'e7a1c024-8f30-42b1-9c12-104a8f11b001', hash: '91bc4f02d8a173e0', dim: [60.0, 40.0, 15.0], vol: 34210, missing: false },
+          { file: 'V2.step', revision: 'b49f71d2-63a1-49e8-8240-98d4c772e002', hash: 'a4f83910e5c261b7', dim: [60.0, 40.0, 18.0], vol: 40680, missing: false },
+        ],
+        trials: [],
+      },
+      // '' 表示工作副本；'V1.step' / 'V2.step' 表示选中的已锁定版本
+      selectedVersion: 'V2.step',
+      wallLimit: '',
+      verifyProof: null,
+      bambuInstalled: true,
+      nextOpenFails: false,
+      openFeedback: null, // { kind: 'info'|'error', targetFile: string, text: string }
+      cam: { yaw: -0.62, pitch: 0.45, zoom: 1.0, dragging: false, lastX: 0, lastY: 0, moved: false },
+      pickedPoint: null,
+    };
+  }
+
+  let state = createInitialState();
+  let toastTimer = null;
+
+  function clearToast() {
+    clearTimeout(toastTimer);
+    toastTimer = null;
+    const el = document.getElementById('toast');
+    if (el) {
+      el.classList.remove('show');
+      el.textContent = '';
+    }
+  }
+
+  function showToast(msg) {
+    const el = document.getElementById('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
+  }
+
+  function currentLockedVersion() {
+    if (!state.selectedVersion) return null;
+    return state.part.versions.find((v) => v.file === state.selectedVersion) || null;
+  }
+
+  function nextVersionFile() {
+    return `V${state.part.versions.length + 1}.step`;
+  }
+
+  function evaluateOpenGate() {
+    const part = state.part;
+    const locked = currentLockedVersion();
+    if (!locked) {
+      const adoptedAs = part.working.adoptedAs;
+      return {
+        canOpen: false,
+        kind: 'unlocked',
+        reason: adoptedAs
+          ? `当前内容已采纳为 ${adoptedAs}。请点选上方「${adoptedAs} · 已锁定」后打开。`
+          : '工作副本还没锁定。请选择已有锁定版本，或先核验几何并采纳。',
+      };
+    }
+    const shortTarget = `${part.title}/${locked.file}`;
+    if (locked.missing) {
+      const intact = part.versions.find((v) => !v.missing);
+      return {
+        canOpen: false,
+        kind: 'missing',
+        reason: `找不到 ${shortTarget} 或文件已变化，无法打开。${intact ? `可切换到 ${intact.file}，` : ''}或恢复文件后重新选择。`,
+      };
+    }
+    if (!state.bambuInstalled) {
+      return {
+        canOpen: false,
+        kind: 'no_bambu',
+        reason: '本机未检测到 Bambu Studio。请安装 Bambu Studio 后重新选中该版本触发复检。',
+      };
+    }
+    return {
+      canOpen: true,
+      kind: 'ready',
+      locked,
+      shortTarget,
+      reason: `将用 Bambu Studio 打开 ${shortTarget}`,
+    };
+  }
+
+  function selectVersion(file) {
+    clearToast();
+    state.section = '';
+    state.selectedVersion = file;
+    state.verifyProof = null;
+    state.pickedPoint = null;
+    state.openFeedback = null;
+    if (file && !state.bambuInstalled) {
+      showToast('已复检：本机仍未检测到 Bambu Studio（本地模拟）');
+    }
+    renderAll();
+  }
+
+  function handleOpenInBambu() {
+    const gate = evaluateOpenGate();
+    if (!gate.canOpen) {
+      showToast(gate.reason);
+      return;
+    }
+    if (state.nextOpenFails) {
+      state.nextOpenFails = false;
+      state.openFeedback = {
+        kind: 'error',
+        targetFile: gate.locked.file,
+        text: `系统拒绝启动 Bambu Studio，未能打开 ${gate.shortTarget}。请检查应用能否正常启动，再点上方按钮重试。也可在文件树右键该文件，选「在 Finder 中显示」后拖入 Bambu Studio。`,
+      };
+      renderAll();
+      return;
+    }
+    state.openFeedback = {
+      kind: 'info',
+      targetFile: gate.locked.file,
+      text: `系统已受理打开 ${gate.shortTarget} 的请求，请在 Bambu Studio 中确认模型。`,
+    };
+    renderAll();
+  }
+
+  function applyDemo(key) {
+    clearToast();
+    const prevCollapsed = state.demoCollapsed;
+    state = createInitialState();
+    state.demoCollapsed = prevCollapsed;
+    state.demoKey = key;
+
+    if (key === 'ready') {
+      state.selectedVersion = 'V2.step';
+    } else if (key === 'unlocked') {
+      state.selectedVersion = '';
+    } else if (key === 'missing_step') {
+      state.selectedVersion = 'V2.step';
+      state.part.versions[1].missing = true;
+    } else if (key === 'no_bambu') {
+      state.selectedVersion = 'V2.step';
+      state.bambuInstalled = false;
+    } else if (key === 'open_failed') {
+      state.selectedVersion = 'V2.step';
+      state.nextOpenFails = false;
+      state.openFeedback = {
+        kind: 'error',
+        targetFile: 'V2.step',
+        text: '系统拒绝启动 Bambu Studio，未能打开 底座/V2.step。请检查应用能否正常启动，再点上方按钮重试。也可在文件树右键该文件，选「在 Finder 中显示」后拖入 Bambu Studio。',
+      };
+    }
+    renderAll();
+  }
+
+  function renderAll() {
+    const grid = document.getElementById('bodyGrid');
+    grid.className = 'body-grid' + (state.sidebarOpen ? '' : ' no-sidebar') + (state.agentOpen ? '' : ' no-agent');
+    document.getElementById('btnToggleAgent').classList.toggle('active', state.agentOpen);
+    document.getElementById('sidebarVerTag').textContent = state.part.versions[state.part.versions.length - 1].file.replace('.step', '');
+
+    renderWorkbench();
+    renderDemoDock();
+  }
+
+  function renderWorkbench() {
+    const wb = document.getElementById('workbench');
+    const part = state.part;
+    const locked = currentLockedVersion();
+    const gate = evaluateOpenGate();
+    const nextFile = nextVersionFile();
+    const showFeedback = state.openFeedback && state.openFeedback.targetFile === state.selectedVersion;
+    const isMissingModel = !!(locked && locked.missing);
+    const activeDim = locked ? locked.dim : part.working.dim;
+    const activeFileLabel = locked ? locked.file : part.working.file;
+    const workingAlreadyAdopted = !!part.working.adoptedAs;
+
+    wb.innerHTML = `
+      <div class="tab-strip">
+        <div class="tab-list">
+          <div class="tab-item active">◎ 设计 · ${esc(part.title)}</div>
+          <div class="tab-item" id="tabStepReadonly">${esc(part.title)}.step</div>
+        </div>
+        <span style="font-size:11px;color:var(--text-dim);">${esc(part.dir)}</span>
+      </div>
+
+      <!-- 现行 VersionControls + 唯一新增「在 Bambu Studio 中打开」按钮 -->
+      <div class="design-versions" id="versionControls">
+        <nav aria-label="零件版本">
+          <button type="button" data-ver="" aria-pressed="${!state.selectedVersion && !state.section}">工作副本</button>
+          ${part.versions.map((v) => `
+            <button type="button" data-ver="${esc(v.file)}" aria-pressed="${state.selectedVersion === v.file && !state.section}" title="已锁定，只读回看。修改工作副本后可采纳为下一版本。">
+              ${esc(v.file)} · 已锁定${v.missing ? '（丢失）' : ''}
+            </button>
+          `).join('')}
+          <button type="button" id="btnTrialSection" aria-pressed="${state.section === 'trial'}">喇叭试装记录</button>
+          ${locked ? `<span class="nav-meta" id="navTrialMeta">${esc(locked.file)} · 未试装</span>` : ''}
+        </nav>
+
+        ${state.section === 'trial' ? `
+          <div style="color:var(--text-muted);font-size:11.5px;">没有试装记录。几何采纳后需单独试装。</div>
+        ` : `
+          <div class="version-context-row">
+            ${locked ? `
+              <small style="color:var(--text-muted);">已采纳版本不可覆盖，返回工作副本修改后可采纳为 ${esc(nextFile)}</small>
+            ` : `
+              <div class="design-actions">
+                <button type="button" id="btnReviseCandidate">修改生成候选 ${esc(nextFile)}</button>
+                <label style="display:inline-flex;align-items:center;gap:4px;color:var(--text-muted);">
+                  选点壁厚下限
+                  <input type="number" id="inputWallLimit" placeholder="可选" min="0" step="0.1" value="${esc(state.wallLimit)}" ${workingAlreadyAdopted ? 'disabled' : ''} />
+                  mm
+                </label>
+                <button type="button" class="primary" id="btnVerifyOrAdopt" ${workingAlreadyAdopted ? 'disabled' : ''}>
+                  ${workingAlreadyAdopted
+                    ? `已采纳为 ${esc(part.working.adoptedAs)}`
+                    : state.verifyProof
+                      ? `采纳为 ${esc(state.verifyProof.file)}`
+                      : '核验几何'}
+                </button>
+                ${state.verifyProof ? `<span style="color:var(--green);font-size:11.5px;">原件哈希一致 · 封闭单件 · ${state.verifyProof.vol} mm³</span>` : ''}
+              </div>
+            `}
+          </div>
+
+          <div class="bambu-open-bar" id="bambuOpenBar">
+            <span class="target-badge ${gate.kind === 'unlocked' ? 'unlocked' : gate.kind === 'missing' ? 'missing' : ''}" id="bambuTargetSummary">
+              <span>${esc(part.title)}</span>
+              <span>·</span>
+              <span class="mono">${esc(activeFileLabel)}</span>
+              <span style="color:var(--text-dim);">${locked ? (locked.missing ? '文件缺失' : '已锁定') : '工作副本 · 未锁定'}</span>
+            </span>
+            <button type="button" class="primary" id="btnOpenBambuStep" ${gate.canOpen ? '' : 'disabled'}>在 Bambu Studio 中打开</button>
+            <span class="open-inline-hint" id="bambuOpenReason">
+              ${gate.canOpen ? (showFeedback ? '' : esc(gate.reason)) : esc(gate.reason)}
+            </span>
+          </div>
+
+          ${showFeedback ? `
+            <aside role="alert" class="open-feedback ${state.openFeedback.kind}" id="bambuOpenFeedback">
+              ${esc(state.openFeedback.text)}
+            </aside>
+          ` : ''}
+        `}
+      </div>
+
+      <!-- 原有 3D / 只读 STEP 二级条 -->
+      <div class="sub-bar">
+        <button type="button" class="sub-tab ${state.subTab === '3d' ? 'active' : ''}" data-subtab="3d">3D</button>
+        <button type="button" class="sub-tab ${state.subTab === 'step' ? 'active' : ''}" data-subtab="step">${esc(part.title)}.step 只读</button>
+      </div>
+
+      <div class="viewport-meta">
+        <span>测量 · 喇叭安装</span>
+        <span>${state.pickedPoint ? `已点选位置 (${state.pickedPoint.join(', ')}) mm` : '单击模型表面可点选位置 · 拖拽旋转'}</span>
+      </div>
+
+      <!-- 3D 视口 -->
+      <div class="viewport-wrap" id="viewportWrap">
+        <canvas id="cadCanvas"></canvas>
+        ${state.subTab === 'step' ? `
+          <div class="viewport-readonly">${isMissingModel
+            ? `无法读取 ${esc(part.dir)}/${esc(locked.file)}：找不到该文件或文件已变化。`
+            : `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('CCLink Studio 只读 STEP 预览（本地模拟）'),'2;1');\nFILE_NAME('${esc(activeFileLabel)}','2027-01-02T19:40:00',('CCLink Studio'),(''),'','','');\nENDSEC;\nDATA;\n/* 零件：${esc(part.title)} · 外廓 ${activeDim.join(' × ')} mm · ${locked ? '已锁定版本' : '工作副本'} */\nENDSEC;\nEND-ISO-10303-21;`}</div>
+        ` : isMissingModel ? `
+          <div class="viewport-missing-state" id="missingModelState">
+            <div class="missing-card">
+              <h3>无法加载 ${esc(locked.file)}</h3>
+              <p>找不到 ${esc(part.title)}/${esc(locked.file)} 或文件已变化，当前无法显示该版本模型。</p>
+              <div class="mono">${esc(part.dir)}/${esc(locked.file)}</div>
+              <p>请点击上方完好的已锁定版本（如 <strong>V1.step · 已锁定</strong>）查看并打开，或恢复文件后重新选择。</p>
+            </div>
+          </div>
+        ` : `
+          <div class="viewport-corner">
+            ${esc(part.title)} · ${esc(activeFileLabel)}（${locked ? '已锁定' : '工作副本'}） · ${activeDim.join(' × ')} mm
+          </div>
+        `}
+      </div>
+    `;
+
+    bindWorkbenchEvents(wb);
+    if (state.subTab === '3d' && !isMissingModel) draw3DModel(activeDim, locked ? locked.file : 'working');
+    else clearCanvas();
+  }
+
+  function bindWorkbenchEvents(wb) {
+    wb.querySelectorAll('[data-ver]').forEach((btn) => {
+      btn.onclick = () => selectVersion(btn.dataset.ver);
+    });
+    const trialBtn = wb.querySelector('#btnTrialSection');
+    if (trialBtn) trialBtn.onclick = () => { state.section = state.section === 'trial' ? '' : 'trial'; renderAll(); };
+
+    wb.querySelectorAll('[data-subtab]').forEach((btn) => {
+      btn.onclick = () => { state.subTab = btn.dataset.subtab; renderAll(); };
+    });
+    const tabStep = wb.querySelector('#tabStepReadonly');
+    if (tabStep) tabStep.onclick = () => { state.subTab = 'step'; renderAll(); };
+
+    const openBtn = wb.querySelector('#btnOpenBambuStep');
+    if (openBtn) openBtn.onclick = handleOpenInBambu;
+
+    const wallInput = wb.querySelector('#inputWallLimit');
+    if (wallInput) wallInput.oninput = (e) => { state.wallLimit = e.target.value; state.verifyProof = null; };
+
+    const reviseBtn = wb.querySelector('#btnReviseCandidate');
+    if (reviseBtn) {
+      reviseBtn.onclick = () => {
+        if (state.part.working.adoptedAs) {
+          state.part.working.dim = [60.0, 40.0, +(state.part.working.dim[2] + 2).toFixed(1)];
+          state.part.working.vol += 4320;
+          state.part.working.adoptedAs = null;
+          state.verifyProof = null;
+          showToast(`已生成新的 ${nextVersionFile()} 候选几何（模拟），可重新核验`);
+          renderAll();
+          return;
+        }
+        showToast(`已把修改 ${nextVersionFile()} 候选提示填入右侧对话（模拟）`);
+      };
+    }
+
+    const verifyBtn = wb.querySelector('#btnVerifyOrAdopt');
+    if (verifyBtn) {
+      verifyBtn.onclick = () => {
+        if (state.part.working.adoptedAs) return;
+        if (!state.verifyProof) {
+          state.verifyProof = { file: nextVersionFile(), vol: state.part.working.vol };
+          showToast(`几何核验通过，可点击「采纳为 ${state.verifyProof.file}」锁定版本`);
+          renderAll();
+          return;
+        }
+        const newFile = state.verifyProof.file;
+        state.part.versions.push({
+          file: newFile,
+          revision: 'c91e4a08-5d12-4099-a103-77bc0000000' + (state.part.versions.length + 1),
+          hash: 'f3c089a1e1b94c7' + state.part.versions.length,
+          dim: [...state.part.working.dim],
+          vol: state.part.working.vol,
+          missing: false,
+        });
+        state.part.working.adoptedAs = newFile;
+        state.verifyProof = null;
+        showToast(`已采纳为 ${newFile}，请点选上方「${newFile} · 已锁定」后打开`);
+        renderAll();
+      };
+    }
+
+    const wrap = wb.querySelector('#viewportWrap');
+    if (wrap) {
+      wrap.onmousedown = (e) => {
+        if (e.target.closest('.viewport-missing-state,.viewport-readonly')) return;
+        state.cam.dragging = true;
+        state.cam.lastX = e.clientX;
+        state.cam.lastY = e.clientY;
+        state.cam.moved = false;
+      };
+      wrap.onmousemove = (e) => {
+        if (!state.cam.dragging) return;
+        const dx = e.clientX - state.cam.lastX;
+        const dy = e.clientY - state.cam.lastY;
+        if (Math.abs(dx) + Math.abs(dy) > 3) state.cam.moved = true;
+        state.cam.yaw += dx * 0.01;
+        state.cam.pitch = Math.max(-1.05, Math.min(1.2, state.cam.pitch + dy * 0.01));
+        state.cam.lastX = e.clientX;
+        state.cam.lastY = e.clientY;
+        const locked = currentLockedVersion();
+        if (state.subTab === '3d' && !(locked && locked.missing)) {
+          draw3DModel(locked ? locked.dim : state.part.working.dim, locked ? locked.file : 'working');
+        }
+      };
+      window.onmouseup = () => { state.cam.dragging = false; };
+      wrap.onclick = (e) => {
+        const locked = currentLockedVersion();
+        if (state.cam.moved || state.subTab !== '3d' || (locked && locked.missing) || e.target.closest('.viewport-missing-state')) return;
+        state.pickedPoint = [+(Math.random() * 44 - 22).toFixed(1), +(Math.random() * 28 - 14).toFixed(1), +(locked ? locked.dim[2] : state.part.working.dim[2]).toFixed(1)];
+        renderAll();
+      };
+      wrap.onwheel = (e) => {
+        const locked = currentLockedVersion();
+        if (state.subTab !== '3d' || (locked && locked.missing)) return;
+        e.preventDefault();
+        state.cam.zoom = Math.max(0.65, Math.min(1.85, state.cam.zoom - e.deltaY * 0.001));
+        draw3DModel(locked ? locked.dim : state.part.working.dim, locked ? locked.file : 'working');
+      };
+    }
+  }
+
+  function renderDemoDock() {
+    const dock = document.getElementById('demoDock');
+    dock.classList.toggle('collapsed', state.demoCollapsed);
+    dock.classList.toggle('agent-hidden', !state.agentOpen);
+    document.getElementById('btnDemoToggle').textContent = state.demoCollapsed ? '展开' : '收起';
+    const cur = DEMO_SCENARIOS.find((d) => d.key === state.demoKey);
+    document.getElementById('demoCurrentName').textContent = cur ? cur.label : '1. 可打开';
+    const box = document.getElementById('demoButtons');
+    box.innerHTML = DEMO_SCENARIOS.map((d) => `
+      <button type="button" class="demo-btn ${state.demoKey === d.key ? 'active' : ''}" data-demo="${d.key}">${esc(d.label)}</button>
+    `).join('');
+    box.querySelectorAll('[data-demo]').forEach((b) => {
+      b.onclick = () => applyDemo(b.dataset.demo);
+    });
+  }
+
+  function clearCanvas() {
+    const canvas = document.getElementById('cadCanvas');
+    if (!canvas) return;
+    const rect = canvas.parentElement.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+    canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#1c1c1e';
+    ctx.fillRect(0, 0, rect.width, rect.height);
+  }
+
+  function project3D(x, y, z, W, H, scale) {
+    const cy = Math.cos(state.cam.yaw), sy = Math.sin(state.cam.yaw);
+    const cp = Math.cos(state.cam.pitch), sp = Math.sin(state.cam.pitch);
+    const rx = x * cy - y * sy;
+    const ry = x * sy + y * cy;
+    const py = ry * cp - z * sp;
+    const pz = ry * sp + z * cp;
+    const persp = 460 / (460 + py * 0.58);
+    return { x: W / 2 + rx * scale * persp, y: H / 2 - pz * scale * persp + 6, depth: py };
+  }
+
+  function draw3DModel(dim, tag) {
+    const canvas = document.getElementById('cadCanvas');
+    if (!canvas) return;
+    const rect = canvas.parentElement.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+    canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const W = rect.width, H = rect.height;
+    ctx.fillStyle = '#1c1c1e';
+    ctx.fillRect(0, 0, W, H);
+
+    const maxSpan = Math.max(...dim, 60);
+    const scale = Math.min(W, H) * (0.48 / maxSpan) * state.cam.zoom;
+    const hx = dim[0] / 2, hy = dim[1] / 2, hz = dim[2] / 2;
+    const pt = (x, y, z) => project3D(x, y, z, W, H, scale);
+
+    const isWorking = tag === 'working';
+    const faces = [
+      { verts: [[-hx,-hy,-hz],[hx,-hy,-hz],[hx,hy,-hz],[-hx,hy,-hz]], fill: isWorking ? '#6ea6cc' : '#6caee0' },
+      { verts: [[-hx,-hy,hz],[hx,-hy,hz],[hx,hy,hz],[-hx,hy,hz]], fill: isWorking ? '#8dc7ec' : '#8fd2f8', top: true },
+      { verts: [[-hx,-hy,-hz],[hx,-hy,-hz],[hx,-hy,hz],[-hx,-hy,hz]], fill: isWorking ? '#7ab7e0' : '#7ac2ef' },
+      { verts: [[-hx,hy,-hz],[hx,hy,-hz],[hx,hy,hz],[-hx,hy,hz]], fill: isWorking ? '#6ca8d2' : '#6cb4e4' },
+      { verts: [[-hx,-hy,-hz],[-hx,hy,-hz],[-hx,hy,hz],[-hx,-hy,hz]], fill: isWorking ? '#74b2dc' : '#74bce9' },
+      { verts: [[hx,-hy,-hz],[hx,hy,-hz],[hx,hy,hz],[hx,-hy,hz]], fill: isWorking ? '#82c0e8' : '#84caf4' },
+    ];
+
+    const projected = faces.map((f) => {
+      const pts = f.verts.map(([x, y, z]) => pt(x, y, z));
+      return { ...f, pts, depth: pts.reduce((a, p) => a + p.depth, 0) / pts.length };
+    });
+    projected.sort((a, b) => b.depth - a.depth);
+
+    for (const f of projected) {
+      ctx.beginPath();
+      f.pts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+      ctx.closePath();
+      ctx.fillStyle = f.fill;
+      ctx.fill();
+      ctx.strokeStyle = '#142636';
+      ctx.lineWidth = 1.05;
+      ctx.stroke();
+
+      if (f.top) {
+        const holes = [[-hx + 8, -hy + 7], [hx - 8, -hy + 7], [-hx + 8, hy - 7], [hx - 8, hy - 7]];
+        for (const [cx, cy] of holes) {
+          const outer = [], inner = [];
+          for (let i = 0; i < 20; i++) {
+            const a = (i / 20) * Math.PI * 2;
+            outer.push(pt(cx + Math.cos(a) * 2.5, cy + Math.sin(a) * 2.5, hz + 0.03));
+            inner.push(pt(cx + Math.cos(a) * 2.2, cy + Math.sin(a) * 2.2, hz - 1.5));
+          }
+          ctx.save();
+          ctx.beginPath();
+          outer.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+          ctx.closePath();
+          ctx.fillStyle = '#5fa4d0';
+          ctx.fill();
+          ctx.clip();
+          ctx.beginPath();
+          inner.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+          ctx.closePath();
+          ctx.fillStyle = '#336185';
+          ctx.fill();
+          ctx.restore();
+          ctx.beginPath();
+          outer.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+          ctx.closePath();
+          ctx.strokeStyle = '#142636';
+          ctx.lineWidth = 0.95;
+          ctx.stroke();
+        }
+      }
+    }
+  }
+
+  document.getElementById('btnToggleSidebar').onclick = () => { state.sidebarOpen = !state.sidebarOpen; renderAll(); };
+  document.getElementById('btnToggleAgent').onclick = () => { state.agentOpen = !state.agentOpen; renderAll(); };
+  document.getElementById('btnDemoToggle').onclick = () => { state.demoCollapsed = !state.demoCollapsed; renderDemoDock(); };
+  window.addEventListener('resize', () => {
+    const locked = currentLockedVersion();
+    if (state.subTab === '3d' && !(locked && locked.missing)) {
+      draw3DModel(locked ? locked.dim : state.part.working.dim, locked ? locked.file : 'working');
+    }
+  });
+
+  renderAll();
+})();
+</script>
+</body>
+</html>

@@ -155,7 +155,7 @@ it('keeps disabled search hits inert through layout migration, dragging and rese
   await act(async () => root.render(<ActivityBar />))
   all()
   const input = document.querySelector<HTMLInputElement>('.cap-directory input')!
-  for (const id of capabilities.visible) {
+  for (const id of capabilities.visible.filter((id) => id !== 'frontend-hosting')) {
     const row = tile(id).closest<HTMLElement>('.cap-row')!
     expect(row.draggable).toBe(false)
     expect(row.querySelector('.cap-grip, .cap-move')).toBeNull()
@@ -187,7 +187,8 @@ it('keeps disabled search hits inert through layout migration, dragging and rese
   act(() => document.querySelector<HTMLButtonElement>('.cap-reset')!.click())
   expect(write).toHaveBeenCalledExactlyOnceWith(defaultCapabilities())
   expect(useUIStore.getState().capabilities).toEqual(defaultCapabilities())
-  for (const id of capabilities.visible) expect(tile(id).dataset.pinned).toBe('false')
+  for (const id of capabilities.visible)
+    expect(tile(id).dataset.pinned).toBe(String(id === 'frontend-hosting'))
   expect(useUIStore.getState().activePanel).toBe('files')
   expect(useTabStore.getState().tabs).toBe(tabs)
 })

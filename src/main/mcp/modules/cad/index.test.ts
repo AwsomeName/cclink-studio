@@ -48,6 +48,7 @@ describe('CadToolModule', () => {
     const { module } = createModule()
 
     expect(module.tools.map((tool) => tool.name)).toEqual([
+      'cad_open_in_bambu_studio',
       'cad_get_backend_status',
       'cad_get_model_support',
       'cad_inspect_model',

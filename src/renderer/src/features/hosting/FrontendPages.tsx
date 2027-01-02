@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useState, useRef, useId } from 'react'
+import { useChangeView } from '../remote-session/project-change'
+import { sameWorkspaceIdentity, workspaceRefKey, type ProjectRef } from '@shared/workspace-ref'
 import { useTabStore } from '../../stores/tab-store'
 import { IconRefresh, IconFile, IconGlobe } from '../../components/common/Icons'
 import { openLocalFile } from '../local-browse/open-local-path'
@@ -11,10 +13,15 @@ import { PageActions, PageDialog } from './PageDialog'
 import type { PageDraft } from './PageForm'
 import { useFrontendRows } from './frontend-rows'
 
-export function FrontendPages({ root }: { root: string }) {
+export function FrontendPages({ root }: { root: ProjectRef }) {
   const model = useFrontendRows(root)
   const { pages, rows, describe, launch } = model
   const { data, current, generation, busy, error } = pages
+  const remote = root.kind === 'remote'
+  const { view, resume, end, reveal } = useChangeView(remote ? root : undefined, 'frontend', () =>
+    pages.refresh(true),
+  )
+  const writable = data && !data.writeReason && !busy && !view?.marker && !view?.busy
   const tabs = useTabStore((s) => s.tabs)
   const active = useTabStore((s) => s.activeTabId)
   const [form, edit] = useState<PageDraft>()
@@ -38,8 +45,8 @@ export function FrontendPages({ root }: { root: string }) {
       if (
         t.type !== 'browser' ||
         !t.hostingEntryId ||
-        t.workspaceRef?.kind !== 'local' ||
-        t.workspaceRef.path !== root
+        !t.workspaceRef ||
+        !sameWorkspaceIdentity(t.workspaceRef, root)
       )
         continue
       const url = targets.get(t.hostingEntryId)
@@ -56,14 +63,16 @@ export function FrontendPages({ root }: { root: string }) {
       const { id } = entry
       const actions: FrontendActions = {}
       if (entry.kind === 'html') {
-        if (!id) actions.save = () => pin(entry.path)
-        const path = root + '/' + entry.path
-        actions.source = () =>
-          openLocalFile(path, { workspaceOnly: true, restoreHtmlView: 'editor', current })
-        actions.reveal = () =>
-          window.cclinkStudio.fs.revealPath({ workspacePath: root, targetPath: path })
+        if (!id && writable) actions.save = () => pin(entry.path)
+        if (!remote) {
+          const path = root.path + '/' + entry.path
+          actions.source = () =>
+            openLocalFile(path, { workspaceOnly: true, restoreHtmlView: 'editor', current })
+          actions.reveal = () =>
+            window.cclinkStudio.fs.revealPath({ workspacePath: root.path, targetPath: path })
+        }
       }
-      if (id && data) {
+      if (id && writable) {
         actions[entry.kind === 'url' ? 'edit' : 'rename'] = () =>
           edit({
             mode: entry.kind,
@@ -83,7 +92,7 @@ export function FrontendPages({ root }: { root: string }) {
     <>
       <header className="hosting-heading">
         <strong>前端页面</strong>
-        <span>{data?.entries.length ?? 0}</span>
+        <span>{data?.entries.length ?? '—'}</span>
         <button
           title="刷新列表"
           aria-label="刷新列表"
@@ -93,7 +102,7 @@ export function FrontendPages({ root }: { root: string }) {
           <IconRefresh size={14} />
         </button>
         <div className="frontend-add" ref={anchor}>
-          <button disabled={!data || busy} popoverTarget={menu}>
+          <button disabled={!writable} popoverTarget={menu}>
             ＋ 添加
           </button>
           <div
@@ -102,24 +111,52 @@ export function FrontendPages({ root }: { root: string }) {
             className="hosting-add"
             onClick={(e) => e.currentTarget.hidePopover()}
           >
-            <PageActions edit={edit} />
+            <PageActions remote={remote} edit={edit} />
           </div>
         </div>
       </header>
+      {remote && (
+        <small>
+          {data?.writeReason || '从文件树打开 HTML 后固定，或添加相对路径。修改由远端会话执行。'}
+        </small>
+      )}
+      {view && (
+        <div role="status">
+          <p>{view.message}</p>
+          {reveal && <button onClick={reveal}>查看远端会话</button>}
+          {view.marker && !view.busy && (
+            <>
+              <small>清单可能已变化，请刷新并核对原会话。不会自动重发。</small>
+              <button onClick={() => void resume()}>重新核对</button>
+              <button onClick={() => void end().then(() => pages.refresh())}>
+                结束核对并刷新（不撤销远端操作）
+              </button>
+            </>
+          )}
+        </div>
+      )}
       {form ? (
         <PageDialog draft={form} model={model} close={close} />
       ) : (
         error && <p role="alert">{error}</p>
       )}
       {rows.map((entry) => {
-        const { key, name, detail, suffix, selected, missing } = describe(entry)
+        const { key, name, detail, suffix, selected, missing, hint } = describe(entry)
         const Icon = entry.kind === 'html' ? IconFile : IconGlobe
         return (
-          <PageRow key={key} root={root} generation={generation} row={key} name={name}>
+          <PageRow
+            key={key}
+            menu={!remote || !!writable}
+            root={workspaceRefKey(root)!}
+            generation={generation}
+            row={key}
+            name={name}
+          >
             <button
               className="hosting-item"
               data-kind={entry.kind}
               aria-label={name}
+              aria-description={hint}
               aria-pressed={selected}
               disabled={missing}
               title={missing ? detail + ' · 文件不存在或不可用' : detail}
@@ -132,7 +169,7 @@ export function FrontendPages({ root }: { root: string }) {
             {entry.kind === 'html' && !entry.id && (
               <button
                 className="frontend-pin"
-                disabled={!data || busy}
+                disabled={!writable}
                 aria-label={'固定 ' + name}
                 onClick={() => void pin(entry.path)}
               >

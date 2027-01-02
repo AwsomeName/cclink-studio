@@ -3,7 +3,7 @@ import type { CapabilityAction } from './custom-capability-contract'
 import type { CapabilityDetailDto } from './custom-capability'
 import { defineIpcCall } from './contract'
 
-export type ChangeScope = 'promotion' | 'home' | 'capability'
+export type ChangeScope = 'promotion' | 'home' | 'frontend' | 'capability'
 export type ChangeFile = {
   path: string
   original: string | null
@@ -13,7 +13,7 @@ export type ChangeFile = {
 }
 export type ChangePlan =
   | { scope: 'capability'; action: CapabilityAction }
-  | { scope: 'home' | 'promotion'; marker: string; files: ChangeFile[] }
+  | { scope: 'home' | 'frontend' | 'promotion'; marker: string; files: ChangeFile[] }
 export type ChangeRequest =
   | { op: 'prepare'; plan: ChangePlan }
   | { op: 'migrate'; key: string; raw: string }

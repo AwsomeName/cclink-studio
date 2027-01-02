@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import type { FrontendInput, FrontendList } from '@shared/ipc/project-frontends'
+import type { FrontendInput } from '@shared/ipc/project-frontends'
 import { useFsStore } from '../../stores/fs-store'
-import type { useFrontendRows } from './frontend-rows'
+import { loopbackHint, type useFrontendRows } from './frontend-rows'
 export type PageDraft = {
   mode: 'create' | 'html' | 'url'
   name: string
@@ -17,20 +17,26 @@ export const blankDraft = (mode: PageDraft['mode']): PageDraft => ({
 })
 export function PageForm({
   initial,
-  data,
   model,
   close,
 }: {
   initial: PageDraft
-  data: FrontendList
   model: ReturnType<typeof useFrontendRows>
   close: () => void
 }) {
   const [form, edit] = useState(initial)
-  const { busy } = model.pages
+  const remote = model.root.kind === 'remote'
+  const { busy, data, error } = model.pages
+  // Background list changes must not silently advance the draft's base revision.
+  const [revision, setRevision] = useState(data?.revision)
+  async function refresh() {
+    const latest = await model.pages.refresh()
+    if (latest) setRevision(latest.revision)
+  }
+  const canSave = !busy && data && !data.writeReason && revision !== undefined
   async function request(input: Exclude<FrontendInput, { action: 'scan' }>) {
-    const result = await model.pages.request(input)
-    if (!result) return
+    const result = await model.pages.request(input, close)
+    if (!result || remote) return
     close()
     if (input.action === 'create' || input.action === 'register') {
       if (input.action === 'create') void useFsStore.getState().refreshWorkspace()
@@ -41,7 +47,7 @@ export function PageForm({
     <form
       onSubmit={(e) => {
         e.preventDefault()
-        const revision = data.revision
+        if (!canSave) return
         if (form.mode === 'create')
           return void request({
             action: 'create',
@@ -91,10 +97,19 @@ export function PageForm({
         />
       )}
       {form.mode === 'url' && <p>完整地址将写入项目清单，请勿包含令牌。</p>}
+      {remote && (
+        <p>保存时将通过远端会话修改清单。{form.mode === 'url' && loopbackHint(form.value)}</p>
+      )}
+      {data?.writeReason && <p>{data.writeReason}</p>}
       <div className="hosting-actions">
-        <button disabled={busy} type="submit">
+        <button disabled={!canSave} type="submit">
           {form.mode === 'create' ? '创建并预览' : '保存登记'}
         </button>
+        {(error || !data || data.writeReason || revision === undefined) && (
+          <button type="button" disabled={busy} onClick={() => void refresh()}>
+            刷新清单并保留输入
+          </button>
+        )}
         <button type="button" onClick={() => close()}>
           取消
         </button>

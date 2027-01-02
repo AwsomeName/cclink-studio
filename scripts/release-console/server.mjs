@@ -1,8 +1,9 @@
-import { rmSync } from 'node:fs'
-import { isAlive, saveRecord, readRecord } from '../release/coordination.mjs'
+import { activeRun, beginRun, claim, closed } from './runs.mjs'
+import { writeStatus, statusView } from './status.mjs'
+import { saveRecord } from '../release/coordination.mjs'
 import { createServer } from 'node:http'
 import { randomUUID } from 'node:crypto'
-import { appendFile, link, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, readFile, rename } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
@@ -39,30 +40,11 @@ async function optionalFile(path) {
   }
 }
 
-// SQLite supplies a kernel-backed mutex only during the check/replace of the
-// PID record. A crash cannot leave the takeover mutex itself permanently held.
-function claim(dir, DatabaseSync) {
-  const file = join(dir, 'instance.json')
-  const guard = new DatabaseSync(join(dir, 'instance.sqlite'))
-  try {
-    guard.exec('PRAGMA busy_timeout=1000; BEGIN IMMEDIATE')
-    const owner = readRecord(file)
-    if (owner && (!Number.isSafeInteger(owner.pid) || owner.pid <= 0))
-      throw Error('实例记录损坏，不能接管')
-    if (owner && isAlive(owner.pid)) throw Error('发版控制台实例已运行，PID ' + owner.pid)
-    saveRecord(file, { pid: process.pid, startedAt: new Date() }, { exclusive: !owner })
-  } finally {
-    guard.close()
-  }
-  return () => rmSync(file, { force: true })
-}
-
 export async function controller(options) {
   const { root, test } = options
   const dir = options.dir ?? join(root, '.cache', test ? 'release-console-test' : 'release-console')
   await mkdir(dir, { recursive: true, mode: 0o700 })
-  const { DatabaseSync } = await import('node:sqlite')
-  const release = claim(dir, DatabaseSync)
+  const release = claim(dir)
   try {
     const control = await openController({ ...options, dir })
     const active = new Set()
@@ -98,7 +80,6 @@ export async function controller(options) {
   }
 }
 
-const closed = (r) => !!(r?.finished || r?.stopped || r?.testComplete)
 async function openController({
   root,
   test = false,
@@ -112,7 +93,8 @@ async function openController({
 }) {
   const active = join(dir, 'active.json'),
     log = join(dir, 'feed.jsonl')
-  let run = JSON.parse((await optionalFile(active)) || 'null')
+  let run = activeRun(dir)
+  if (run?.studio) run = null
   if (
     run &&
     ((test && run.task !== testTask(run.runId)) ||
@@ -163,17 +145,6 @@ async function openController({
     })
     return logging
   }
-  async function save(value, exclusive = false) {
-    const tmp = join(dir, randomUUID() + '.tmp')
-    await writeFile(tmp, JSON.stringify(value), { flag: 'wx', mode: 0o600 })
-    try {
-      if (exclusive) await link(tmp, active)
-      else await rename(tmp, active)
-    } finally {
-      await rm(tmp, { force: true })
-    }
-  }
-
   let git = emptyGit,
     cloud = emptyCloud,
     session = {},
@@ -184,7 +155,9 @@ async function openController({
   const flights = new Map()
   const issues = () => Object.entries(errors).map(([k, v]) => k + ' · ' + v)
   function snapshot() {
-    const view = project(run, git, cloud, session, issues())
+    const owner = activeRun(dir)
+    const studio = owner?.studio && !closed(owner)
+    const view = project(studio ? null : run, git, cloud, session, issues())
     const pending = view.pending.map((q) => ({
       ...q,
       items: q.items.map((item) => ({
@@ -193,10 +166,15 @@ async function openController({
         options: item.options.map(redact),
       })),
     }))
-    const reasons = issues().length ? issues() : blockers(git, cloud, session, git.next)
-    const available = (!run || closed(run)) && !busy
+    const reasons = studio
+      ? ['Studio 发版任务进行中']
+      : issues().length
+        ? issues()
+        : blockers(git, cloud, session, git.next)
+    const available = !studio && (!run || closed(run)) && !busy
     return {
       ...view,
+      ...(studio ? { label: '不能发版 · Studio 发版任务进行中' } : {}),
       pending,
       test,
       available,
@@ -207,14 +185,14 @@ async function openController({
       branch: git.branch,
       head: git.head,
       dirty: git.dirty,
-      ahead: cloud.ahead,
+      ahead: cloud.contents?.length,
       release: run?.finished?.release ?? (run && !test ? cloud.release : cloud.latest),
       latest: cloud.latest,
-      runId: run?.runId,
-      threadId: run?.threadId,
-      target: run?.version,
-      feed: feed.slice(-300),
-      commands: session.commands || [],
+      runId: studio ? undefined : run?.runId,
+      threadId: studio ? undefined : run?.threadId,
+      target: studio ? undefined : run?.version,
+      feed: studio ? [] : feed.slice(-300),
+      commands: studio ? [] : session.commands || [],
     }
   }
   async function observe(r, preflight) {
@@ -263,7 +241,7 @@ async function openController({
     const owner = run
     const task = writes.then(async () => {
       if (!owner || owner !== run || closed(owner)) return
-      await save({ ...owner, ...changes })
+      saveRecord(active, { ...owner, ...changes })
       Object.assign(owner, changes)
     })
     writes = task.catch(() => {})
@@ -438,7 +416,8 @@ async function openController({
     await all()
   }
   async function launch({ version: input, note = '' }) {
-    if (run && !closed(run)) throw conflict('已有未完结运行')
+    const existing = activeRun(dir)
+    if (existing && !closed(existing)) throw conflict('已有未完结运行')
     if (typeof note !== 'string' || note.length > 3000 || typeof (input ?? '') !== 'string')
       throw Error('版本或附言无效')
     const version = await preflight(input)
@@ -455,40 +434,30 @@ async function openController({
             .replaceAll('{{version}}', version)
             .replaceAll('{{runId}}', runId)
             .replace('{{note}}', () => JSON.stringify(note))
-      const next = {
+      if (run) {
+        await writes
+        await flushFeed()
+        if (errors.log) throw conflict(errors.log)
+      }
+      run = beginRun(dir, git, cloud, version, {
         runId,
         requestId: randomUUID(),
         test,
         task,
-        version,
         title: taskTitle({ test, version }) + ' · ' + runId.slice(0, 8),
         note,
-        started: Date.now(),
-        local: git.head,
-        tree: git.tree,
-        remote: cloud.remote,
-        failed: [],
-        synced: false,
-      }
-      if (run) {
-        await writes
-        if (!closed(run)) throw conflict('上次运行状态已变化')
-        await archive()
-      }
-      try {
-        await save(next, true)
-      } catch (error) {
-        if (error.code !== 'EEXIST') throw error
-        const owner = JSON.parse(await readFile(active, 'utf8'))
-        throw Object.assign(conflict('已有未完结运行'), {
-          threadId: owner.threadId,
-          runId: owner.runId,
-        })
-      }
-      run = next
+      })
       feed = []
       seen.clear()
       session = {}
+      if (!test) {
+        try {
+          writeStatus(root, statusView(git, cloud, {}, run))
+        } catch {
+          // The shared run record still prevents a launch from a stale page.
+          await add('status', '提示', '未能更新 Studio 发版状态，请核对输出目录。')
+        }
+      }
     } finally {
       switching = false
     }
@@ -638,7 +607,15 @@ async function payload(req) {
 export async function httpServer(options) {
   const clients = new Set()
   const token = randomUUID()
-  const html = await readFile(join(here, 'index.html'), 'utf8')
+  const panel = join(here, '../../.cclink-studio/capabilities/release')
+  const [template, css, js] = await Promise.all(
+    [join(here, 'index.html'), join(panel, 'panel.css'), join(panel, 'panel.js')].map((path) =>
+      readFile(path, 'utf8'),
+    ),
+  )
+  const html = template
+    .replace('/* shared-panel */', () => css)
+    .replace('// shared-panel', () => js)
   let previous = {}
   function send(res, type, data) {
     if (res.writableLength > 2 * 1024 * 1024) return res.destroy()

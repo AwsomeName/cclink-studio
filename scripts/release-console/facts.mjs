@@ -8,7 +8,7 @@ import {
   isVersionOnlyPackageChange,
   resolveRemoteTagCommit,
 } from '../oss-release.mjs'
-import { command } from './host.mjs'
+import { command, redact } from './host.mjs'
 import { candidates } from './state.mjs'
 
 const repo = 'AwsomeName/cclink-studio'
@@ -21,9 +21,15 @@ async function collect(requests) {
   return rows.map((row) => row.value)
 }
 const oid = /^[a-f0-9]{40}$/
-export async function assertRoot(root) {
+export async function assertRoot(root, inspect = false) {
   const first = (await git(root, 'worktree', 'list', '--porcelain', '-z')).split('\0')[0].slice(9)
-  if ((await realpath(root)) !== (await realpath(first))) throw Error('只允许在主工作树根目录启动')
+  if (
+    inspect &&
+    (await realpath(root)) !== (await realpath(await git(root, 'rev-parse', '--show-toplevel')))
+  )
+    throw Error('请在工作树根目录刷新')
+  if (!inspect && (await realpath(root)) !== (await realpath(first)))
+    throw Error('只允许在主工作树根目录启动')
   for (const flags of [[], ['--push']]) {
     const url = await git(root, 'remote', 'get-url', ...flags, '--all', 'origin')
     if (
@@ -86,13 +92,16 @@ export async function locks(common, tmp = '/private/tmp') {
   return result
 }
 
-export async function localFacts(root, run) {
+export async function localFacts(root, run, inspect = false) {
   const at = Date.now()
-  const common = await assertRoot(root)
+  const common = await assertRoot(root, inspect)
+  const gitDir = inspect ? resolve(root, await git(root, 'rev-parse', '--git-dir')) : common
+  const primary = common === gitDir
+  const ref = inspect ? 'HEAD' : 'main'
   const [branch, history, first, dirty, tags, pkg, operations, held] = await collect([
     git(root, 'branch', '--show-current'),
-    git(root, 'rev-list', 'main'),
-    git(root, 'log', '--first-parent', '--format=%H %T', 'main'),
+    git(root, 'rev-list', ref),
+    git(root, 'log', '--first-parent', '--format=%H %T', ref),
     git(root, 'status', '--porcelain=v1', '-z', '--no-renames'),
     git(root, 'tag', '--list', 'v*'),
     readFile(join(root, 'package.json'), 'utf8'),
@@ -107,7 +116,7 @@ export async function localFacts(root, run) {
         'BISECT_LOG',
       ].map((name) =>
         optional(
-          access(join(common, name)).then(() => name),
+          access(join(gitDir, name)).then(() => name),
           null,
         ),
       ),
@@ -138,6 +147,7 @@ export async function localFacts(root, run) {
   }
   return {
     at,
+    primary,
     branch: branch || 'detached',
     head,
     tree,
@@ -149,6 +159,7 @@ export async function localFacts(root, run) {
     commits,
     fastForwardTree,
     trees: new Set(rows.map(([, hash]) => hash)),
+    firstParents: rows,
     tags: new Set(tags.split('\n')),
   }
 }
@@ -210,6 +221,11 @@ export async function remoteChain(api, run, remote, tagSha) {
     sha: c.sha,
     tree: c.commit.tree.sha,
     parent: c.parents[0]?.sha,
+    ...(run.studio &&
+      c.commit.message && {
+        title: displayText(c.commit.message.split('\n')[0]),
+        time: Date.parse(c.commit.committer.date),
+      }),
   }))
   // Follow only main's first-parent chain, never an unrelated side branch.
   const bySha = new Map(chain.map((row) => [row.sha, row]))
@@ -321,9 +337,8 @@ export async function workflowEvidence(api, runs, release, tag, tagSha, started)
   return {}
 }
 
-export async function cloudFacts(root, run) {
-  const at = Date.now()
-  const api = async (path, type) => {
+function github(root) {
+  return async (path, type) => {
     const flags =
       type === 'asset'
         ? ['-H', 'Accept: application/octet-stream']
@@ -333,10 +348,21 @@ export async function cloudFacts(root, run) {
     const data = await command(root, 'gh', ['api', 'repos/' + repo + '/' + path, ...flags])
     return type === 'log' ? data : JSON.parse(data)
   }
-  const [refs, runs, releases] = await collect([
+}
+
+export async function publicRelease(root) {
+  const latest = releaseInfo(await github(root)('releases/latest'))
+  if (!latest?.public || !/^v\d+\.\d+\.\d+$/.test(latest.tag)) throw Error('未核实上次公开版本')
+  return latest
+}
+
+export async function cloudFacts(root, run, head = 'main') {
+  const at = Date.now()
+  const api = github(root)
+  const [refs, runs, latest] = await collect([
     git(root, 'ls-remote', 'origin', 'refs/heads/main', 'refs/tags/v*'),
     api('actions/workflows/release-oss.yml/runs?per_page=100'),
-    api('releases?per_page=30'),
+    publicRelease(root),
   ])
   const remote = refs
     .split('\n')
@@ -346,7 +372,7 @@ export async function cloudFacts(root, run) {
   const tags = new Set([...refs.matchAll(/refs\/tags\/(v[\d.]+)$/gm)].map((m) => m[1]))
   const tag = run && 'v' + run.version
   const tagSha = tag && tags.has(tag) ? resolveRemoteTagCommit(refs, tag) : null
-  const release = releases.find((r) => r.tag_name === tag)
+  const release = tagSha && (await api('releases?per_page=30')).find((r) => r.tag_name === tag)
   const cloud = {
     at,
     runId: run?.runId,
@@ -354,19 +380,14 @@ export async function cloudFacts(root, run) {
     tags,
     tagSha,
     active: runs.workflow_runs.some((r) => r.status !== 'completed'),
-    latest: releaseInfo(releases.find((r) => !r.draft && !r.prerelease)),
+    latest,
+    latestSha: resolveRemoteTagCommit(refs, latest.tag),
     release: releaseInfo(release),
   }
-  // A remote object absent locally cannot be an ancestor. Divergence is reviewed by the release session.
-  const present = await git(root, 'cat-file', '-e', remote + '^{commit}').then(
-    () => true,
-    (e) => {
-      if (e.cause?.code === 128 || e.cause?.code === 1) return false
-      throw e
-    },
-  )
-  if (present) cloud.ahead = Number(await git(root, 'rev-list', '--count', remote + '..main'))
-  if (run && !run.test && !run.finished && !run.stop && run.threadId) {
+  if (!run || run.finished || run.stopped) {
+    cloud.contents = await releaseContents(root, cloud.latestSha, head)
+  }
+  if (run && !run.test && !run.finished && !run.stop && (run.threadId || run.studio)) {
     cloud.chain = await remoteChain(api, run, remote, tagSha)
     if (tagSha)
       Object.assign(
@@ -410,4 +431,59 @@ export async function cloudFacts(root, run) {
     }
   }
   return cloud
+}
+
+// A release clone can squash hundreds of commits. Find its source tree on the
+// local first-parent line, including changes committed before the tag was merged.
+export async function releaseContents(root, published, head = 'main') {
+  if (!/^(?:v\d+\.\d+\.\d+|[0-9a-f]{40})$/.test(published)) throw Error('缺少公开版本')
+  const [history, tagged] = await collect([
+    git(root, 'log', '--first-parent', '--format=%H %T', head),
+    git(root, 'log', '--first-parent', '--format=%H %T', '-n', '1', published),
+  ])
+  const rows = history.split('\n').map((line) => line.split(' '))
+  const [sha, tree] = tagged.split(' ')
+  if (rows[0][1] === tree) return []
+  let base = rows.find(([id]) => id === sha)?.[0]
+  if (!base) {
+    // A repair can follow the squash. Never fall back to an older release's tree.
+    const chain = await git(root, 'log', '--first-parent', '--format=%T %s', '-n', '100', sha + '^')
+    const byTree = new Map(
+      rows
+        .slice()
+        .reverse()
+        .map(([id, hash]) => [hash, id]),
+    )
+    for (const line of chain.split('\n')) {
+      if (/^chore: prepare v\d+\.\d+\.\d+$/.test(line.slice(41))) break
+      const hash = line.slice(0, 40)
+      if (byTree.has(hash)) {
+        base = byTree.get(hash)
+        break
+      }
+      if (line.slice(41) === '登记等树发布候选') break
+    }
+  }
+  if (!base) throw Error('无法匹配公开版本的本地源码')
+  const log = await git(
+    root,
+    'log',
+    '--no-merges',
+    '--format=%H%x00%ct%x00%s',
+    base + '..' + rows[0][0],
+    '^' + sha,
+  )
+  return log
+    ? log.split('\n').map((line) => {
+        const [id, time, title] = line.split('\0')
+        return { sha: id.slice(0, 9), time: Number(time) * 1000, title: displayText(title) }
+      })
+    : []
+}
+
+export function displayText(value) {
+  return redact(value)
+    .replace(/(?:[A-Za-z]:[\\/]|\\\\|(?<![\w.])~?\/)\S*/g, '[路径]')
+    .replace(/(?:password|passwd|secret|token|credential|api[_-]?key)\s+.+/gi, '[已隐藏]')
+    .slice(0, 300)
 }

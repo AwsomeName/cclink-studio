@@ -94,6 +94,7 @@ type AgentRequest = Extract<BridgeRequest, { type: 'sendToWorkAgent' }>
 export interface ViewHooks {
   changed?: (instance: string) => void
   files?: (instance: string) => void
+  openFile?: (instance: string, path: string) => void
   agent?: (
     instance: string,
     request: AgentRequest,
@@ -125,6 +126,7 @@ interface Instance {
   again?: boolean
   healthTimer?: NodeJS.Timeout
   reloadTimer?: NodeJS.Timeout
+  verified?: boolean
   hash?: string
   previous?: Map<Slot, CapabilityView>
 }
@@ -204,10 +206,17 @@ export class CapabilityViewManager {
     clearTimeout(item.reloadTimer)
     item.reloadTimer = setTimeout(() => {
       if (this.instances.get(instance) !== item) return
-      void this.load(instance, item).catch(() => {
-        if (this.instances.get(instance) === item) {
+      void this.load(instance, item).catch(async (error) => {
+        const generation = item.generation
+        const keepLocal =
+          item.root.kind === 'local' &&
+          item.verified &&
+          error instanceof CapabilityError &&
+          error.code === 'denied' &&
+          (await this.capabilityService.isHome(item.project, item.id).catch(() => false))
+        if (this.instances.get(instance) === item && generation === item.generation) {
           if (
-            item.root.kind === 'remote' &&
+            (item.root.kind === 'remote' || keepLocal) &&
             item.hash &&
             this.current(instance, item, item.generation)
           ) {
@@ -258,6 +267,7 @@ export class CapabilityViewManager {
       : await this.capabilityService.loadView(item.root, item.id)
     if (!this.current(instance, item, initial) || item.key !== def.project.key)
       throw new CapabilityError('stale')
+    item.verified = def.verified
     item.lastRead = new Date().toISOString()
     item.offlineAsOf = undefined
     if (item.hash === def.hash && item.sourceWatch && item.loadedPreview === preview) {
@@ -351,6 +361,16 @@ export class CapabilityViewManager {
               return bus.get()
             case 'setState':
               return bus.set(req.patch, slot)
+            case 'openFile': {
+              if (!view.visible || !view.lastInput || Date.now() - view.lastInput > 1000)
+                throw new CapabilityError('denied')
+              view.lastInput = 0
+              if (!this.hooks.openFile || item.offlineAsOf) throw new CapabilityError('unavailable')
+              await this.capabilityService.checkOpenFile(def, req.path, reads.signal)
+              assertCurrent()
+              if (!view.visible || item.offlineAsOf) throw new CapabilityError('stale')
+              return this.hooks.openFile(instance, req.path)
+            }
             case 'readFile':
               return data.read(req.path)
             case 'writeFile':
@@ -361,6 +381,7 @@ export class CapabilityViewManager {
             case 'reportError':
               return report({ slot, message: req.message, stack: req.stack })
             case 'sendToWorkAgent': {
+              if (item.offlineAsOf) throw new CapabilityError('unavailable')
               if (item.preview) throw new CapabilityError('read-only')
               if (req.selection?.path && !data.allows(req.selection.path))
                 throw new CapabilityError('denied')

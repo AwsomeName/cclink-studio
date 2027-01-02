@@ -1,3 +1,5 @@
+import { CapabilityMore } from './CapabilityHome'
+import { chooseHome } from './custom-capability-store'
 import { useChangeView } from '../remote-session/project-change'
 import { sameWorkspaceIdentity, type ProjectRef } from '@shared/workspace-ref'
 import { openRemoteFile } from '../cclink-remote/remote-file-navigation'
@@ -31,8 +33,13 @@ export function CapabilityMain({ tab }: { tab: Tab }) {
   const canUseAgent = useCapabilities((s) => s.canUseAgent)
   const remote = root?.kind === 'remote'
   const enabled =
-    view?.main === 'ready' && (remote || detail?.status === 'ready' || !!detail?.designRunning)
-  const ref = useCapabilitySlot(id, 'main', enabled)
+    view?.main === 'ready' &&
+    (remote ||
+      detail?.status === 'ready' ||
+      detail?.status === 'changed' ||
+      !!detail?.designRunning)
+  const focused = useTabStore((s) => s.activeTabId === tab.id)
+  const ref = useCapabilitySlot(id, 'main', enabled && focused)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   if (!root || !tab.workspaceRef || !sameWorkspaceIdentity(tab.workspaceRef, root))
@@ -60,7 +67,7 @@ export function CapabilityMain({ tab }: { tab: Tab }) {
     }
   }
   const fault = view?.error
-  const blocked = detail.status !== 'ready' && (remote || !enabled)
+  const blocked = detail.status !== 'ready' && (remote || !enabled || !detail.designRunning)
   const trustable = ['changed', 'untrusted'].includes(detail.status)
   const recover = async (snapshotId: string) => {
     if (root.kind !== 'remote') return
@@ -123,6 +130,7 @@ export function CapabilityMain({ tab }: { tab: Tab }) {
         {!fault && detail.status === 'ready' && (
           <button onClick={() => showDialog(id, 'data')}>查看原始数据</button>
         )}
+        <CapabilityMore id={id} surface="page" />
       </header>
       {view?.preview && (
         <div className="cc-notice">
@@ -177,40 +185,7 @@ export function CapabilityMain({ tab }: { tab: Tab }) {
           className="cc-trust"
           style={enabled ? { maxHeight: '45%', margin: '0 auto' } : undefined}
         >
-          <h3>
-            {detail.status === 'changed'
-              ? '能力文件已变化'
-              : trustable
-                ? '信任此项目中的能力？'
-                : detail.reason || '定义不可用'}
-          </h3>
-          <p>项目 · {root.path}</p>
-          <p>
-            {detail.name} · {detail.hasSidebar ? '自定义左栏' : '默认左栏'}
-          </p>
-          <p>
-            {enabled ? '当前继续显示已信任的旧版，确认后才运行新版。' : '确认前不会执行页面脚本。'}
-            请检查来源、数据范围和变更内容。
-          </p>
-          <details>
-            <summary>全部文件（{detail.files.length}）</summary>
-            {detail.files.map((path) => (
-              <div key={path}>{path}</div>
-            ))}
-          </details>
-          <h4>数据范围</h4>
-          {detail.data.map((rule) => (
-            <div key={rule.path}>
-              {remote || rule.access === 'read' ? '只读' : '读写'} · {rule.path}
-            </div>
-          ))}
-          {!detail.data.length && '未声明数据文件'}
-          <h4>文件变化</h4>
-          {detail.changes?.map((change) => (
-            <div key={change.path}>
-              {{ added: '新增', changed: '修改', removed: '移除' }[change.kind]} · {change.path}
-            </div>
-          ))}
+          <TrustScope root={root} detail={detail} enabled={enabled} />
           <div className="cc-actions">
             <button onClick={() => showDialog(id, 'source')}>查看源码</button>
             <button onClick={() => useTabStore.getState().closeTab(tab.id)}>暂不运行</button>
@@ -236,14 +211,118 @@ export function CapabilityMain({ tab }: { tab: Tab }) {
   )
 }
 
+function TrustScope({
+  root,
+  detail,
+  enabled,
+}: {
+  root: ProjectRef
+  detail: CapabilityDetailDto
+  enabled: boolean
+}) {
+  const remote = root.kind === 'remote'
+  const trustable = ['untrusted', 'changed'].includes(detail.status)
+  return (
+    <>
+      {' '}
+      <h3>
+        {detail.status === 'changed'
+          ? '能力文件已变化'
+          : trustable
+            ? '信任此项目中的能力？'
+            : detail.reason || '定义不可用'}
+      </h3>
+      <p>项目 · {root.path}</p>
+      <p>
+        {detail.name} · {detail.hasSidebar ? '自定义左栏' : '默认左栏'}
+      </p>
+      <p>
+        {enabled ? '当前继续显示已信任的旧版，确认后才运行新版。' : '确认前不会执行页面脚本。'}
+        请检查来源、数据范围和变更内容。
+      </p>
+      <details>
+        <summary>全部文件（{detail.files.length}）</summary>
+        {detail.files.map((path) => (
+          <div key={path}>{path}</div>
+        ))}
+      </details>
+      <h4>数据范围</h4>
+      {detail.data.map((rule) => (
+        <div key={rule.path}>
+          {remote || rule.access === 'read' ? '只读' : '读写'} · {rule.path}
+        </div>
+      ))}
+      {!detail.data.length && '未声明数据文件'}
+      <h4>文件变化</h4>
+      {detail.changes?.map((change) => (
+        <div key={change.path}>
+          {{ added: '新增', changed: '修改', removed: '移除' }[change.kind]} · {change.path}
+        </div>
+      ))}
+      <p>可打开项目文件（新标签{remote ? '，只读' : ''}）</p>
+    </>
+  )
+}
+
+function HomeTrust({
+  root,
+  detail,
+  stay,
+}: {
+  root: ProjectRef
+  detail: CapabilityDetailDto
+  stay: boolean
+}) {
+  const ref = useRef<HTMLDialogElement>(null)
+  const busy = useCapabilities((s) => s.savingHome)
+  const cancel = () => {
+    if (!busy) useCapabilities.setState({ choosing: undefined })
+  }
+  useFloatingSurfaceRegistration(true)
+  useEffect(() => {
+    const dialog = ref.current!
+    dialog.showModal()
+    return () => dialog.close()
+  }, [])
+  return createPortal(
+    <dialog
+      className="cap-create cc-dialog cc-panel"
+      ref={ref}
+      onCancel={(e) => {
+        e.preventDefault()
+        cancel()
+      }}
+    >
+      <div className="cc-trust">
+        <TrustScope root={root} detail={detail} enabled={false} />
+        <div className="cc-actions">
+          <button onClick={() => showDialog(detail.id, 'source')}>查看源码</button>
+          <button disabled={busy} onClick={cancel}>
+            取消
+          </button>
+          <button
+            disabled={busy}
+            className="cc-primary"
+            onClick={() => void chooseHome(detail.id, stay, detail)}
+          >
+            信任并设为首页
+          </button>
+        </div>
+      </div>
+    </dialog>,
+    document.body,
+  )
+}
+
 export function CapabilityDialog() {
-  const { root, dialog } = useCapabilities()
+  const { root, dialog, choosing } = useCapabilities()
   const { view, resume, end, reveal } = useChangeView(
     root?.kind === 'remote' ? root : undefined,
     'capability',
     refreshCapabilityList,
   )
   if (!root) return null
+  if (!dialog && choosing) return <HomeTrust root={root} {...choosing} />
   if (!dialog)
     return view ? (
       <div className="cc-operation cc-panel" role="status">
@@ -258,6 +337,7 @@ export function CapabilityDialog() {
   return <Dialog key={dialog.id + dialog.action} root={root} {...dialog} />
 }
 function Dialog({ root, id, action }: { root: ProjectRef; id: string; action: DialogAction }) {
+  const isHome = useCapabilities((s) => s.homeId === id)
   const api = window.cclinkStudio.customCapability
   const ref = useRef<HTMLDialogElement>(null)
   const [detail, setDetail] = useState<CapabilityDetailDto>()
@@ -371,6 +451,7 @@ function Dialog({ root, id, action }: { root: ProjectRef; id: string; action: Di
             ) : (
               <>将「{detail?.name}」的定义目录移到废纸篓。业务数据和会话保留。</>
             )}
+            {isHome && <strong>此能力是当前项目首页，删除后将清除首页设置并恢复默认首页。</strong>}
           </p>
         )}
         {action === 'snapshots' && (

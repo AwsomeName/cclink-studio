@@ -10,6 +10,7 @@ import type { Point } from './assembly-view'
 
 export function VersionControls({
   readOnly,
+  children,
   root,
   path,
   hash,
@@ -24,6 +25,7 @@ export function VersionControls({
   show,
 }: {
   readOnly?: boolean
+  children?: React.ReactNode
   root: string
   path: string
   hash: string
@@ -101,7 +103,7 @@ export function VersionControls({
       setError(String(e))
     }
   }
-  const active = doc.versions.find((v) => v.file === current) ?? doc.versions.at(-1)
+  const active = doc.versions.find((v) => v.file === current)
   const outcome =
     active && doc.trials.findLast((t) => t.receipt.input === active.hash)?.results.at(-1)?.outcome
   return (
@@ -220,6 +222,7 @@ export function VersionControls({
           {proof && <span>原件哈希一致 · 封闭单件 · {proof.measurements.volumeMm3} mm³</span>}
         </div>
       )}
+      {!readOnly && !section && children}
       {error && (
         <aside role="alert">
           {error}

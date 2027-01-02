@@ -179,6 +179,7 @@ export interface ArticlePublishingSideEffect {
   dispatchedAt?: string
   observedAt?: string
   browserTaskRunId?: string
+  weiboRequestShape?: string
   bilibiliSubmission?: BilibiliSubmissionObservation
   bilibiliPublicFeedAbsence?: BilibiliPublicFeedAbsence
 }
@@ -366,6 +367,8 @@ export interface ArticlePublishingState {
     recovery?: ArticlePublishingDraftRecovery
   }
   publication: {
+    /** Only host-verified review evidence can bind a dispatch to this checkpoint. */
+    reviewEffectKey?: string
     status: 'not-started' | 'dispatched' | 'verifying' | 'published' | 'result-unknown'
     url?: string
     observedAt?: string
@@ -418,18 +421,18 @@ export interface StartArticlePublishingTaskInput {
   affairId: string
 }
 
-export interface StartArticlePublishingTaskResult {
+export type StartArticlePublishingTaskResult = {
   affair: WebAffair
   attemptId: string
   resumed: boolean
   executionGeneration: number
   launchOperationId: string
   conversationId: string
-  agentRunId: string
-  browserTaskRunId: string
   browserTabId: string
-  agentPrompt: string
-}
+} & (
+  | { reviewOnly: true; agentRunId?: never; browserTaskRunId?: never; agentPrompt?: never }
+  | { reviewOnly?: false; agentRunId: string; browserTaskRunId: string; agentPrompt: string }
+)
 
 export interface ManageArticlePublishingRuntimeInput {
   workspaceRef: WorkspaceRef

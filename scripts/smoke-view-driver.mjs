@@ -113,6 +113,7 @@ async function prepare(directory, origin, integration, scenario) {
         'background',
         'login',
         'project-tools',
+        'remote-frontends',
         'terminal-output',
         'pdf-read',
         'active-check',

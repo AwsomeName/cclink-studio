@@ -1,5 +1,6 @@
 import type { Command } from '../../../stores/command-store'
-import { isWorkspaceTargetCurrent } from '../../../stores/workspace-store'
+import { workspaceRefKey } from '@shared/workspace-ref'
+import { isWorkspaceTargetCurrent, useWorkspaceStore } from '../../../stores/workspace-store'
 import { StaleContextTargetError, type CommandContext } from '../context-target'
 import type { MenuContribution } from '../menu-contribution-registry'
 
@@ -27,10 +28,12 @@ export function bindFrontendActions(resolver: Resolver) {
 }
 function actions(context?: CommandContext) {
   const t = context?.target
+  const ref = useWorkspaceStore.getState().activeWorkspaceRef
   if (
     t?.kind !== 'frontend-page' ||
+    workspaceRefKey(ref) !== t.workspaceKey ||
     !isWorkspaceTargetCurrent({
-      ref: { kind: 'local', path: t.workspaceKey },
+      ref,
       generation: t.generation,
     })
   )

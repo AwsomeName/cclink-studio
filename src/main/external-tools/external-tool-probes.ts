@@ -1,4 +1,5 @@
 import { inspectServices, managedHostPath, safeFile } from '../codexhost/codexhost-desktop-install'
+import { probeMacApplication } from './mac-application'
 import { probeFreerouting } from './freerouting-component'
 import { execFile } from 'node:child_process'
 import { constants } from 'node:fs'
@@ -41,6 +42,7 @@ export function createExternalToolProbes(
         executables(onPath('wrangler')),
         () => firstExecutable(onPath(process.platform === 'win32' ? 'node.exe' : 'node')),
       ),
+    'bambu-studio': (signal) => probeMacApplication('BambuStudio.app', 'Bambu Studio', signal),
     freerouting: probeFreerouting,
     codexhost: async () => {
       if (process.platform !== 'darwin')

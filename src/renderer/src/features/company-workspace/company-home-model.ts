@@ -183,7 +183,7 @@ export function buildCompanyTodos(input: CompanyTodoInput): CompanyTodo[] {
     todos.push({
       id: 'publication-' + item.id,
       tone: item.execution === 'waiting-human' ? 'urgent' : 'normal',
-      title: `推广《${item.title}》${PUBLICATION_ATTENTION[item.execution!]}`,
+      title: `推广《${item.title}》${item.reviewLabel ?? PUBLICATION_ATTENTION[item.execution!]}`,
       detail:
         (item.adapterId ? PUBLICATION_PLATFORM[item.adapterId] + ' · ' : '') + '在原发布任务中处理',
       action: '打开发布任务',

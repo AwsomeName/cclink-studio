@@ -21,6 +21,7 @@ import {
 import { readWeiboComposer, WeiboPublishingAdapter } from './weibo-publishing-adapter'
 
 export class WeiboPlatformAdapter implements PlatformPublishingAdapter<PublicationReceipt> {
+  readonly selectors = { bodyReady: 'article.woo-panel-main div[class*="wbtext"]' }
   readonly platformId = 'weibo' as const
   private readonly inner = new WeiboPublishingAdapter()
 

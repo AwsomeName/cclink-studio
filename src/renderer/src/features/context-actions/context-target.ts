@@ -72,7 +72,12 @@ export type ContextTarget =
   | {
       kind: 'activity'
       activityId: string
-      capability?: { pinned: boolean; generation: number; panel: boolean }
+      capability?: {
+        pinned: boolean
+        generation: number
+        panel: boolean
+        surface?: 'directory' | 'page' | 'home'
+      }
     }
   | {
       kind: 'sidebar'

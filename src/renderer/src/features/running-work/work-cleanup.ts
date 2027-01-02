@@ -196,7 +196,7 @@ export async function previewCleanup(root: CleanupRoot, request: CleanupRequest)
         paused: '已暂停',
         'waiting-external': '等待外部结果',
         failed: '失败',
-        'needs-attention': '待处理',
+        'needs-attention': item.reviewLabel ?? '待处理',
         draft: '草稿',
         completed: '已完成',
         cancelled: '已取消',

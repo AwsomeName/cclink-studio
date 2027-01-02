@@ -704,7 +704,7 @@ export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
     evidenceTerms: ['onChanged'],
   }),
   ...expandEventGroup({
-    keys: ['changed', 'viewChanged', 'agentRequest', 'designFinished'],
+    keys: ['changed', 'viewChanged', 'openFile', 'agentRequest', 'designFinished'],
     definitions: customCapabilityIpcEvents,
     // ADR 0105 — local and remote ProjectRef, including the active workspace receipt for calls.
     owner: 'CustomCapability',
@@ -715,7 +715,13 @@ export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
     bridgeFiles: ['src/preload/custom-capability-api.ts'],
     consumerFiles: ['src/renderer/src/features/custom-capability/custom-capability-store.ts'],
     payloadBoundary: 'bounded-preload-parser',
-    evidenceTerms: ['onChanged', 'onViewChanged', 'onAgentRequest', 'onDesignFinished'],
+    evidenceTerms: [
+      'onChanged',
+      'onViewChanged',
+      'onOpenFile',
+      'onAgentRequest',
+      'onDesignFinished',
+    ],
   }),
   ...expandEventGroup({
     keys: ['changed'],

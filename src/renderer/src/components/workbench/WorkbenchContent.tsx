@@ -289,12 +289,12 @@ export function WorkbenchContent({
               )
             ) : null,
           )}
-        {activeWorkspaceRef.kind === 'local' &&
+        {activeWorkspaceRef.kind !== 'global' &&
           (activeTab?.type === 'frontend-hosting' ||
-            (activeTab?.type === 'backend-hosting' &&
+            (activeWorkspaceRef.kind === 'local' &&
+              activeTab?.type === 'backend-hosting' &&
               activeTab.hostingTarget?.platform === 'local-service')) &&
-          activeTab.workspaceRef?.kind === 'local' &&
-          activeTab.workspaceRef.path === activeWorkspaceRef.path &&
+          matchesProjectView(activeWorkspaceRef, activeTab) &&
           (activeTab.type === 'backend-hosting' ? (
             activeTab.hostingTarget?.platform === 'local-service' &&
             (activeTab.hostingTarget.id || activeTab.hostingTarget.add) ? (
@@ -326,7 +326,7 @@ export function WorkbenchContent({
             <FrontendLanding
               tabId={activeTab.id}
               key={activeTab.id + ':' + workspaceGeneration}
-              root={activeWorkspaceRef.path}
+              root={activeWorkspaceRef}
             />
           ))}
         {activeWorkspaceRef.kind === 'local' &&

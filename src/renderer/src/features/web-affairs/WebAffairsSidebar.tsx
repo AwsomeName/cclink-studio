@@ -1,3 +1,4 @@
+import { platformReviewLabel } from '@shared/article-publishing/submission'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { runningAffairTab } from '../running-work/workspace-work'
 import type { WebAffair, WebAffairProjectSnapshot } from '@shared/web-affairs/web-affair-types'
@@ -176,7 +177,8 @@ export function WebAffairsSidebar({
               <span className="web-affair-row-title">
                 <strong>{affair.title}</strong>
                 <em className={`web-affair-status ${affair.status}`}>
-                  {WEB_AFFAIR_STATUS_LABELS[affair.status]}
+                  {platformReviewLabel(affair.articlePublishing) ??
+                    WEB_AFFAIR_STATUS_LABELS[affair.status]}
                 </em>
               </span>
               <span>{affair.objective}</span>

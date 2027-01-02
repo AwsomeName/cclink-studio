@@ -127,6 +127,74 @@ describe('Weibo bound submission receipt', () => {
     await expect(f.observer.finish()).rejects.toThrow('只核验，不重发')
     f.observer.dispose()
   })
+  it('reports only bounded redacted shapes on timeout without matching alternate fields', async () => {
+    vi.useFakeTimers()
+    const f = fixture()
+    f.observer.arm()
+    const value = 'privateValue'
+    const data = {
+      text: target.text,
+      photos: target.imageIds,
+      count: 2,
+      visible: true,
+      info: { value },
+      accessToken: value,
+      my_sign: value,
+      secret: value,
+      cookie: value,
+      auth: value,
+      apiKey: value,
+      st: value,
+      ST: value,
+      custom: value,
+      list: [value],
+      [target.text]: value,
+      'field with prose': value,
+      '12345': value,
+      imageA: value,
+      abcdefabcdefabcdef: value,
+      id99999999: value,
+    }
+    for (let i = 0; i < 10; i++)
+      f.events.emit(
+        'request',
+        f.request(
+          i % 2
+            ? { status: 'different', pic_ids: target.imageIds, St: value }
+            : { pic_ids: target.imageIds, status: 'different', st: value },
+        ),
+      )
+    f.events.emit('request', {
+      ...f.request(data),
+      url: () => 'https://weibo.com/ajax/12345678/abcdefghijklmnopqrs/add?query=hidden',
+    })
+    f.events.emit('request', {
+      ...f.request(),
+      postData: () => 'content=privateValue&auth=secret&pic_ids=imageA',
+    })
+    for (let i = 0; i < 20; i++)
+      f.events.emit(
+        'request',
+        f.request(
+          Object.fromEntries(Array.from({ length: 30 }, (_, n) => ['fieldName' + n, value])),
+        ),
+      )
+    const result = f.observer.finish().catch((e: Error) => e.message)
+    await vi.advanceTimersByTimeAsync(30000)
+    const message = (await result) as string
+    expect(message).toContain(
+      '/ajax/*/*/add count=number,custom=string,info=object,list=array[1],photos=array[2],text=string,visible=boolean',
+    )
+    expect(message.match(/pic_ids=array\[2\],status=string/gu)).toHaveLength(1)
+    expect(message).toContain('content=string')
+    expect(message).not.toMatch(/\bst\b|different/iu)
+    expect(message).not.toMatch(
+      /Frozen|正文|imageA|privateValue|12345678|abcdefghijkl|query|hidden|token|sign|secret|cookie|auth|key|prose|99999|fieldName12/iu,
+    )
+    expect(message.length).toBeLessThan(1400)
+    expect(message.split(' | ')).toHaveLength(4)
+    f.observer.dispose()
+  })
   it('does not accept two matching dispatches as one result', async () => {
     const f = fixture()
     f.observer.arm()

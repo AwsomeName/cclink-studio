@@ -1,6 +1,10 @@
 import { z } from 'zod'
 import { anyRemoteWorkspaceRefSchema } from './remote-workspace-ref-schema'
-import { selectionSchema, type CapabilitySelection } from '../custom-capability/capability-bridge'
+import {
+  capabilityFilePath,
+  selectionSchema,
+  type CapabilitySelection,
+} from '../custom-capability/capability-bridge'
 import { capabilityId } from '../custom-capability/capability-schema'
 import type { CapabilityInputs } from './custom-capability-contract'
 import { defineIpcCall } from './contract'
@@ -85,6 +89,12 @@ export const capabilityViewSchema = z.strictObject({
 export const capabilityEvents = {
   changed: z.strictObject({ ...target, id: capabilityId.nullable(), reason: z.string().max(128) }),
   viewChanged: z.strictObject({ ...target, view: capabilityViewSchema }),
+  openFile: z.strictObject({
+    ...target,
+    instance: z.uuid(),
+    generation: z.number().int(),
+    path: capabilityFilePath,
+  }),
   agentRequest: z.strictObject({
     ...target,
     instance: z.uuid(),
@@ -104,12 +114,17 @@ export const capabilityEvents = {
 export const customCapabilityIpcEvents = {
   changed: 'customCapability:changed',
   viewChanged: 'customCapability:viewChanged',
+  openFile: 'customCapability:openFile',
   agentRequest: 'customCapability:agentRequest',
   designFinished: 'customCapability:designFinished',
 } as const
 export const customCapabilityIpc = {
   preview: defineIpcCall<[CapabilityInputs['preview']], void>(
     'customCapability:preview',
+    'workspace-ref',
+  ),
+  home: defineIpcCall<[CapabilityInputs['home']], string | null>(
+    'customCapability:home',
     'workspace-ref',
   ),
   list: defineIpcCall<[CapabilityInputs['list']], CapabilityListDto>(

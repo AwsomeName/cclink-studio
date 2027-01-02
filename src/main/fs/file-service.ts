@@ -2265,6 +2265,13 @@ export class FileService {
     return { trashedPath: targetPath }
   }
 
+  /** 以调用方的原始授权检查文件，再由项目文件源核对本次读取的内容和目录身份。 */
+  async assertWorkspaceFileAccess(workspacePath: string, targetPath: string): Promise<void> {
+    if (this.getCurrentAccessRoot() !== workspacePath) throw Error('工作区已改变')
+    await this.assertWorkspaceOrigin?.(workspacePath)
+    await this.validateWorkspaceTarget(workspacePath, targetPath, { allowWorkspaceRoot: false })
+  }
+
   async revealPath(input: { workspacePath: string; targetPath: string }): Promise<void> {
     const { targetPath } = await this.validateWorkspaceTarget(
       input.workspacePath,

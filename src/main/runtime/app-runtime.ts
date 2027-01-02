@@ -121,6 +121,7 @@ export interface CclinkStudioRuntimeState {
   permissionManager: PermissionManager | null
   mcpClientMgr: McpClientManager | null
   localIdentityService: LocalIdentityService | null
+  bambu?: import('../cad/product-design/open-bambu').BambuOpenService
   projectFiles?: import('../fs/project-files').ProjectFiles
   fileService: FileService | null
   editorModule: EditorToolModule | null

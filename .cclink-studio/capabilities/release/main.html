@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>CCLink Studio 发版</title>
+    <link rel="stylesheet" href="panel.css" />
+    <style>
+      .main {
+        padding: 16px 20px 18px;
+        overflow: auto;
+      }
+      .top-left {
+        min-width: 0;
+        gap: 9px;
+      }
+      .top-actions {
+        margin-left: auto;
+      }
+      .ver,
+      .status-line,
+      .toast {
+        overflow-wrap: anywhere;
+      }
+      #updated {
+        font-size: 11.5px;
+        color: var(--muted);
+      }
+      #updated.stale {
+        color: #fcd34d;
+      }
+      #opt-error,
+      .status-line.blocked {
+        color: #fca5a5;
+      }
+      .toast {
+        max-width: 90vw;
+      }
+      .step-text {
+        flex: 1;
+      }
+      .commits-head-meta {
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .status-actions {
+        flex-wrap: wrap;
+        max-width: 100%;
+      }
+      .status-line {
+        white-space: pre-line;
+      }
+      /* 块 3：本次发布内容（占满剩余高度，内部可滚动） */
+      .commits-card {
+        flex: 1;
+        min-height: 0;
+        background: var(--feed-bg);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+
+      .commits-head {
+        flex-shrink: 0;
+        padding: 8px 13px;
+        background: var(--surface);
+        border-bottom: 1px solid var(--border);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        font-size: 12px;
+        color: var(--sub);
+      }
+
+      .commits-head-left {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+      }
+
+      .commits-head-title {
+        color: var(--text);
+        font-weight: 500;
+      }
+
+      .commits-head-meta {
+        font-family: var(--mono);
+        font-size: 11px;
+        color: var(--muted);
+        white-space: nowrap;
+      }
+
+      .commits-body {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        padding: 8px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+
+      .commit-row {
+        flex-shrink: 0;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 7px 10px;
+        border-radius: 7px;
+        background: rgba(255, 255, 255, 0.018);
+        border: 1px solid rgba(255, 255, 255, 0.035);
+        min-width: 0;
+      }
+
+      .commit-row:hover {
+        background: rgba(255, 255, 255, 0.035);
+        border-color: rgba(255, 255, 255, 0.06);
+      }
+
+      .commit-sha {
+        font-family: var(--mono);
+        font-size: 11.5px;
+        color: var(--muted);
+        flex-shrink: 0;
+        width: 72px;
+      }
+
+      .commit-msg {
+        flex: 1;
+        min-width: 0;
+        font-size: 12.5px;
+        color: #dbe1ec;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .commit-time {
+        font-size: 11px;
+        color: var(--muted);
+        flex-shrink: 0;
+      }
+
+      .commits-empty {
+        flex: 1;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        padding: 24px 16px;
+        color: var(--muted);
+        font-size: 12.5px;
+      }
+
+      /* 容器查询：中栏较窄（<= 720px，含 1100px 窗口及 480px 最窄态）六环节切两行三列 */
+      @media (max-width: 720px) {
+        .main {
+          padding: 13px 14px 14px;
+          gap: 11px;
+        }
+        .stepper {
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+          gap: 6px;
+        }
+        .progress-card {
+          padding: 11px 12px;
+          gap: 9px;
+        }
+        .step {
+          padding: 7px 8px;
+        }
+        .top-actions {
+          margin-left: 0;
+        }
+      }
+
+      @media (max-width: 520px) {
+        .main {
+          padding: 11px 12px 12px;
+          gap: 10px;
+        }
+        .commit-time {
+          display: none;
+        }
+        .commits-head-meta {
+          display: none;
+        }
+      }
+
+      @media (max-height: 500px) {
+        .commits-card {
+          min-height: 160px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <!-- 一屏主体：3 块 -->
+      <main class="main">
+        <!-- 1. 顶部操作条 -->
+        <header class="topbar">
+          <div class="top-left">
+            <span class="title">自动发版</span>
+            <span class="ver" id="ver-text"></span>
+            <span class="badge green" id="state-badge"><span class="dot"></span> 正在读取</span>
+            <span id="updated">尚未更新</span>
+          </div>
+          <div class="top-actions">
+            <button class="btn" id="btn-refresh">刷新</button>
+            <div class="split-btn" id="launch-group">
+              <button class="btn primary" id="btn-launch" disabled>正在读取</button>
+              <button class="btn primary" id="btn-opts" title="指定版本或补充要求">▾</button>
+            </div>
+            <div class="popover" id="popover">
+              <div class="pop-field">
+                <label for="opt-ver" id="opt-label">目标版本号</label>
+                <input type="text" id="opt-ver" placeholder="例如 0.4.0" />
+                <div id="opt-error"></div>
+              </div>
+              <div class="pop-field">
+                <label>给发版会话的补充说明（可选）</label>
+                <input
+                  type="text"
+                  id="opt-note"
+                  maxlength="1500"
+                  placeholder="如：遇到远端分叉先问我"
+                />
+              </div>
+            </div>
+          </div>
+        </header>
+
+        <!-- 2. 横向 6 环节进度条 -->
+        <section class="progress-card">
+          <div class="stepper" id="stepper"></div>
+          <div class="status-line" id="status-line"></div>
+        </section>
+
+        <section class="commits-card">
+          <div class="commits-head">
+            <div class="commits-head-left">
+              <span class="commits-head-title" id="heading">本次发布内容</span
+              ><span class="badge" id="count"></span>
+            </div>
+            <span class="commits-head-meta" id="meta"></span>
+          </div>
+          <div class="commits-body" id="commits"></div>
+        </section>
+      </main>
+    </div>
+    <div class="toast" id="toast" role="status"></div>
+    <script src="panel.js"></script>
+    <script src="release.js"></script>
+  </body>
+</html>

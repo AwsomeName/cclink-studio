@@ -121,6 +121,10 @@ export async function designStep(
     return result
   }
   if (project?.project.ref.kind === 'remote') throw Error(remoteViewOnly)
+  if (action.kind === 'openBambu') {
+    if (!project || !tasks.bambu) throw Error('打开服务不可用')
+    return tasks.bambu.open(project, action.path, action.version.file, signal, action.version)
+  }
   const key = join(root, relative(root, action.path))
   if (busy.has(key)) throw Error('该设计正在计算，请稍候')
   busy.add(key)

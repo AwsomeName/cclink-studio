@@ -449,6 +449,70 @@ it('synchronizes the archive summary with the records table and resets all filte
   expect(container.querySelectorAll('tbody tr')).toHaveLength(2)
 })
 
+it.each(['csdn', 'toutiao'] as const)(
+  'shows the host review and only verifies the original %s dispatch',
+  async (platform) => {
+    const draft = record(ref('/demo/a', platform), 'waiting-human')
+    const saved = {
+      ...draft,
+      attempts: [{ id: 'a', status: 'waiting-human' }],
+      articlePublishing: {
+        ...draft.articlePublishing,
+        execution: {
+          status: 'waiting-human',
+          currentGeneration: 1,
+          currentAttemptId: 'a',
+          currentStepId: 'verify-publication',
+        },
+        publication: { status: 'dispatched', reviewEffectKey: 'dispatch' },
+        sideEffects: [
+          {
+            kind: 'publish',
+            key: 'dispatch',
+            status: 'verified',
+            attemptId: 'a',
+            dispatchedAt: '2026-01-01',
+          },
+        ],
+        checkpoints: [
+          {
+            ...draft.articlePublishing.checkpoints[0],
+            status: 'waiting-human',
+            error: { code: 'PLATFORM_REVIEW_BLOCKED', message: '等待平台审核' },
+          },
+        ],
+      },
+    }
+    getSnapshot.mockResolvedValue({ success: true, data: { affairs: [saved] } })
+    const [row] = publishingHistory({
+      affairs: [saved],
+    } as unknown as WebAffairProjectSnapshot).tasks
+    expect(row.reviewLabel).toBe('等待平台审核')
+    openSubmission(workspaceRef, row)
+    await render(<Workbench />)
+    expect(find('.article-publishing-footer').textContent).toContain('等待平台审核')
+    expect(find('.article-publishing-footer .primary').textContent).toBe('核验发布结果')
+    expect(find('.article-publishing-retry-review')).toBeNull()
+    startTask.mockResolvedValue({
+      success: true,
+      data: {
+        affair: saved,
+        resumed: true,
+        conversationId: 'article-publishing-' + saved.id,
+        browserTabId: 'tab',
+      },
+    })
+    await click('.article-publishing-footer .primary')
+    expect(startTask).toHaveBeenCalledWith(expect.objectContaining({ affairId: saved.id }))
+    expect(startTask.mock.calls[0][0].csdnRetry).toBeUndefined()
+    expect(find('.article-publishing-alert.error').textContent).toContain('等待平台审核')
+    expect(find('.article-publishing-footer').textContent).not.toContain('结果未知')
+    expect(find('.article-publishing-detail:last-child summary em').textContent).toBe(
+      '等待平台审核',
+    )
+  },
+)
+
 it('keeps result unknown read-only and separates phone self-report from verified publication', async () => {
   const rows = publishingHistory({
     affairs: [

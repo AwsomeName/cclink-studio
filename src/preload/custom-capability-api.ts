@@ -9,6 +9,7 @@ import {
 // Keep the entire workspaceRef on calls and validate it on every returned event.
 export const customCapabilityApi: CustomCapabilityApiContract = {
   preview: (input) => invokeIpcContract(customCapabilityIpc.preview, input),
+  home: (input) => invokeIpcContract(customCapabilityIpc.home, input),
   list: (input) => invokeIpcContract(customCapabilityIpc.list, input),
   open: (input) => invokeIpcContract(customCapabilityIpc.open, input),
   create: (input) => invokeIpcContract(customCapabilityIpc.create, input),
@@ -41,6 +42,14 @@ export const customCapabilityApi: CustomCapabilityApiContract = {
     }
     ipcRenderer.on(customCapabilityIpcEvents.viewChanged, handler)
     return () => ipcRenderer.removeListener(customCapabilityIpcEvents.viewChanged, handler)
+  },
+  onOpenFile: (callback) => {
+    const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
+      const parsed = capabilityEvents.openFile.safeParse(value)
+      if (parsed.success) callback(parsed.data)
+    }
+    ipcRenderer.on(customCapabilityIpcEvents.openFile, handler)
+    return () => ipcRenderer.removeListener(customCapabilityIpcEvents.openFile, handler)
   },
   onAgentRequest: (callback) => {
     const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {

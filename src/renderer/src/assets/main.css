@@ -1465,8 +1465,12 @@ input:focus {
 }
 
 .project-status-dot[data-dot='unread'] {
-  --dot-color: #4ea1ff;
+  --dot-color: #f85149;
   --dot-halo: 24%;
+}
+
+[data-theme='light'] .project-status-dot[data-dot='unread'] {
+  --dot-color: #cf222e;
 }
 
 .project-status-dot[data-dot='running'] {

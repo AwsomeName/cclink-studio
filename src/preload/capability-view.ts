@@ -43,6 +43,10 @@ const api: StudioCapability = {
     subscribe((event) => {
       if (event.type === 'state-changed') cb(event.payload)
     }),
+  openFile: (path) =>
+    navigator.userActivation.isActive
+      ? invoke<void>({ type: 'openFile', path })
+      : Promise.reject(new Error('denied: 请操作页面以打开文件')),
   readFile: (path) => invoke({ type: 'readFile', path }),
   writeFile: (path, content, { expectedHash }) =>
     invoke({ type: 'writeFile', path, content, expectedHash }),

@@ -445,6 +445,96 @@ describe('ArticlePublishingService', () => {
     },
   )
 
+  it.each(['审核中', '未通过'])(
+    'settles a unique Toutiao management card as %s without launching a run',
+    async (status) => {
+      const registry = new PublishingAdapterRegistry()
+      const url = 'https://mp.toutiao.com/profile_v4/weitoutiao'
+      const harness = createResumeHarness({
+        registry,
+        draftUrl: url + '/publish?draft_id=164148817',
+        visibleUrl: url,
+        publicationStatus: 'dispatched',
+        toutiao: true,
+      })
+      const record = vi.fn(async (_input, guard) => ({
+        success: guard(),
+        data: harness.webAffairService.getProjectSnapshot().data.affairs[0],
+      }))
+      Object.assign(harness.webAffairService, { recordPlatformReview: record })
+      const images = [
+        {
+          src: 'https://p3-sign.toutiaoimg.com/tos-cn-i-ezhpy3drpa/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+          loaded: true,
+        },
+      ]
+      Object.assign(registry.get('toutiao'), {
+        readPublicationReview: async () => ({
+          current: true,
+          candidates: [{ status, images, urls: [], region: 'card', titleSelector: 'a' }],
+          diagnostics: [],
+        }),
+      })
+      try {
+        const result = await harness.service.startTask(
+          { workspaceRef: WORKSPACE_REF, affairId: harness.affairId },
+          '11111111-1111-4111-8111-111111111111',
+        )
+        expect(result).toMatchObject({ success: true, data: { reviewOnly: true } })
+        expect(record).toHaveBeenCalledWith(
+          expect.objectContaining({
+            status,
+            uid: '123456789',
+            draftId: '164148817',
+            evidence: { adapterId: 'toutiao', urls: [], images },
+          }),
+          expect.any(Function),
+        )
+        expect(harness.confirmSubmission).not.toHaveBeenCalled()
+        expect(harness.agentBridge.sendMessage).not.toHaveBeenCalled()
+      } finally {
+        harness.service.dispose()
+      }
+    },
+  )
+
+  it.each(['审核中', '审核未通过'])(
+    'settles CSDN %s without starting an Agent or replaying a submission',
+    async (status) => {
+      const harness = createResumeHarness({
+        draftUrl: 'https://mp.csdn.net/mp_blog/creation/editor/164148817',
+        visibleUrl: 'https://mp.csdn.net/',
+        publicationStatus: 'dispatched',
+      })
+      const url = 'https://blog.csdn.net/test-user/article/details/164148817'
+      const record = vi.fn(async (_input, guard) => ({
+        success: guard(),
+        data: harness.webAffairService.getProjectSnapshot().data.affairs[0],
+      }))
+      Object.assign(harness.webAffairService, { recordPlatformReview: record })
+      harness.draftRecoveryCoordinator.recoverExactPublication.mockImplementation(async (input) => {
+        await (input as { navigate: (url: string) => Promise<unknown> }).navigate(url)
+        return { url, publicationBlocker: status } as never
+      })
+      try {
+        const result = await harness.service.startTask(
+          { workspaceRef: WORKSPACE_REF, affairId: harness.affairId },
+          '11111111-1111-4111-8111-111111111111',
+        )
+        expect(result).toMatchObject({ success: true, data: { reviewOnly: true } })
+        expect(record).toHaveBeenCalledWith(
+          expect.objectContaining({ status, uid: 'csdn:test-user', draftId: '164148817' }),
+          expect.any(Function),
+        )
+        expect(harness.agentBridge.sendMessage).not.toHaveBeenCalled()
+        expect(harness.confirmSubmission).not.toHaveBeenCalled()
+        expect(harness.browserTaskRuntime.releaseAccountRecoveryLease).toHaveBeenCalled()
+      } finally {
+        harness.service.dispose()
+      }
+    },
+  )
+
   it('durably terminates publishing without waiting for the Agent cancellation receipt', async () => {
     const harness = createResumeHarness({
       draftUrl: 'https://mp.csdn.net/mp_blog/creation/editor/164148817',
@@ -1696,6 +1786,7 @@ describe('ArticlePublishingService', () => {
 })
 
 function createResumeHarness(options: {
+  toutiao?: boolean
   registry?: PublishingAdapterRegistry
   draftUrl?: string
   visibleUrl: string
@@ -1779,6 +1870,10 @@ function createResumeHarness(options: {
         }
       : undefined,
     publication: { status: options.publicationStatus ?? 'not-started' },
+  }
+  if (options.toutiao) {
+    articlePublishing.adapterId = 'toutiao'
+    articlePublishing.draft!.platformAccountId = '123456789'
   }
   const resumedAffair = {
     id: affairId,

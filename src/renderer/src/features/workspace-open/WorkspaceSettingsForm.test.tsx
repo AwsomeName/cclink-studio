@@ -59,10 +59,12 @@ vi.mock('../../stores/cclink-store', () => ({
   useCclinkStore: (select: (state: unknown) => unknown) => select({}),
 }))
 vi.mock('../codexhost-workspace/codexhost-session-store', () => ({
+  codexHostWorkspaceEntry: () => undefined,
   useCodexHostSessionStore: (select: (state: unknown) => unknown) => select({ links: {} }),
 }))
 
 vi.mock('../../stores/workspace-store', () => ({
+  isStandardProject: () => mockState.workspace.activeWorkspaceRef?.kind === 'local',
   isWorkspaceTargetCurrent: ({ ref, generation }: { ref: unknown; generation: number }) =>
     mockState.workspace.activeWorkspaceRef === ref && mockState.workspace.generation === generation,
   useWorkspaceStore: Object.assign(
@@ -323,7 +325,7 @@ describe('WorkspaceSettingsForm', () => {
 
     await act(async () => root.render(<WorkspaceSettingsForm />))
 
-    expect(node.textContent).toContain('项目配置 · cclink-studio')
+    expect(node.textContent).toContain('项目设置 · cclink-studio')
     expect(node.textContent).toContain('CodexHost 远程')
     await act(async () => button('https://github.com/org/demo').click())
     expect(mockState.openBrowser).toHaveBeenCalledWith('target', {

@@ -977,7 +977,7 @@ describe('useTabStore', () => {
       )
       expect(useTabStore.getState().getActiveTab()).toMatchObject({
         id: 'info',
-        title: '项目配置',
+        title: '项目设置',
         settingsSection: 'workspace',
       })
     })

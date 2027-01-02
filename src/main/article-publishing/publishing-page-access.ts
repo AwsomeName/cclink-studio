@@ -8,6 +8,104 @@ import type {
 import type { PlaywrightBridge } from '../playwright/playwright-bridge'
 import type { WebAffairService } from '../web-affairs/web-affair-service'
 
+import type { Page } from 'playwright-core'
+import type { PublishingAdapterLike } from './publishing-adapter'
+
+/** Only document replacement on the same owned view may restart these reads. */
+export async function readSettledWeiboResult(
+  page: Page,
+  adapter: PublishingAdapterLike,
+  expected: { uid: string; id: string; imageCount: number },
+  runtime: () => ReturnType<BrowserManager['getViewRuntimeIdentity']>,
+  ownsPage: () => boolean,
+  verifyBody?: (current: () => boolean) => Promise<boolean>,
+) {
+  const bodySelector = adapter.selectors?.('weibo')?.bodyReady
+  const address = page.url()
+  const view = runtime()
+  if (!view || !bodySelector) throw new Error('微博公开页缺少页面身份或正文定位')
+  const deadline = Date.now() + 8000
+  const owned = () => {
+    const now = runtime()
+    return (
+      Date.now() < deadline &&
+      !page.isClosed() &&
+      page.url() === address &&
+      ownsPage() &&
+      now?.webContentsId === view.webContentsId &&
+      now?.browserViewRuntimeGeneration === view.browserViewRuntimeGeneration
+    )
+  }
+  const assertOwned = () => {
+    if (!owned()) throw new Error('微博公开页等待超时、已取消或页面已变化，只核验不重发')
+  }
+  const settle = async () => {
+    for (;;) {
+      assertOwned()
+      try {
+        await page
+          .locator(bodySelector)
+          .waitFor({ state: 'visible', timeout: Math.max(1, deadline - Date.now()) })
+        assertOwned()
+        await page.waitForTimeout(200)
+        assertOwned()
+        const identity = runtime()
+        if (!identity) throw new Error('微博公开页身份已失效')
+        const current = () =>
+          owned() && runtime()?.documentGeneration === identity.documentGeneration
+        // The platform probe already limits images to the public article. Leave
+        // the final second for the normal frozen-body check, even on a slow load.
+        while (current()) {
+          const observed = await adapter.probe(page, undefined, undefined, [], 'weibo')
+          if (!current()) break
+          if (
+            observed.pageKind !== 'published-article' ||
+            observed.platformAccountId !== expected.uid ||
+            observed.publishedArticleId !== expected.id ||
+            observed.publicationBlocker
+          )
+            throw new Error('微博公开页账号、作品或公开范围不符，只核验不重发')
+          const images = observed.editor.images
+          const pending =
+            images.length < expected.imageCount || images.some((image) => image.loaded !== true)
+          if (pending && Date.now() < deadline - 1000) {
+            await page.waitForTimeout(150)
+            continue
+          }
+          const matches = verifyBody ? await verifyBody(current) : !pending
+          if (!current()) break
+          if (!matches) throw new Error('微博公开页冻结全文或逐图不符，只核验不重发')
+          return { observed, isCurrent: current }
+        }
+        // A replaced document invalidates the read. A different view, URL,
+        // owner or expired deadline must instead stop the operation.
+        assertOwned()
+      } catch (error) {
+        if (
+          !(error instanceof Error) ||
+          !/execution context was destroyed, most likely because of a navigation/iu.test(
+            error.message,
+          )
+        )
+          throw error
+        assertOwned()
+        await page.waitForTimeout(150)
+      }
+    }
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      settle(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('微博公开页只读核验超时，不重发')), 8000)
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 type PublishingBinding = ReturnType<PlaywrightBridge['getPageBindingIdentity']>
 
 export function publishingTaskBinding(

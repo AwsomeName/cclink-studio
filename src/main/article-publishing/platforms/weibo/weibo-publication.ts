@@ -123,9 +123,56 @@ export async function findWeiboPublicationCandidate(
   return candidates.length === 1 ? parseWeiboPublicationUrl(candidates[0]) : null
 }
 
+// Keep only bounded structural metadata. Never stringify the input or a parse error.
+function requestShape(request: Request, expected: WeiboSubmissionTarget) {
+  const isContent = (name: string) => name === expected.text || expected.imageIds.includes(name)
+  const url = new URL(request.url())
+  if (url.origin !== 'https://weibo.com' || !['POST', 'PUT', 'PATCH'].includes(request.method()))
+    return
+  const path = url.pathname
+    .split('/')
+    .slice(0, 9)
+    .map((part) => (/^[a-zA-Z_-]{0,16}$/u.test(part) && !isContent(part) ? part : '*'))
+    .join('/')
+  const raw = request.postData()
+  if (!raw || raw.length > 256_000) return path
+  let entries: Iterable<[string, unknown]>
+  try {
+    const data: unknown = JSON.parse(raw)
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return path
+    entries = Object.entries(data)
+  } catch {
+    if (!raw.includes('=')) return path
+    entries = new URLSearchParams(raw)
+  }
+  const fields: string[] = []
+  for (const [name, value] of entries) {
+    if (
+      isContent(name) ||
+      !/^[a-zA-Z_][a-zA-Z_0-9]{0,27}$/u.test(name) ||
+      /^[a-f0-9]{12,}$/iu.test(name) ||
+      /^st$/iu.test(name) ||
+      /token|sign|secret|cookie|auth|key|pass|session|csrf|credential|header|\d{4}/iu.test(name)
+    )
+      continue
+    fields.push(
+      name +
+        '=' +
+        (Array.isArray(value)
+          ? 'array[' + value.length + ']'
+          : value === null
+            ? 'null'
+            : typeof value),
+    )
+    if (fields.length === 12) break
+  }
+  return fields.length ? path + ' ' + fields.sort().join(',') : path
+}
+
 /** Only the armed, exact text+gallery POST may supply this submission receipt.
  * No arbitrary network log, cookies, request headers or response body is persisted. */
 export function observeWeiboSubmission(page: Page, expected: WeiboSubmissionTarget) {
+  const shapes: string[] = []
   let armed = false
   let disposed = false
   let matchedRequest: Request | undefined
@@ -158,7 +205,16 @@ export function observeWeiboSubmission(page: Page, expected: WeiboSubmissionTarg
     return data.status === expected.text && same(ids, expected.imageIds)
   }
   const onRequest = (request: Request) => {
-    if (!armed || disposed || !requestMatches(request)) return
+    if (!armed || disposed) return
+    if (shapes.length < 6) {
+      try {
+        const shape = requestShape(request, expected)
+        if (shape && !shapes.includes(shape)) shapes.push(shape)
+      } catch {
+        /* Optional diagnostics must not change receipt matching. */
+      }
+    }
+    if (!requestMatches(request)) return
     if (matchedRequest) {
       reject(new Error('一次授权观察到多个同稿提交请求，结果未知，禁止重发'))
       return
@@ -194,7 +250,13 @@ export function observeWeiboSubmission(page: Page, expected: WeiboSubmissionTarg
     )
   }
   const timeout = setTimeout(
-    () => reject(new WeiboReceiptTimeoutError('微博提交回执超时，结果未知，禁止再次发送')),
+    () =>
+      reject(
+        new WeiboReceiptTimeoutError(
+          '微博提交回执超时，结果未知，禁止再次发送。候选写请求结构 ' +
+            (shapes.join(' | ').slice(0, 1200) || '未观察到'),
+        ),
+      ),
     30_000,
   )
   timeout.unref?.()

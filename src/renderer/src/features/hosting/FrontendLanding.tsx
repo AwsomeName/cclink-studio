@@ -1,4 +1,6 @@
+import { useChangeStatus } from '../remote-session/project-change'
 import { useEffect, useRef, useState } from 'react'
+import type { ProjectRef } from '@shared/workspace-ref'
 import { useTabStore } from '../../stores/tab-store'
 import { useFrontendRows } from './frontend-rows'
 import type { PageDraft } from './PageForm'
@@ -6,8 +8,9 @@ import { PageActions, PageDialog } from './PageDialog'
 import { frontendTab } from './frontend-tab'
 import { openHosting } from '../personal-app/hosting-navigation'
 
-export function FrontendLanding({ root, tabId }: { root: string; tabId: string }) {
+export function FrontendLanding({ root, tabId }: { root: ProjectRef; tabId: string }) {
   const model = useFrontendRows(root)
+  const change = useChangeStatus(root.kind === 'remote' ? root : undefined, 'frontend')
   const {
     pages: { data, busy, error, current },
     first,
@@ -22,7 +25,7 @@ export function FrontendLanding({ root, tabId }: { root: string; tabId: string }
     attempted.current = true
     if (store().tabs.some((t) => t.type !== 'frontend-hosting' && frontendTab(t, root)))
       openHosting(root, 'frontend')
-    else if (first) void model.launch(first, valid)
+    else if (first && root.kind === 'local') void model.launch(first, valid)
   })
   return (
     <section className="hosting-page hosting-landing">
@@ -30,9 +33,11 @@ export function FrontendLanding({ root, tabId }: { root: string; tabId: string }
         <p>{error || '正在读取页面…'}</p>
       ) : data.entries.length ? (
         <p>从左侧选择页面</p>
+      ) : change?.marker || change?.busy ? (
+        <p>{change.message}</p>
       ) : (
         <header>
-          <PageActions edit={edit} />
+          {data.writeReason || <PageActions remote={root.kind === 'remote'} edit={edit} />}
         </header>
       )}
       {form && <PageDialog draft={form} model={model} close={() => edit(undefined)} />}

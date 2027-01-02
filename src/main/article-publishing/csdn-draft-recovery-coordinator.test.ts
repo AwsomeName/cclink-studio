@@ -273,7 +273,7 @@ describe('CsdnDraftRecoveryCoordinator', () => {
     ).rejects.toThrow('标题与任务标题不一致')
   })
 
-  it('发布结果未知时按账号和唯一标题查公开文章，不假设公开 ID 等于草稿 ID', async () => {
+  it('发布结果未知时按账号和原稿 ID 查公开文章', async () => {
     const publicationUrl = 'https://blog.csdn.net/test-user/article/details/999999'
     const adapter = {
       probe: vi
@@ -299,6 +299,7 @@ describe('CsdnDraftRecoveryCoordinator', () => {
     const coordinator = new CsdnDraftRecoveryCoordinator(adapter as never)
     await expect(
       coordinator.recoverExactPublication({
+        expectedDraftId: '999999',
         expectedPlatformAccountId: ACCOUNT,
         expectedTitle: 'Article',
         navigate: async (url) => pageAt(url) as never,
@@ -306,26 +307,36 @@ describe('CsdnDraftRecoveryCoordinator', () => {
     ).resolves.toMatchObject({ url: publicationUrl })
   })
 
-  it('多个同名公开文章时停下来让人工选择', async () => {
+  it.each(['1', '2', '3'])('多个同名公开文章时只读回原稿 ID %s', async (id) => {
+    const url = 'https://blog.csdn.net/test-user/article/details/' + id
     const adapter = {
-      probe: vi.fn(async () => ({
-        ...editorProbe(),
-        pageKind: 'management',
-        url: CSDN_ARTICLE_MANAGEMENT_URL,
-        publishedLinks: [
-          { url: 'https://blog.csdn.net/test-user/article/details/1', title: 'Article' },
-          { url: 'https://blog.csdn.net/test-user/article/details/2', title: 'Article' },
-        ],
-      })),
+      probe: vi
+        .fn()
+        .mockResolvedValueOnce({
+          ...editorProbe(),
+          pageKind: 'management',
+          url: CSDN_ARTICLE_MANAGEMENT_URL,
+          publishedLinks: [
+            { url: 'https://blog.csdn.net/test-user/article/details/1', title: 'Article' },
+            { url: 'https://blog.csdn.net/test-user/article/details/2', title: 'Article' },
+          ],
+        })
+        .mockResolvedValueOnce({
+          ...editorProbe(),
+          pageKind: 'published-article',
+          url,
+          publishedLinks: [],
+        }),
     }
     const coordinator = new CsdnDraftRecoveryCoordinator(adapter as never)
-    await expect(
-      coordinator.recoverExactPublication({
-        expectedPlatformAccountId: ACCOUNT,
-        expectedTitle: 'Article',
-        navigate: async (url) => pageAt(url) as never,
-      }),
-    ).rejects.toThrow('需要人工选择')
+    const result = coordinator.recoverExactPublication({
+      expectedDraftId: id,
+      expectedPlatformAccountId: ACCOUNT,
+      expectedTitle: 'Article',
+      navigate: async (url) => pageAt(url) as never,
+    })
+    if (id === '3') await expect(result).rejects.toThrow('尚未找到')
+    else await expect(result).resolves.toMatchObject({ url })
   })
 })
 

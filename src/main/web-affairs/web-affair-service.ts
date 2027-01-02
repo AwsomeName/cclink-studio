@@ -1,6 +1,9 @@
+import { matchesCsdnPublication } from '../../shared/article-publishing/csdn-draft-anchor'
 import { areArticlePublishingRuntimeSnapshotsEqual } from '../../shared/article-publishing/article-publishing-types'
 import {
   canVerifySubmissionOnly,
+  platformReviewLabel,
+  platformReviewReasonCode,
   hasUnknownSubmissionResult,
 } from '../../shared/article-publishing/submission'
 import { phoneMaterialsHash, verifyManuscript } from '../article-publishing/manuscript'
@@ -696,6 +699,16 @@ export class WebAffairService {
         const bindings = attempt?.runtimeBindings.filter(
           (binding) => binding.executionGeneration === other.execution.currentGeneration,
         )
+        // A host-only review can finish without ever creating a new Agent or BrowserTask.
+        if (
+          platformReviewLabel(other) &&
+          attempt?.status === 'waiting-human' &&
+          !other.execution.lastAgentRunId &&
+          !other.execution.lastBrowserTaskRunId &&
+          bindings?.length === 0 &&
+          attempt.runtimeBindings.every((binding) => binding.status !== 'active')
+        )
+          return false
         return !(
           attempt?.status === 'waiting-human' &&
           !other.execution.lastAgentRunId &&
@@ -731,6 +744,11 @@ export class WebAffairService {
           currentAttempt?.status !== 'interrupted')
       )
         return this.transitionError('本稿没有可绑定的原稿续发证据，或重试授权已使用；只能核验')
+      if (
+        publishing.publication.reviewEffectKey &&
+        !canVerifySubmissionOnly(publishing, currentAttempt)
+      )
+        return this.transitionError('已提交审核，只可核验原 Attempt')
       let prepared: WebAffairOperationResult<WebAffair>
       if (currentAttempt?.status === 'interrupted') {
         prepared = await this.resumeArticlePublishingAttemptNow(
@@ -1302,6 +1320,135 @@ export class WebAffairService {
     })
   }
 
+  /** A review confirms acceptance of the dispatch, never publication. No Agent input. */
+  recordPlatformReview(
+    input: {
+      workspaceId: string
+      affairId: string
+      attemptId: string
+      executionGeneration: number
+      launchOperationId: string
+      uid: string
+      draftId: string
+      status: string
+      evidence:
+        | { adapterId: 'csdn'; url: string }
+        | { adapterId: 'toutiao'; urls: string[]; images: Array<{ src: string; loaded: boolean }> }
+    },
+    isCurrent: () => boolean,
+  ) {
+    return this.enqueueScoped(input.affairId, input.workspaceId, async () => {
+      const found = this.findAttempt(input.affairId, input.attemptId)
+      const publishing = found?.affair.articlePublishing
+      const code = platformReviewReasonCode(input.status)
+      const rejected = code === 'PLATFORM_REVIEW_REJECTED'
+      const proof = input.evidence
+      const effects = publishing?.sideEffects.filter(
+        (e) =>
+          e.kind === 'publish' &&
+          e.attemptId === input.attemptId &&
+          e.dispatchedAt &&
+          e.key !== publishing.csdnRetry?.previousEffectKey,
+      )
+      if (
+        !found ||
+        !publishing ||
+        !isCurrent() ||
+        publishing.adapterId !== proof.adapterId ||
+        !code ||
+        !input.uid ||
+        !input.draftId ||
+        publishing.draft?.platformAccountId !== input.uid ||
+        publishing.draft.platformDraftId !== input.draftId ||
+        found.attempt.accountId !== publishing.accountId ||
+        found.attempt.executionGeneration !== input.executionGeneration ||
+        found.attempt.launchOperationId !== input.launchOperationId ||
+        publishing.execution.currentAttemptId !== input.attemptId ||
+        publishing.execution.currentGeneration !== input.executionGeneration ||
+        publishing.execution.currentLaunchOperationId !== input.launchOperationId ||
+        !['preparing', 'running-ai'].includes(found.attempt.status) ||
+        !['running', 'preparing'].includes(publishing.execution.status) ||
+        !['publish', 'verify-publication'].includes(publishing.execution.currentStepId ?? '') ||
+        !['dispatched', 'verifying', 'result-unknown'].includes(publishing.publication.status) ||
+        effects?.length !== 1 ||
+        effects[0].executionGeneration > input.executionGeneration ||
+        (publishing.execution.currentStepId === 'publish' &&
+          (effects[0].executionGeneration !== input.executionGeneration ||
+            effects[0].browserTaskRunId !== found.attempt.browserTaskRunId)) ||
+        !publishing.checkpoints.some((step) => step.stepId === 'verify-publication') ||
+        !['dispatched', 'result-unknown', 'verified'].includes(effects[0].status) ||
+        (publishing.publication.reviewEffectKey &&
+          publishing.publication.reviewEffectKey !== effects[0].key) ||
+        (proof.adapterId === 'csdn'
+          ? !matchesCsdnPublication(proof.url, input.uid, input.draftId)
+          : proof.urls.length > 1 ||
+            proof.urls.some((url) => parseToutiaoPublicationUrl(url)?.id !== input.draftId) ||
+            !proof.images.length ||
+            proof.images.length !== publishing.assets.length ||
+            proof.images.some(
+              (image, i) => !image.loaded || image.src !== publishing.assets[i].platformUrl,
+            ))
+      )
+        return this.transitionError('平台审核证据与原账号、原稿或已派发动作不一致，只核验不重发')
+      const now = this.timestamp()
+      const reason = rejected
+        ? '平台审核未通过，保留提交记录，不自动重发'
+        : '等待平台审核，只核验发布结果，不重复提交'
+      const evidence =
+        '原账号 ' + input.uid + ' · 原稿 ' + input.draftId + ' · 平台状态 ' + input.status
+      const next = setArticlePublishingPlanResult(
+        {
+          ...publishing,
+          execution: { ...publishing.execution, currentStepId: 'verify-publication' },
+          publication: {
+            ...publishing.publication,
+            reviewEffectKey: effects[0].key,
+            status: 'dispatched',
+            observedAt: now,
+          },
+          sideEffects: publishing.sideEffects.map((e) =>
+            e.key === effects[0].key ? { ...e, status: 'verified', observedAt: now } : e,
+          ),
+          checkpoints: publishing.checkpoints.map((c) =>
+            c.stepId === 'publish'
+              ? {
+                  ...c,
+                  status: 'completed',
+                  finishedAt: c.finishedAt ?? now,
+                  error: undefined,
+                }
+              : c.stepId === 'verify-publication'
+                ? {
+                    ...c,
+                    status: 'waiting-human',
+                    finishedAt: undefined,
+                    error: { code, message: reason },
+                    evidence: [...c.evidence, evidence].slice(-40),
+                  }
+                : c,
+          ),
+        },
+        {
+          id: 'publication.verify',
+          status: rejected ? 'failed' : 'waiting',
+          reason,
+          evidence,
+          observedAt: now,
+          generation: input.executionGeneration,
+        },
+      )
+      return this.persistAffair(
+        reduceArticlePublishingLifecycle(
+          { ...found.affair, articlePublishing: next },
+          found.attempt,
+          'waiting-human',
+          now,
+          reason,
+        ),
+      )
+    })
+  }
+
   /** Main-only receipt location obtained from the uniquely matched management card. */
   recordToutiaoPublicationLocation(
     input: {
@@ -1463,6 +1610,45 @@ export class WebAffairService {
           ),
         },
         updatedAt: now,
+      })
+    })
+  }
+
+  recordWeiboRequestShape(
+    input: {
+      workspaceId: string
+      affairId: string
+      attemptId: string
+      executionGeneration: number
+      browserTaskRunId: string
+    },
+    key: string,
+    shape: string,
+  ) {
+    return this.enqueueScoped(input.affairId, input.workspaceId, async () => {
+      const found = this.findAttempt(input.affairId, input.attemptId)
+      const publishing = found?.affair.articlePublishing
+      const effect = publishing?.sideEffects.find((item) => item.key === key)
+      if (
+        !found ||
+        !publishing ||
+        publishing.adapterId !== 'weibo' ||
+        effect?.kind !== 'publish' ||
+        !effect.dispatchedAt ||
+        effect.attemptId !== input.attemptId ||
+        effect.executionGeneration !== input.executionGeneration ||
+        effect.browserTaskRunId !== input.browserTaskRunId
+      )
+        return this.transitionError('微博回执诊断不属于本次派发')
+      return this.persistAffair({
+        ...found.affair,
+        articlePublishing: {
+          ...publishing,
+          sideEffects: publishing.sideEffects.map((item) =>
+            item === effect ? { ...item, weiboRequestShape: shape.slice(0, 1400) } : item,
+          ),
+        },
+        updatedAt: this.timestamp(),
       })
     })
   }
@@ -3419,6 +3605,8 @@ export class WebAffairService {
     const node = affair?.flow.nodes.find((item) => item.id === input.nodeId)
     if (!affair || !node) return this.notFound('事务或节点不存在')
     const waitPlan = affair.waitPlans.find((item) => item.nodeId === node.id)
+    if (affair.articlePublishing?.publication.reviewEffectKey)
+      return this.transitionError('已提交审核，禁止创建新执行')
     const isDueCheck =
       node.status === 'waiting-external' &&
       Boolean(waitPlan && (waitPlan.status === 'due' || waitPlan.status === 'missed'))
@@ -3959,6 +4147,8 @@ export class WebAffairService {
     if (!parsed.success) return this.invalid('等待计划参数无效')
     const input = parsed.data
     const affair = this.findAffair(input.affairId)
+    if (affair?.articlePublishing?.publication.reviewEffectKey)
+      return this.transitionError('审核中的平台结果只能通过原发布事务核验')
     const node = affair?.flow.nodes.find((item) => item.id === input.nodeId)
     if (!affair || !node) return this.notFound('事务或节点不存在')
     if (TERMINAL_NODE_STATUSES.has(node.status)) return this.transitionError('终态节点不能安排检查')
@@ -4028,6 +4218,8 @@ export class WebAffairService {
     if (!parsed.success) return this.invalid('检查结果参数无效')
     const input = parsed.data
     const affair = this.findAffair(input.affairId)
+    if (affair?.articlePublishing?.publication.reviewEffectKey)
+      return this.transitionError('审核中的平台结果只能通过原发布事务核验')
     const node = affair?.flow.nodes.find((item) => item.id === input.nodeId)
     const plan = affair?.waitPlans.find((item) => item.nodeId === input.nodeId)
     if (!affair || !node || !plan) return this.notFound('等待节点或计划不存在')
@@ -4360,6 +4552,7 @@ export class WebAffairService {
     let changed = false
     const affairs = this.snapshot.affairs.map((affair) => {
       if (affair.archivedAt) return affair
+      if (platformReviewLabel(affair.articlePublishing)) return affair
       const interrupted = affair.attempts.filter((attempt) =>
         ['preparing', 'running-ai', 'checking-runtime', 'verifying'].includes(attempt.status),
       )
@@ -4727,6 +4920,11 @@ export class WebAffairService {
     ) {
       return this.transitionError('只有待人工处理的文章发布 Attempt 可以交还 Agent')
     }
+    if (
+      publishing.publication.reviewEffectKey &&
+      !canVerifySubmissionOnly(publishing, found.attempt)
+    )
+      return this.transitionError('审核记录不属于当前 Attempt')
     const carryUnusedCsdnRetry = hasCsdnRetryAuthorization(publishing)
     const resultVerificationOnly =
       !carryUnusedCsdnRetry &&
@@ -4769,7 +4967,9 @@ export class WebAffairService {
             ...node,
             status: 'running' as const,
             executor: 'ai' as const,
-            lastResultNote: '用户已处理人工卡点，等待 Agent 重新观察',
+            lastResultNote: publishing.publication.reviewEffectKey
+              ? '只读核验平台审核结果'
+              : '用户已处理人工卡点，等待 Agent 重新观察',
             availableTransitions: [...ALLOWED_TRANSITIONS.running],
             updatedAt: now,
           }
@@ -4839,7 +5039,9 @@ export class WebAffairService {
         found.affair,
         this.event(
           'attempt-returned',
-          '用户已处理文章发布人工卡点；恢复同一 Attempt 并要求新 Agent 重新观察',
+          publishing.publication.reviewEffectKey
+            ? '仅核验原稿平台审核结果，不重复提交'
+            : '用户已处理文章发布人工卡点；恢复同一 Attempt 并要求新 Agent 重新观察',
           now,
           { nodeId: found.attempt.nodeId, attemptId: found.attempt.id },
         ),
@@ -5114,6 +5316,14 @@ export class WebAffairService {
     }
     const now = this.timestamp()
     const publishing = found.affair.articlePublishing
+    if (
+      publishing.publication.reviewEffectKey &&
+      (publishing.execution.status !== 'preparing' ||
+        found.attempt.status !== 'preparing' ||
+        publishing.execution.currentAttemptId !== attemptId ||
+        publishing.execution.currentStepId !== 'verify-publication')
+    )
+      return this.transitionError('已提交审核，禁止重新启动发布')
     const currentStep =
       publishing.execution.status === 'preparing' &&
       publishing.publication.status !== 'not-started' &&
@@ -5850,6 +6060,8 @@ export class WebAffairService {
     ) {
       return { success: true, data: structuredClone(found.affair) }
     }
+    if (platformReviewLabel(publishing))
+      return { success: true, data: structuredClone(found.affair) }
     if (found.attempt.processedRuntimeEventIds?.includes(input.eventId)) {
       return { success: true, data: structuredClone(found.affair) }
     }
@@ -6061,6 +6273,8 @@ export class WebAffairService {
     if (publishing.execution.currentAttemptId !== input.attemptId) {
       return this.transitionError('报告的 Attempt 不是当前发布事务')
     }
+    if (['PLATFORM_REVIEW_BLOCKED', 'PLATFORM_REVIEW_REJECTED'].includes(input.error?.code ?? ''))
+      return this.transitionError('审核状态只能由主进程检查原账号和作品后记录')
     const checkpoint = publishing.checkpoints.find((item) => item.stepId === input.stepId)
     if (!checkpoint) return this.notFound('文章发布检查点不存在')
     if (checkpoint.status === 'completed' && input.status === 'completed') {
@@ -6106,7 +6320,10 @@ export class WebAffairService {
             evidence: input.evidence
               ? [...item.evidence, input.evidence].slice(-40)
               : item.evidence,
-            error: input.error,
+            error:
+              publishing.publication.reviewEffectKey && input.status !== 'completed'
+                ? item.error
+                : input.error,
           }
         : item,
     )
@@ -7390,6 +7607,7 @@ export class WebAffairService {
     ) {
       return this.transitionError('副作用授权不属于当前运行代次')
     }
+    if (publishing.publication.reviewEffectKey) return this.transitionError('已提交审核，只可核验')
     if (found.affair.submission && hasUnknownSubmissionResult(publishing))
       return this.transitionError('投稿结果未知，仅允许只读核查')
     const activeBrowserBinding = found.attempt.runtimeBindings.find(
@@ -7540,6 +7758,7 @@ export class WebAffairService {
     if (!found || !publishing || found.affair.kind !== 'article-publishing') {
       return this.notFound('文章发布 Attempt 不存在')
     }
+    if (publishing.publication.reviewEffectKey) return this.transitionError('已提交审核，只可核验')
     const effect = publishing.sideEffects.find((candidate) => candidate.key === sideEffectKey)
     if (
       !effect ||
@@ -7590,6 +7809,7 @@ export class WebAffairService {
     if (!found || !publishing || found.affair.kind !== 'article-publishing') {
       return this.notFound('文章发布 Attempt 不存在')
     }
+    if (publishing.publication.reviewEffectKey) return this.transitionError('已提交审核，只可核验')
     const effect = publishing.sideEffects.find((candidate) => candidate.key === sideEffectKey)
     if (
       !effect ||
@@ -7647,7 +7867,11 @@ export class WebAffairService {
     if (!effect || effect.executionGeneration !== executionGeneration) {
       return this.transitionError('副作用观察不属于当前授权')
     }
-    if (effect.status === 'verified' || effect.status === 'rejected') {
+    if (
+      publishing.publication.reviewEffectKey ||
+      effect.status === 'verified' ||
+      effect.status === 'rejected'
+    ) {
       return { success: true, data: structuredClone(found.affair) }
     }
     if (effect.status !== 'dispatched' && status !== 'rejected') {
@@ -7845,6 +8069,8 @@ export class WebAffairService {
   ) {
     return this.enqueueScoped(affairId, workspaceId, async () => {
       const affair = this.findAffair(affairId)
+      if (affair?.articlePublishing?.publication.reviewEffectKey)
+        return this.transitionError('已提交审核，只可核验原发布结果')
       if (
         affair?.submission &&
         affair.articlePublishing &&

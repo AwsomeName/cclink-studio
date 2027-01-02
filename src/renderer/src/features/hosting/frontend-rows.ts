@@ -1,3 +1,5 @@
+import { sameWorkspaceIdentity, type ProjectRef } from '@shared/workspace-ref'
+import { openRemoteFile } from '../cclink-remote/remote-file-navigation'
 import type { FrontendEntry } from '@shared/ipc/project-frontends'
 import { useTabStore } from '../../stores/tab-store'
 import { activateOrFocusTab } from '../../utils/activate-or-focus-tab'
@@ -12,7 +14,18 @@ const opening = new Set<string>()
 function pageName(entry: FrontendEntry) {
   return entry.kind === 'url' ? entry.name : entry.name || entry.path.split('/').at(-1)!
 }
-export function useFrontendRows(root: string) {
+export function loopbackHint(value: string) {
+  try {
+    const host = new URL(value).hostname.toLowerCase().replace(/\.$/, '')
+    if (host === 'localhost' || host === '[::1]' || /^127\.\d+\.\d+\.\d+$/.test(host))
+      return '指向本机，非远程主机'
+  } catch {
+    /* incomplete form input */
+  }
+}
+export function useFrontendRows(root: ProjectRef) {
+  const relative = (path: string) =>
+    path.replaceAll('\\', '/').slice(root.path.replace(/[\\/]+$/, '').length + 1)
   const pages = usePages(root)
   const { data, current } = pages
   const tabs = useTabStore((s) => s.tabs)
@@ -23,7 +36,7 @@ export function useFrontendRows(root: string) {
   const rows: FrontendEntry[] = []
   for (const tab of tabs) {
     if (!tab.filePath || !frontendTab(tab, root)) continue
-    const path = tab.filePath.slice(root.length + 1)
+    const path = relative(tab.filePath)
     if (seen.has(path)) continue
     seen.add(path)
     const entry = { kind: 'html' as const, id: '', path }
@@ -36,19 +49,22 @@ export function useFrontendRows(root: string) {
   function describe(entry: FrontendEntry) {
     const name = pageName(entry)
     const html = entry.kind === 'html'
+    const hint = root.kind === 'remote' && !html ? loopbackHint(entry.url) : undefined
     const detail = html ? entry.path : entry.url.split(/[?#]/)[0]
     return {
       key: html ? 'html:' + entry.path : 'url:' + entry.id,
       name,
-      detail,
+      hint,
+      detail: hint ? detail + ' · ' + hint : detail,
       suffix:
-        names.get(name)! > 1
+        hint ??
+        (names.get(name)! > 1
           ? html
             ? entry.path.split('/').at(-2)
             : new URL(entry.url).host
-          : undefined,
+          : undefined),
       selected: html
-        ? active?.filePath === root + '/' + entry.path
+        ? !!active?.filePath && relative(active.filePath) === entry.path
         : active?.hostingEntryId === entry.id,
       missing: html && data?.missing.includes(entry.id),
     }
@@ -59,18 +75,19 @@ export function useFrontendRows(root: string) {
     opening.add(key)
     try {
       if (entry.kind === 'html') {
-        await openLocalFile(root + '/' + entry.path, {
-          workspaceOnly: true,
-          restoreHtmlView: 'browser',
-          current: valid,
-        })
+        if (root.kind === 'remote') {
+          if (!openRemoteFile(root, entry.path)) throw Error()
+        } else
+          await openLocalFile(root.path + '/' + entry.path, {
+            workspaceOnly: true,
+            restoreHtmlView: 'browser',
+            current: valid,
+          })
       } else {
         const store = useTabStore.getState()
         const browsers = store.tabs.filter(
           (t) =>
-            t.workspaceRef?.kind === 'local' &&
-            t.workspaceRef.path === root &&
-            t.type === 'browser',
+            t.workspaceRef && sameWorkspaceIdentity(t.workspaceRef, root) && t.type === 'browser',
         )
         const existing =
           browsers.find(
@@ -85,10 +102,12 @@ export function useFrontendRows(root: string) {
           })
           await activateOrFocusTab(existing.id)
         } else
-          await openDefaultBrowserTab(
-            { kind: 'local', path: root },
-            { title: entry.name, initialUrl: entry.url, hostingEntryId: entry.id, current: valid },
-          )
+          await openDefaultBrowserTab(root, {
+            title: entry.name,
+            initialUrl: entry.url,
+            hostingEntryId: entry.id,
+            current: valid,
+          })
       }
       const opened = useTabStore.getState().getActiveTab()
       if (current() && opened && opened.type !== 'frontend-hosting' && frontendTab(opened, root))

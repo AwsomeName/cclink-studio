@@ -18,6 +18,7 @@ import { isWorkspaceTargetCurrent, useWorkspaceStore } from '../../stores/worksp
 import { useGitStore } from '../../stores/git-store'
 import { useToastStore } from '../../components/common/Toast'
 import { useDiaryNavigation } from './personal-diary-navigation'
+import { CapabilityHomeSettings } from '../custom-capability/CapabilityHome'
 import { showDefaultWorkspaceHome, showWorkspaceHome } from './workspace-home-navigation'
 import { cloneAndOpenWorkspace } from './local-workspace-open'
 import { findDailyDraft } from './diary-builtin-tasks'
@@ -503,6 +504,7 @@ function LocalSettings({
           </div>
         </div>
       </section>
+      <CapabilityHomeSettings />
       <LocalDirectoryCard
         workspace={ref}
         isPersonal={isPersonal}

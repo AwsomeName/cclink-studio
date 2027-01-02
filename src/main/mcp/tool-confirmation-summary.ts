@@ -85,6 +85,13 @@ export function summarizeToolConfirmation(
       rows.push({ label: '其余', value: `另有 ${previews.length - 8} 项，同批执行，失败回滚` })
     return rows
   }
+  if (toolName === 'cad_open_in_bambu_studio') {
+    return [
+      { label: '零件目录', value: String(params.partDir) },
+      { label: '锁定版本', value: String(params.versionFile) },
+      { label: '打开方式', value: 'Bambu Studio' },
+    ]
+  }
   if (toolName === 'cad_run_script') {
     const rows: ToolConfirmationSummaryRow[] = []
     if (typeof params.brief === 'string')

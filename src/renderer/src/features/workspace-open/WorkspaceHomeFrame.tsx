@@ -1,4 +1,5 @@
 import { isFixedSpacePath } from '@shared/fixed-spaces'
+import { CapabilityHome } from '../custom-capability/CapabilityHome'
 import { HostingHomeEntry } from '../personal-app/HostingPage'
 import { type ReactNode } from 'react'
 import { useWorkspaceStore } from '../../stores/workspace-store'
@@ -20,13 +21,15 @@ export function WorkspaceHomeFrame({
     return <div style={{ display: visible ? 'contents' : 'none' }}>{children}</div>
   return (
     <div className="workspace-home-frame" style={visible ? undefined : { display: 'none' }}>
-      {visible && (
-        <WorkspaceHomeToolbar
-          root={ref.path}
-          service={ref.kind === 'local' && <HostingHomeEntry key={revision} root={ref.path} />}
-        />
-      )}
-      {children}
+      <CapabilityHome visible={visible}>
+        {visible && (
+          <WorkspaceHomeToolbar
+            root={ref.path}
+            service={ref.kind === 'local' && <HostingHomeEntry key={revision} root={ref.path} />}
+          />
+        )}
+        {children}
+      </CapabilityHome>
     </div>
   )
 }

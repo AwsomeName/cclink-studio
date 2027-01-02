@@ -25,6 +25,13 @@ export type Page = {
 export type DialogAction = 'rename' | 'remove' | 'snapshots' | 'data' | 'source'
 interface Projection {
   root?: ProjectRef
+  homeId?: string | null
+  offline?: boolean
+  homeError?: string
+  temporaryDefault?: boolean
+  focusHome?: boolean
+  choosing?: { detail: CapabilityDetailDto; stay: boolean }
+  savingHome?: boolean
   items: CapabilitySummaryDto[]
   canUseAgent?: boolean
   warning?: string

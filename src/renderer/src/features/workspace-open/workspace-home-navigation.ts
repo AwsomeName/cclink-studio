@@ -69,7 +69,11 @@ export function showWorkspaceHome(
     openHosting(ref.path, 'apps')
     return true
   }
-  useUIStore.getState().showPanel('workspace-home')
+  if (
+    (section && section !== 'workspace') ||
+    (ref.kind === 'local' && isFixedSpacePath(useFixedSpacesStore.getState().spaces, ref.path))
+  )
+    useUIStore.getState().showPanel('workspace-home')
   if (useUIStore.getState().agentPanelMode === 'center')
     useUIStore.getState().setAgentPanelMode('right', source)
   useTabStore.getState().openTab({

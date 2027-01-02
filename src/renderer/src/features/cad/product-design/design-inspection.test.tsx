@@ -106,6 +106,7 @@ it('keeps CCLink text, versions and trial history accessible, clearing content o
   expect(button('新建或导入设计').disabled).toBe(true)
   expect(button('V1.step').disabled).toBe(false)
   expect(button('核验几何')).toBeUndefined()
+  expect(button('在 Bambu Studio 中打开')).toBeUndefined()
   expect(button('告诉 Agent')).toBeUndefined()
   expect(invoke.mock.calls.map(([request]) => request.action.kind).sort()).toEqual([
     'listDesigns',

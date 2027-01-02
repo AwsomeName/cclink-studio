@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { dirname, join } from 'node:path'
@@ -54,11 +55,15 @@ export function redact(text) {
     .replaceAll(homedir(), '~')
 }
 
+const signals = new AsyncLocalStorage()
+export const withSignal = (signal, task) => signals.run(signal, task)
+
 export async function command(cwd, file, args) {
   try {
     const { stdout } = await execute(file, args, {
       cwd,
       env: file === 'codexhost' ? hostEnv : env,
+      signal: signals.getStore(),
       timeout: 20000,
       maxBuffer: 16 * 1024 * 1024,
     })
