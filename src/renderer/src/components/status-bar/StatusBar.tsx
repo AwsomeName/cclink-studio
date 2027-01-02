@@ -19,6 +19,7 @@ import { RunningWork } from './RunningWork'
 import { KaggleBadge } from '../../features/hosts/KaggleBadge'
 import { ModalBadge } from '../../features/hosts/ModalHostOverview'
 import { ColabBadge } from '../../features/hosts/ColabHostOverview'
+import { TransferStatus } from '../../features/hosts/TransferEntry'
 import { HostStatusItem } from '../../features/hosts/HostStatusItem'
 import { ProjectSyncStatus, useProjectSyncPath } from '../../features/project-sync/ProjectSyncCard'
 import { useGitFetchSchedule } from '../../features/project-sync/git-remote-updates'
@@ -315,6 +316,7 @@ export function StatusBar(): React.ReactElement {
         </div>
 
         <div className="status-bar-right">
+          <TransferStatus />
           <UploadDialog />
           {drive?.authorized && workspacePath && !isFixedSpacePath(spaces, workspacePath) && (
             <button

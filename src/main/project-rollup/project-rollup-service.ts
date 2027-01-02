@@ -33,6 +33,7 @@ import {
   placed,
   undoWrite,
 } from './rollup-document'
+import { choosePhotos, legacyImages } from './rollup-images'
 import { rewrite, preservesRewrite } from './rollup-rewrite'
 import { readProfiles, sourceReport } from './rollup-synthesis'
 import { RollupStore } from './rollup-store'
@@ -469,6 +470,7 @@ export class ProjectRollupService {
       merged: Pick<Merged, 'text' | 'consumed' | 'entries' | 'unplaced'>
       mode?: RollupWrite['mode']
       input?: string
+      automaticImages?: string[]
       /** Continue the previous write, so that one undo covers both. */
       extend?: (text: string) => string | undefined
     },
@@ -521,7 +523,12 @@ export class ProjectRollupService {
       ]
     }
     state.consumed.push(...merged.consumed)
-    state.written = { date: c.today, hash: hash(merged.text), input: write.input }
+    state.written = {
+      date: c.today,
+      hash: hash(merged.text),
+      input: write.input,
+      automaticImages: write.automaticImages ?? state.written?.automaticImages,
+    }
     state.completed = c.today
     if (write.mode || merged.entries.length || before !== merged.text) await c.store.saveLast(next)
   }
@@ -656,7 +663,10 @@ export class ProjectRollupService {
           throw Error('正文已变化，请取消预览后重新汇总')
         const result = this.preview(latest, candidate, state)
         if (result.diffHash !== diffHash) throw Error('正文已变化，请重新核对差异')
-        if (candidate.mode !== 'incremental' && !preservesRewrite(latest, result.text))
+        if (
+          candidate.mode !== 'incremental' &&
+          !preservesRewrite(latest, result.text, candidate.retiredImages, candidate.automaticImages)
+        )
           throw Error('重写结果含敏感信息、结构异常或缺少图片，请取消后重新生成')
         if ((await this.write(c, latest, result.text, c.check)) !== 'saved')
           throw Error('正文有草稿或冲突，请保存后重新核对差异')
@@ -665,6 +675,7 @@ export class ProjectRollupService {
         await this.commit(c, state, {
           runId: candidate.runId,
           input: candidate.input,
+          automaticImages: candidate.automaticImages,
           before: latest,
           merged: result,
           mode: candidate.mode === 'incremental' ? undefined : candidate.mode,
@@ -687,6 +698,7 @@ export class ProjectRollupService {
   private async execute(c: Context, run: RollupRun, signal: AbortSignal, resetRetry: boolean) {
     await this.probeWrites.get(c.key)
     const state = await c.store.state()
+    const previousRun = state.run
     const prior = state.run?.date === c.today ? state.run : undefined
     if (state.lateDate !== c.today) state.late = []
     state.run = run
@@ -775,7 +787,7 @@ export class ProjectRollupService {
         return
       }
       const previous = (await docs.dates()).filter((d) => d < today).at(-1)
-      const carry = previous ? await docs.carry(previous, today) : undefined
+      const carry = previous ? await store.carry(docs, previous, today, previousRun) : undefined
       let before = await docs.read(today)
       if (!incremental && !before?.trim()) throw Error('请先打开今日正文并保存生成规则')
       if (before === undefined && carry === undefined) {
@@ -799,14 +811,12 @@ export class ProjectRollupService {
       if (replay && !selected.some((r) => r.reportDate === today))
         throw Error('今天没有已接收的汇报，正文未改')
       await progress('synthesizing', '正在核对产品方向、已有计划和各项目汇报')
-      const { reports, issues: readIssues } = await readReports(
-        snapshot,
-        selected,
-        today,
-        docs,
-        check,
-        c.local,
-      )
+      const {
+        reports,
+        issues: readIssues,
+        photos,
+        testPaths,
+      } = await readReports(snapshot, selected, today, docs, check, c.local)
       issues.push(...readIssues)
       if (selected.length && !reports.length) {
         blocked = true
@@ -814,19 +824,35 @@ export class ProjectRollupService {
       }
       const materials = {
         profiles: await readProfiles(snapshot, check),
-        reports: reports.map(sourceReport).sort((a, b) => a.path.localeCompare(b.path)),
-        pending: state.undecided ?? [],
+        reports: reports
+          .filter((r) => r.formalBody?.trim())
+          .map(sourceReport)
+          .sort((a, b) => a.path.localeCompare(b.path)),
+        pending: (state.undecided ?? []).map((b) => ({ ...b, images: [] })),
         homes: state.homes,
       }
       // The ledger drives discovery only. Never deprive the writer of already-read evidence.
       const fingerprint = hash(
-        JSON.stringify([today, rules, materials.profiles, materials.reports, materials.homes]),
+        JSON.stringify([
+          'visual-1',
+          order,
+          today,
+          rules,
+          materials.profiles,
+          materials.reports,
+          materials.homes,
+          photos.map((p) => p.path),
+          [...testPaths],
+        ]),
       )
       if (
         incremental &&
         !issues.length &&
         !materials.pending.length &&
         state.written?.hash === hash(base) &&
+        !prior?.branches.some((b) =>
+          Object.values(b.imageReasons ?? {}).some((reason) => reason.includes('视觉审核不可用')),
+        ) &&
         state.written.input === fingerprint
       ) {
         run.state = 'skipped'
@@ -841,9 +867,34 @@ export class ProjectRollupService {
           state.written?.date === previous &&
           base === carry &&
           state.written.hash === hash((await docs.read(previous)) ?? ''))
+      const evidencePaths = new Set(reports.flatMap((r) => r.images))
+      const previousWrite =
+        state.written?.automaticImages === undefined ? await store.last() : undefined
+      const retired =
+        state.written?.date === today && state.written.automaticImages !== undefined
+          ? state.written.automaticImages
+          : legacyImages(
+              base,
+              evidencePaths,
+              testPaths,
+              owned && previousWrite && !previousWrite.undone ? previousWrite.before : undefined,
+            )
+      if (photos.length) await progress('synthesizing', '正在查看候选配图，核对画面与项目进展')
+      const { selected: chosen, reasons } = await choosePhotos(
+        photos,
+        rules,
+        run,
+        order,
+        signal,
+        (req) => this.host.generate(req),
+      )
+      check()
       await progress('synthesizing', '正在通读全部资料，编写整篇项目进度与计划')
       const result = await rewrite({
         base,
+        retired,
+        selected: chosen,
+        testPaths,
         rules,
         run,
         materials,
@@ -852,6 +903,15 @@ export class ProjectRollupService {
         generate: (req) => this.host.generate(req),
       })
       check()
+      for (const branch of run.branches)
+        for (const path of branch.images ?? []) {
+          if (!reasons[path]) continue
+          ;(branch.imageReasons ??= {})[path] = result.automaticImages.some((t) => t.includes(path))
+            ? '已配入正文'
+            : reasons[path] === '视觉审核通过'
+              ? '正文未采用'
+              : reasons[path]
+        }
       const consumed = reports.map(({ projectId, reportDate, file }) => ({
         projectId,
         reportDate,
@@ -885,6 +945,10 @@ export class ProjectRollupService {
         date: today,
         revision: snapshot.revision,
         materials,
+        originalReports: reports
+          .filter((r) => r.images.length || r.body.trim() !== r.formalBody?.trim())
+          .map((r) => ({ path: r.file.path, body: r.body, images: r.images })),
+        imageSelection: { chosen, reasons, used: result.automaticImages },
         sources: result.sources,
         checks: result.checks,
         warnings,
@@ -916,6 +980,7 @@ export class ProjectRollupService {
               merged,
               mode: 'rewrite',
               input: fingerprint,
+              automaticImages: result.automaticImages,
             })
             removeProcessed(state, consumed)
             run.state = outcome
@@ -939,6 +1004,8 @@ export class ProjectRollupService {
         engine: run.engine,
         createdAt: Date.now(),
         input: fingerprint,
+        automaticImages: result.automaticImages,
+        retiredImages: retired,
         rulesHash: hash(rules),
         merged: { consumed, undecided: [], entries },
         markdown: result.markdown,

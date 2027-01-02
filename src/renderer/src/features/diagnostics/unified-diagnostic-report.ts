@@ -2,6 +2,7 @@ import type { DiagnosticLogSnapshot } from '@shared/diagnostics'
 import { formatRecentDiagnosticEntries, sanitizeDiagnosticText } from '@shared/diagnostics'
 import { APP_VERSION } from '../../app-metadata'
 import { GIT_SYNC_DIAGNOSTIC_TITLE, collectGitSyncDiagnostic } from './git-sync-diagnostic-report'
+import { RENDERER_ERROR_SECTION_TITLE, collectRendererErrors } from './renderer-error-report'
 import { collectCodexDiagnostic } from './codex-diagnostic-report'
 import { collectAndroidDiagnostic } from './android-diagnostic-report'
 import {
@@ -37,6 +38,7 @@ export async function collectUnifiedDiagnosticReport(
     codexSection,
     androidSection,
     gitSyncSection,
+    rendererErrorSection,
   ] = await Promise.all([
     collectSection('工作台状态', async () => {
       const diagnostics = await window.cclinkStudio.workspaceState.diagnostics()
@@ -73,6 +75,7 @@ export async function collectUnifiedDiagnosticReport(
     collectSection('本机 Codex 启动诊断', collectCodexDiagnostic),
     collectSection('Android 真机连接', collectAndroidDiagnostic),
     collectSection(GIT_SYNC_DIAGNOSTIC_TITLE, () => collectGitSyncDiagnostic()),
+    collectSection(RENDERER_ERROR_SECTION_TITLE, collectRendererErrors),
   ])
 
   const contextActionSection = collectSyncSection('上下文操作', () =>
@@ -97,6 +100,7 @@ export async function collectUnifiedDiagnosticReport(
       title: 'Agent 与当前会话',
       body: input.agentReport || '- Agent 诊断未生成',
     },
+    rendererErrorSection,
     workspaceSection,
     credentialSection,
     codexSection,

@@ -31,6 +31,7 @@ export interface MarkdownImageOptions extends ImageOptions {
     /** Notifies this document's images that their files may have changed. */
     subscribe?: (listener: () => void) => () => void
   }
+  journalImages?: boolean
   documentPath?: string
   onViewerContextMenu?: React.MouseEventHandler<HTMLImageElement>
 }
@@ -222,7 +223,8 @@ function MarkdownImageNodeView({
   editor,
   updateAttributes,
 }: NodeViewProps): React.ReactElement {
-  const { documentPath, onViewerContextMenu, resources } = extension.options as MarkdownImageOptions
+  const { documentPath, onViewerContextMenu, resources, journalImages } =
+    extension.options as MarkdownImageOptions
   const overLimit = resources && (node.attrs.resourceOverLimit || node.attrs.markdownSrc === null)
   const raw = String(node.attrs.markdownSrc ?? '')
   // Inline image data requires no file permission. Never treat other schemes
@@ -397,10 +399,22 @@ function MarkdownImageNodeView({
   )
 
   const openViewer = useCallback(() => {
-    if (resources && !embedded) return
+    if (resources && !embedded && !journalImages) return
     if (!directUrl && local.phase === 'oversize') setForced(true)
     setViewerOpen(true)
-  }, [local.phase, directUrl, resources, embedded])
+  }, [local.phase, directUrl, resources, embedded, journalImages])
+
+  const caption = [alt, title].filter(Boolean).join(' · ') || '待补充图片说明'
+  const neighbours = () =>
+    Array.from(editor.view.dom.querySelectorAll<HTMLImageElement>('[data-journal-image] img'))
+  const move = (offset: number) => {
+    const all = neighbours()
+    const current = imageRef.current
+    if (!current || all.length < 2) return
+    const target = all[(all.indexOf(current) + offset + all.length) % all.length]
+    setViewerOpen(false)
+    target.click()
+  }
 
   const shownWidth = dragWidth ?? width
 
@@ -412,31 +426,32 @@ function MarkdownImageNodeView({
       as={inline ? 'span' : 'figure'}
       className={`markdown-image-node${inline ? ' inline' : ''}${selected ? ' selected' : ''}`}
       data-markdown-image
-      data-sized={shownWidth ?? undefined}
+      data-journal-image={journalImages || undefined}
+      data-sized={journalImages ? undefined : (shownWidth ?? undefined)}
     >
       <Frame ref={frameRef} className="markdown-image-frame" onDoubleClick={openViewer}>
         {imageSource ? (
           <span
             className="markdown-image-sizer"
-            style={shownWidth ? { width: `${shownWidth}px` } : undefined}
+            style={!journalImages && shownWidth ? { width: `${shownWidth}px` } : undefined}
           >
             <img
               ref={imageRef}
-              {...(resources
+              {...(resources || journalImages
                 ? {
                     role: 'button',
                     tabIndex: 0,
                     onClick: (event: React.MouseEvent) => {
                       event.stopPropagation()
-                      if (embedded) openViewer()
-                      else resources.open(source)
+                      if (embedded || journalImages) openViewer()
+                      else resources?.open(source)
                     },
                     onKeyDown: (event: React.KeyboardEvent) => {
                       if (event.key === 'Enter' || event.key === ' ') {
                         event.preventDefault()
                         event.stopPropagation()
-                        if (embedded) openViewer()
-                        else resources.open(source)
+                        if (embedded || journalImages) openViewer()
+                        else resources?.open(source)
                       }
                     },
                     onError: () => setLocal({ phase: 'error', message: '图片无法解码' }),
@@ -444,11 +459,11 @@ function MarkdownImageNodeView({
                 : {})}
               src={imageSource}
               alt={alt}
-              title={resources ? (title ?? '打开图片') : title}
+              title={journalImages ? caption : resources ? (title ?? '打开图片') : title}
               draggable={false}
               decoding="async"
             />
-            {selected && editor.isEditable && (
+            {selected && editor.isEditable && !journalImages && (
               <button
                 type="button"
                 className="markdown-image-resize-handle"
@@ -476,15 +491,23 @@ function MarkdownImageNodeView({
           </Frame>
         )}
       </Frame>
-      {(alt || title) && (
-        <Caption className="markdown-image-caption">
-          {alt}
-          {alt && title ? ' · ' : ''}
-          {title}
+      {journalImages ? (
+        <Caption className="markdown-image-caption" title={caption}>
+          {caption}
         </Caption>
+      ) : (
+        (alt || title) && (
+          <Caption className="markdown-image-caption">
+            {alt}
+            {alt && title ? ' · ' : ''}
+            {title}
+          </Caption>
+        )
       )}
       {viewerOpen && (
         <MarkdownImageViewer
+          caption={journalImages ? caption : undefined}
+          move={journalImages && neighbours().length > 1 ? move : undefined}
           source={imageSource}
           localPath={directUrl || resources ? null : source}
           onContextMenu={onViewerContextMenu}
@@ -497,12 +520,16 @@ function MarkdownImageNodeView({
 
 /** Double-click: the original image over the window. Read-only; Esc or a click outside closes. */
 function MarkdownImageViewer({
+  caption,
+  move,
   source,
   localPath,
   onContextMenu,
   onClose,
 }: {
   source: string
+  caption?: string
+  move?: (offset: number) => void
   localPath: string | null
   onContextMenu?: React.MouseEventHandler<HTMLImageElement>
   onClose: () => void
@@ -510,6 +537,17 @@ function MarkdownImageViewer({
   const [natural, setNatural] = useState<{ width: number; height: number } | null>(null)
   const [size, setSize] = useState<number | null>(null)
   useEscapeDismiss(true, onClose)
+  useEffect(() => {
+    if (!move) return
+    const key = (event: KeyboardEvent) => {
+      if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return
+      event.preventDefault()
+      event.stopPropagation()
+      move(event.key === 'ArrowRight' ? 1 : -1)
+    }
+    window.addEventListener('keydown', key, true)
+    return () => window.removeEventListener('keydown', key, true)
+  }, [move])
   useEffect(() => {
     if (!localPath) return
     let cancelled = false
@@ -544,6 +582,16 @@ function MarkdownImageViewer({
       >
         ✕
       </button>
+      {move && (
+        <>
+          <button className="pj-image-previous" aria-label="上一张" onClick={() => move(-1)}>
+            ‹
+          </button>
+          <button className="pj-image-next" aria-label="下一张" onClick={() => move(1)}>
+            ›
+          </button>
+        </>
+      )}
       {source ? (
         <img
           src={source}
@@ -561,7 +609,7 @@ function MarkdownImageViewer({
       )}
       <div className="markdown-image-viewer-meta">
         {[
-          name,
+          caption ?? name,
           natural ? `${natural.width}×${natural.height}` : null,
           size !== null ? formatImageSize(size) : null,
         ]

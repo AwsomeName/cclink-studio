@@ -8,6 +8,7 @@ import { filterHostEntries, useHostEntries, type HostEntry, type HostFilter } fr
 import { useHostTerminalCounts } from './host-terminals'
 import { HostTags } from './HostTags'
 import { loadHosts, openHostDialog, probeAllHosts, useHostsStore } from './hosts-store'
+import { TransferEntry } from './TransferEntry'
 import { selectHost } from './navigation'
 import './hosts.css'
 
@@ -135,6 +136,7 @@ export function HostsSidebar(): React.ReactElement {
             导入 ssh config
           </button>
         </div>
+        <TransferEntry />
         <button
           type="button"
           className="hosts-btn hosts-btn-android"

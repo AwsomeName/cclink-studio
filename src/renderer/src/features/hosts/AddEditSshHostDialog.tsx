@@ -5,7 +5,8 @@ import { useCclinkStore } from '../../stores/cclink-store'
 import { HostDialog } from './HostDialog'
 import { hostErrorText, loadHosts, openHostDialog, probeHost, useHostsStore } from './hosts-store'
 import { openHostTerminal } from './host-terminals'
-import { selectHost } from './navigation'
+import { browse } from './transfer-view'
+import { selectTransfer, selectHost } from './navigation'
 
 type Environment = 'lan' | 'normal' | 'production'
 
@@ -19,12 +20,14 @@ export function AddEditSshHostDialog({
   name: initialName,
   links: initialLinks,
   address: initialAddress,
+  transferSide,
   connect,
 }: {
   id?: string
   name?: string
   links?: SshHost['links']
   address?: string
+  transferSide?: 'left' | 'right'
   connect?: boolean
 }): React.ReactElement {
   const hosts = useHostsStore((s) => s.snapshot?.hosts) ?? []
@@ -127,7 +130,10 @@ export function AddEditSshHostDialog({
           })
       await loadHosts()
       openHostDialog(null)
-      selectHost(saved.id, saved.name)
+      if (transferSide) {
+        browse(transferSide, saved.id)
+        selectTransfer()
+      } else selectHost(saved.id, saved.name)
       if (connect && !host) {
         try {
           await openHostTerminal(saved.id, saved.name)

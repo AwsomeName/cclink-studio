@@ -1,3 +1,5 @@
+import { reportParts, reportImage, type Photo } from './rollup-images'
+import { reportMedia } from '../daily-report/report-media'
 import { realpath, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
@@ -99,6 +101,7 @@ export type Report = {
   reportDate: string
   file: ReportFile
   body: string
+  formalBody?: string
   receipt?: string
   images: string[]
 }
@@ -113,6 +116,9 @@ export async function readReports(
   const files = new Map(snapshot.files.map((f) => [f.path, f]))
   const reports: Report[] = []
   const issues: string[] = []
+  const photos = new Map<string, Photo>(),
+    testPaths = new Set<string>()
+  const media = reportMedia()
   // Older reports are background, never late arrivals. Fall back through older
   // versions if a project's latest document is blank, unsafe or unavailable.
   const older = snapshot.files
@@ -159,33 +165,62 @@ export async function readReports(
       continue
     }
     const images: string[] = []
-    for (const match of body.matchAll(/!\[([^\]\n]*)\]\(([^\s)]+)(?:\s+"[^"]*")?\)/g)) {
-      const name = match[2]
-      try {
-        check()
-        const ext = asset.exec(name)?.[1]
-        if (!ext) throw Error()
-        const data = local
-          ? await safeBuffer(join(local, prefix, name), MAX_IMAGE)
-          : await files.get(prefix + name)?.read()
-        if (
-          !data ||
-          data.length > MAX_IMAGE ||
-          !(ext === 'png'
-            ? data.subarray(0, 8).toString('hex') === '89504e470d0a1a0a'
-            : data.subarray(0, 3).toString('hex') === 'ffd8ff')
-        )
-          throw Error()
-        const saved = await docs.saveAsset(data, ext, check)
-        if (!images.includes(saved)) images.push(saved)
-      } catch {
-        check()
-        issues.push(file.path + ' 有图片无效或无法保存，已省略')
+    const meta = receipt ? JSON.parse(receipt) : {}
+    const parts = reportParts(
+      body,
+      meta.projectId === projectId && meta.reportDate === reportDate && meta.reportKind === 'test',
+    )
+    const formalBody = parts
+      .filter(
+        (x) =>
+          !x.test && !(parts.length > 1 && /^# [a-z0-9-]+ · [0-9-]+ 至 [0-9-]+$/.test(x.plain)),
+      )
+      .map((x) => x.plain)
+      .join('\n')
+    for (const part of parts)
+      for (const match of part.text.matchAll(reportImage)) {
+        const name = match[2]
+        try {
+          check()
+          const ext = asset.exec(name)?.[1]
+          if (!ext) throw Error()
+          const data = local
+            ? await safeBuffer(join(local, prefix, name), MAX_IMAGE)
+            : await files.get(prefix + name)?.read()
+          if (
+            !data ||
+            data.length > MAX_IMAGE ||
+            !(ext === 'png'
+              ? data.subarray(0, 8).toString('hex') === '89504e470d0a1a0a'
+              : data.subarray(0, 3).toString('hex') === 'ffd8ff')
+          )
+            throw Error()
+          const saved = await docs.saveAsset(data, ext, check)
+          if (!images.includes(saved)) images.push(saved)
+          if (part.test || media.decorative(name) || media.decorative(match[1])) {
+            testPaths.add(saved)
+            ;(branch.imageReasons ??= {})[saved] = '测试附件或装饰图，仅留证据'
+          } else if (!photos.has(saved) && photos.size < 32) {
+            photos.set(saved, {
+              path: saved,
+              projectId,
+              context: part.plain.slice(Math.max(0, match.index - 720), match.index + 260),
+              bytes: data,
+            })
+          }
+        } catch {
+          check()
+          issues.push(file.path + ' 有图片无效或无法保存，已省略')
+        }
       }
-    }
     branch.images = [...new Set([...(branch.images ?? []), ...images])]
     if (!file.blob) file.blob = hash(body)
-    reports.push({ ...report, body, receipt, images })
+    reports.push({ ...report, body, formalBody, receipt, images })
   }
-  return { reports, issues }
+  return {
+    reports,
+    issues,
+    testPaths,
+    photos: [...photos.values()].filter((p) => !testPaths.has(p.path)),
+  }
 }

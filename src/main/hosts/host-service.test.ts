@@ -211,6 +211,16 @@ describe('HostService', () => {
     await hosts.load()
     const host = await hosts.create(withPassword)
     const launch = hosts.terminalLaunch(host.id)
+    const transfer = hosts.transferLaunch(host.id)
+    expect(transfer.command).toBe('/bin/ssh')
+    expect(transfer.args).toEqual(
+      expect.arrayContaining([
+        'BatchMode=yes',
+        'StrictHostKeyChecking=accept-new',
+        'root@192.168.1.8',
+      ]),
+    )
+    expect(JSON.stringify(transfer)).not.toContain(SECRET)
     expect(launch.command).toBe('/bin/sshpass')
     expect(launch.args.slice(0, 2)).toEqual(['-e', '/bin/ssh'])
     expect(launch.args).not.toContain('-p')
@@ -291,6 +301,10 @@ describe('HostService', () => {
       ['lab', false, true],
       ['pub', false, false],
     ])
+    expect(hosts.transferLaunch(added[1]!.id).args.at(-1)).toBe('pub')
+    expect(hosts.transferLaunch(added[1]!.id).args).not.toContain(
+      'StrictHostKeyChecking=accept-new',
+    )
     expect(hosts.terminalLaunch(added[1]!.id).args).toEqual(['pub'])
     expect((await hosts.scanSshConfig()).candidates.every((item) => item.imported)).toBe(true)
     expect(await hosts.importSshConfig(['lab'])).toEqual([])

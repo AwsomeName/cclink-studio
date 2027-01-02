@@ -11,6 +11,11 @@ import {
   type RendererLagWindowInput,
   type RuntimeLagReport,
 } from '../runtime-lag'
+import {
+  parseRendererErrorInput,
+  type RendererErrorEntry,
+  type RendererErrorInput,
+} from '../renderer-errors'
 
 export interface DiagnosticsApiContract {
   getBrowserLoginTrace: () => Promise<string[]>
@@ -22,6 +27,9 @@ export interface DiagnosticsApiContract {
   /** 运行期卡顿采样：界面每 10 秒上报一次长帧统计，主进程合并到同一时间窗口。 */
   reportRendererLag: (input: RendererLagWindowInput) => Promise<void>
   getRuntimeLag: () => Promise<RuntimeLagReport | null>
+  /** 界面崩溃：主进程同步落盘，重新加载、重启后仍可读。 */
+  recordRendererError: (input: RendererErrorInput) => Promise<void>
+  getRendererErrors: () => Promise<RendererErrorEntry[]>
 }
 
 export const diagnosticsIpc = {
@@ -44,4 +52,12 @@ export const diagnosticsIpc = {
     },
   ),
   getRuntimeLag: defineNoArgsIpc<RuntimeLagReport | null>('diagnostics:getRuntimeLag'),
+  recordRendererError: defineIpcInvoke<[RendererErrorInput], void>(
+    'diagnostics:recordRendererError',
+    (args) => {
+      if (args.length !== 1) throw new Error('IPC diagnostics:recordRendererError 需要 1 个参数')
+      return [parseRendererErrorInput(args[0])]
+    },
+  ),
+  getRendererErrors: defineNoArgsIpc<RendererErrorEntry[]>('diagnostics:getRendererErrors'),
 } as const

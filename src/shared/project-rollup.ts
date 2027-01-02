@@ -23,6 +23,7 @@ const execution = z.object({
   attempts: z.array(attempt),
   engine: engine.optional(),
 })
+const automaticImages = z.array(z.string().max(512)).optional()
 const branch = z.object({
   projectId: z.string(),
   result: z.enum(['accepted', 'rejected']),
@@ -35,6 +36,7 @@ const branch = z.object({
   receipt: z.string().optional(),
   summary: z.string().optional(),
   images: z.array(z.string()).optional(),
+  imageReasons: z.record(z.string(), z.string()).optional(),
   target: z.string().optional(),
 })
 export type RollupBranch = z.infer<typeof branch>
@@ -127,6 +129,8 @@ export const rollupCandidate = z
     rulesHash: z.string().optional(),
     input: z.string().optional(),
     baseText: z.string(),
+    automaticImages,
+    retiredImages: automaticImages,
     blocks: z.array(insertBlock).optional(),
     /** Reports already merged into a rewrite, recorded only when it is applied. */
     merged: z
@@ -179,6 +183,7 @@ export const rollupState = z.object({
       hash: z.string(),
       input: z.string().optional(),
       rewrite: z.boolean().optional(),
+      automaticImages,
     })
     .optional(),
   completed: day.optional(),

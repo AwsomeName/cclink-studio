@@ -3,6 +3,7 @@ import { hostsIpc, hostsIpcEvents, type HostsApi } from '../shared/ipc/hosts'
 import { invokeIpcContract } from './ipc-contract-client'
 
 export const hostsApi: HostsApi = {
+  transfer: (request) => invokeIpcContract(hostsIpc.transfer, request),
   revokeUsage: (grantId) => invokeIpcContract(hostsIpc.revokeUsage, grantId),
   onUsageChanged: (callback) => {
     const notify = () => callback()

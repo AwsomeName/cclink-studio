@@ -8,15 +8,18 @@ import './components/loading/LoadingScreen.css'
 import './components/workbench/markdown-editor.css'
 import './assets/windows-title-bar.css'
 import { installRendererDiagnosticCapture } from './features/diagnostics/renderer-diagnostic-log'
+import { installStartupErrorReport } from './features/diagnostics/renderer-error-report'
 import { installRendererStallDetector } from './utils/workspace-switch-trace'
 import { installRendererLagSampler } from './features/diagnostics/renderer-lag-sampler'
 
 installRendererDiagnosticCapture()
 installRendererStallDetector()
 installRendererLagSampler()
-ReactDOM.createRoot(document.getElementById('root')!).render(
+const root = document.getElementById('root')!
+installStartupErrorReport(root)
+ReactDOM.createRoot(root).render(
   <React.StrictMode>
-    <ErrorBoundary fallback={RootErrorFallback}>
+    <ErrorBoundary area="整个窗口" fallback={RootErrorFallback}>
       <App />
     </ErrorBoundary>
   </React.StrictMode>,

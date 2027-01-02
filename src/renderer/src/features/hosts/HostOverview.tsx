@@ -23,7 +23,9 @@ import { AndroidHostOverview } from './AndroidHostOverview'
 import { sshTarget, useHostProjects, useSelectedHostEntry, type HostEntry } from './host-entries'
 import { closeHostTerminals, openCurrentHostTerminal } from './host-terminals'
 import { hostErrorText, loadHosts, openHostDialog, probeHost, useHostsStore } from './hosts-store'
-import { selectHost } from './navigation'
+import { selectHost, TRANSFER_SCOPE_ID, selectTransfer } from './navigation'
+import { browse } from './transfer-view'
+import { HostTransferPage } from './HostTransferPage'
 import './hosts.css'
 
 const toast = useToastStore.getState().show
@@ -54,9 +56,11 @@ function useAction(): [boolean, (action: () => Promise<unknown>) => void] {
 }
 
 export function HostOverview(): React.ReactElement {
+  const transfer = useHostsStore((s) => s.selectedId === TRANSFER_SCOPE_ID)
   const entry = useSelectedHostEntry()
   const loaded = useHostsStore((s) => s.snapshot !== null)
   const error = useHostsStore((s) => s.error)
+  if (transfer) return <HostTransferPage />
   return (
     <main className="hosts-overview">
       {entry ? (
@@ -69,7 +73,7 @@ export function HostOverview(): React.ReactElement {
 }
 
 function Overview({ entry }: { entry: HostEntry }): React.ReactElement {
-  const { ssh, codexhost, cclink, share } = entry
+  const { ssh, sshChannel, codexhost, cclink, share } = entry
   const ref = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const target = hostDesktopTarget(entry.id, ref)
   const [busy, run] = useAction()
@@ -128,6 +132,17 @@ function Overview({ entry }: { entry: HostEntry }): React.ReactElement {
               &gt;_ {target ? '打开 SSH 终端' : '打开本机终端'}
             </button>
           )}
+          {(ssh || entry.local) && (
+            <button
+              className="hosts-btn"
+              onClick={() => {
+                browse('left', entry.id)
+                selectTransfer()
+              }}
+            >
+              ⇄ 文件互传
+            </button>
+          )}
           {target && <RemoteDesktopLaunchButton target={target} compact={false} />}
           {ssh && (
             <>
@@ -138,11 +153,13 @@ function Overview({ entry }: { entry: HostEntry }): React.ReactElement {
                 onClick={() =>
                   run(async () => {
                     const result = await probeHost(ssh.id)
-                    if (result) toast(result.message, result.reachable ? 'success' : 'error')
+                    if (!result) return
+                    if (result.reachable) toast(result.message, 'success')
+                    else toast('SSH 未连通：' + result.message, 'error')
                   })
                 }
               >
-                测试连接
+                测试 SSH 连接
               </button>
               {ssh.auth === 'password' && (
                 <button
@@ -203,6 +220,9 @@ function Overview({ entry }: { entry: HostEntry }): React.ReactElement {
               SSH 连接通道
               <small>来源：{ssh.source === 'ssh-config' ? '~/.ssh/config' : '手工登记'}</small>
             </h2>
+            {sshChannel && (
+              <span className={`hosts-pill ${sshChannel.status}`}>{sshChannel.statusText}</span>
+            )}
             {ssh.auth === 'key' && (
               <button
                 type="button"
@@ -214,6 +234,12 @@ function Overview({ entry }: { entry: HostEntry }): React.ReactElement {
               </button>
             )}
           </div>
+          {sshChannel?.status === 'offline' && entry.status === 'online' && (
+            <p className="hosts-notice warn">
+              远程项目走其他通道，不受影响。SSH
+              终端和文件互传暂不可用，请核对目标地址是否已变化，以及对方是否开启了远程登录。
+            </p>
+          )}
           <dl>
             <div>
               <dt>目标地址</dt>

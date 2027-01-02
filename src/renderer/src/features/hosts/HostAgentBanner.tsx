@@ -1,10 +1,18 @@
 import { useSelectedHostEntry } from './host-entries'
-import { openHostDialog } from './hosts-store'
+import { TRANSFER_SCOPE_ID } from './navigation'
+import { useHostsStore, openHostDialog } from './hosts-store'
 import './hosts.css'
 
 /** Above the chat on the hosts page: which host "this host" means, and whether AI may use it. */
 export function HostAgentBanner(): React.ReactElement | null {
   const entry = useSelectedHostEntry()
+  const transfer = useHostsStore((s) => s.selectedId === TRANSFER_SCOPE_ID)
+  if (transfer)
+    return (
+      <div className="hosts-banner">
+        在左右两栏拖动或点击「复制」发送文件。远程互传经过本机，不在本机留副本。
+      </div>
+    )
   if (!entry) return null
   if (entry.local)
     return (

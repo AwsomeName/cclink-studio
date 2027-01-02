@@ -722,6 +722,32 @@ export class HostService implements HostAgentExposure {
     return (this.options.probeAlias ?? probeThroughSsh)(ssh, host.alias)
   }
 
+  transferLaunch(id: string) {
+    this.assertReady()
+    const host = this.require(id)
+    const command = this.find('ssh')
+    if (!command) throw new Error('没有找到系统 SSH')
+    return {
+      command,
+      args: [
+        '-T',
+        '-o',
+        'BatchMode=yes',
+        '-o',
+        'ConnectTimeout=10',
+        '-o',
+        'ServerAliveInterval=10',
+        '-o',
+        'ServerAliveCountMax=3',
+        '-o',
+        'ClearAllForwardings=yes',
+        '-o',
+        'ForwardAgent=no',
+        ...this.sshArgs(host),
+      ],
+    }
+  }
+
   /** Command for a Studio terminal the user opens. The renderer only ever names the host. */
   terminalLaunch(id: string): HostTerminalLaunch {
     this.assertReady()
@@ -1150,6 +1176,7 @@ const networkErrors: Record<string, string> = {
   EAI_AGAIN: '域名解析失败，请检查网络',
   ECONNREFUSED: '主机拒绝连接，请检查端口和 SSH 服务',
   EHOSTUNREACH: '主机不可达，请检查网络或主机是否开机',
+  EHOSTDOWN: '主机不可达，请检查网络或主机是否开机',
   ENETUNREACH: '网络不可达',
   ETIMEDOUT: '连接超时',
 }

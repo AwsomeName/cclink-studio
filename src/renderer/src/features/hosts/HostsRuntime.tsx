@@ -29,7 +29,7 @@ import {
   setSelectedHost,
   useHostsStore,
 } from './hosts-store'
-import { hostTabTitle, selectHost } from './navigation'
+import { TRANSFER_SCOPE_ID, TRANSFER_TITLE, hostTabTitle, selectHost } from './navigation'
 
 const PROBE_INTERVAL_MS = 60_000
 
@@ -121,7 +121,9 @@ function ActiveHosts(): React.ReactElement {
   useEffect(() => {
     if (ref.kind !== 'local') return
     void window.cclinkStudio.hosts
-      .focus({ hostId: selectedId, workspacePath: ref.path })
+      .focus(
+        selectedId === TRANSFER_SCOPE_ID ? null : { hostId: selectedId, workspacePath: ref.path },
+      )
       .catch((error) => console.warn('[Hosts] 当前主机未同步给对话:', error))
   }, [ref, selectedId])
   useEffect(() => () => void window.cclinkStudio.hosts.focus(null).catch(() => {}), [])
@@ -166,7 +168,8 @@ function ActiveHosts(): React.ReactElement {
 
 /** Restoring a workspace clears the Tab scope, so put the selected host back whenever that happens. */
 function useHostTabScope(selected: HostEntry | undefined, selectedId: string): void {
-  const title = hostTabTitle(selected?.name ?? '主机')
+  const title =
+    selectedId === TRANSFER_SCOPE_ID ? TRANSFER_TITLE : hostTabTitle(selected?.name ?? '主机')
   useLayoutEffect(() => {
     const reconcile = (): void => {
       // Hydration publishes before the old HostsRuntime unmounts. Never restore a

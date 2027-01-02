@@ -81,6 +81,7 @@ function PastDay({
         title={title}
         source={source}
         resources={resources}
+        journalImages
         onSource={() => p.setPanel('source')}
         renderToolbar={(tools) => (
           <div className="editor-toolbar compact">
@@ -428,6 +429,7 @@ function JournalBody() {
             key={path}
             filePath={path}
             tabId={'journal:' + path}
+            journalImages
             compact
             toolbarLead={
               <span className="pj-toolbar-lead">

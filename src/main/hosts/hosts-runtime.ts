@@ -1,4 +1,5 @@
-import { app } from 'electron'
+import { HostFileTransferService } from './host-file-transfer-service'
+import { app, powerSaveBlocker } from 'electron'
 import { join } from 'node:path'
 import { hostsIpc } from '../../shared/ipc/hosts'
 import {
@@ -45,7 +46,7 @@ export function registerHostsIpc(
 
 /** Starts before terminals and Agents. An unreadable catalog degrades only the hosts page. */
 export function createHostsRuntime(runtime: CclinkStudioRuntimeState): RuntimeService {
-  let dispose: (() => void) | undefined
+  let dispose: (() => Promise<void>) | undefined
   return {
     name: 'hosts',
     async start() {
@@ -65,23 +66,35 @@ export function createHostsRuntime(runtime: CclinkStudioRuntimeState): RuntimeSe
       runtime.hostService = service
       const unregister = registerHostAgentExposure(service)
       const registrations = new TrustedIpcRegistrationScope()
-      dispose = () => {
+      const transfers = new HostFileTransferService(
+        join(app.getPath('userData'), 'hosts'),
+        (id) => service.transferLaunch(id),
+        () => {
+          try {
+            const token = powerSaveBlocker.start('prevent-app-suspension')
+            return () => powerSaveBlocker.stop(token)
+          } catch {
+            return () => {}
+          }
+        },
+      )
+      await transfers.load()
+      dispose = async () => {
         registrations.dispose()
         unregister()
         runtime.hostService = null
+        await transfers.stop()
       }
-      registerHostsIpc(
-        service,
-        {
-          assert: trusted.assert.bind(trusted),
-          isTrusted: trusted.isTrusted.bind(trusted),
-          ipcRegistrations: registrations,
-        },
-        () => runtime.codexHostDelegation,
-      )
+      const guard = {
+        assert: trusted.assert.bind(trusted),
+        isTrusted: trusted.isTrusted.bind(trusted),
+        ipcRegistrations: registrations,
+      }
+      registerTrustedIpcContract(hostsIpc.transfer, guard, (_event, q) => transfers.handle(q))
+      registerHostsIpc(service, guard, () => runtime.codexHostDelegation)
     },
-    stop() {
-      dispose?.()
+    async stop() {
+      await dispose?.()
       dispose = undefined
     },
   }

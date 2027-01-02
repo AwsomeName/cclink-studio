@@ -3,6 +3,7 @@ import { getMainDiagnosticLogSnapshot } from '../diagnostics/main-diagnostic-log
 import { registerTrustedIpcContract, type TrustedRendererGuard } from './trusted-renderer-guard'
 import { probeCodexRuntime } from '../agent/codex-runtime-diagnostics'
 import { getWorkspaceSwitchTrace } from '../diagnostics/workspace-switch-trace-store'
+import { getRendererErrorStore } from '../diagnostics/renderer-error-store'
 import { getRuntimeLagSampler } from '../diagnostics/runtime-lag-sampler'
 
 export function registerDiagnosticsIpc(
@@ -57,6 +58,16 @@ export function registerDiagnosticsIpc(
   )
   registerTrustedIpcContract(diagnosticsIpc.getRuntimeLag, trustedRendererGuard, () => {
     return getRuntimeLagSampler()?.report() ?? null
+  })
+  registerTrustedIpcContract(
+    diagnosticsIpc.recordRendererError,
+    trustedRendererGuard,
+    (_e, input) => {
+      getRendererErrorStore()?.record(input)
+    },
+  )
+  registerTrustedIpcContract(diagnosticsIpc.getRendererErrors, trustedRendererGuard, () => {
+    return getRendererErrorStore()?.list() ?? []
   })
   return async () => {
     lifetime.abort()

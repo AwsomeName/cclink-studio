@@ -685,6 +685,7 @@ export function ProjectStrip({
                   className={`project-strip-item ${audioByProject.has(key) ? 'has-audio' : ''} ${active ? 'active' : ''} ${pending ? 'pending' : ''} ${draggingKey === key ? 'dragging' : ''} ${dropClass}`}
                   aria-busy={pending || undefined}
                   draggable={!workspaceBusy}
+                  data-project-entry
                   data-project-path={remote ? undefined : path}
                   data-workspace-key={remote ? key : undefined}
                   title={activity.title}

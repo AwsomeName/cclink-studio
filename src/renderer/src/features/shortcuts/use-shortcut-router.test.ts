@@ -132,6 +132,9 @@ it.each(['settings', 'memory'] as const)(
     const previous = useAppPageStore.getState()
     try {
       useAppPageStore.setState({ page })
+      expect(isCommandBlockedBySettings('workspace.nextProject')).toBe(false)
+      expect(isCommandBlockedBySettings('workspace.prevProject')).toBe(false)
+      expect(isCommandBlockedBySettings('tab.nextTab')).toBe(true)
       expect(isCommandBlockedBySettings('workbench.reopenClosedTab')).toBe(false)
       expect(isCommandBlockedBySettings('workbench.closeTab')).toBe(true)
       expect(isCommandBlockedBySettings('workbench.newTab')).toBe(true)
@@ -155,11 +158,15 @@ it('allows reopening from WeChat but not through another overlay or dialog', () 
   try {
     useAppPageStore.setState({ page: 'wechat' })
     expect(blocked()).toBe(false)
+    expect(blocked('workspace.nextProject')).toBe(false)
+    expect(blocked('workspace.prevProject')).toBe(false)
     expect(blocked('workbench.closeTab')).toBe(true)
     expect(blocked(undefined, true)).toBe(true)
     const close = registerFloatingSurface()
     try {
       expect(blocked()).toBe(true)
+      expect(blocked('workspace.nextProject')).toBe(true)
+      expect(blocked('workspace.prevProject')).toBe(true)
     } finally {
       close()
     }

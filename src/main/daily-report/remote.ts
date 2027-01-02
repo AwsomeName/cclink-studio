@@ -662,6 +662,7 @@ export async function remoteReport(
       if (result.status === '昨日无新进展')
         return {
           status: result.status,
+          ...(result.notice === '测试汇报已隔离，未写入正式日报' ? { notice: result.notice } : {}),
           reportedAt: typeof result.reportedAt === 'string' ? result.reportedAt : undefined,
         }
       progress?.(total, total, '核验远端汇报回执')

@@ -50,6 +50,31 @@ describe('host entries', () => {
     expect(entries[0]!.statusText).toBe('在线 · 4 ms')
   })
 
+  it('keeps a host online when only its SSH channel is down', () => {
+    const down = { reachable: false, message: '连接失败', checkedAt: 1 }
+    const build = (kind: string) =>
+      buildHostEntries({
+        ...sources,
+        probes: { h1: down, h2: down },
+        machineProbes: {
+          m1:
+            kind === 'online'
+              ? { kind, data: { filesAvailable: true } }
+              : { kind, category: 'offline', code: 'unreachable' },
+        },
+      } as unknown as Parameters<typeof buildHostEntries>[0])
+    const [linked, sshOnly] = build('online')
+    expect(linked).toMatchObject({
+      status: 'online',
+      statusText: '在线 · CodexHost',
+      sshChannel: { status: 'offline', statusText: '未连通 · 连接失败' },
+    })
+    expect(sshOnly).toMatchObject({ status: 'offline', statusText: '离线 · 连接失败' })
+    expect(filterHostEntries(build('online'), 'online', '').map((e) => e.id)).toContain('h1')
+    expect(build('probing')[0]!.status).toBe('checking')
+    expect(build('error')[0]).toMatchObject({ status: 'offline', statusText: '离线 · 连接失败' })
+  })
+
   it('does not claim a stale CCLink device is online', () => {
     const stale = buildHostEntries({ ...sources, serversStale: true })
     expect(stale.find((entry) => entry.id === 'cclink:s1')?.status).toBe('unknown')

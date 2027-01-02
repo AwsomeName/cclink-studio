@@ -532,3 +532,60 @@
     margin-right: 10px;
   }
 }
+
+/* Keep adjacent block images together without changing the Markdown or the editor tree. */
+.pj-doc .tiptap :is(.node-image, .node-inlineImage):has([data-journal-image]) {
+  display: inline-block;
+  width: min(180px, calc(100% - 10px));
+  margin: 6px 10px 6px 0;
+  vertical-align: top;
+  white-space: normal;
+}
+.pj-doc .tiptap-editor .tiptap .markdown-image-node[data-journal-image]:is(figure, span) {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  padding: 0;
+  margin: 0;
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  overflow: hidden;
+}
+.pj-doc .tiptap-editor .tiptap [data-journal-image] .markdown-image-sizer {
+  width: 100%;
+}
+.pj-doc .tiptap-editor .tiptap [data-journal-image] .markdown-image-sizer img[role='button'] {
+  width: 100%;
+  height: 108px;
+  object-fit: contain;
+  cursor: zoom-in;
+}
+.pj-doc .tiptap-editor .tiptap .markdown-image-node[data-journal-image] .markdown-image-caption {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin: 0;
+  padding: 0 7px;
+  margin-block: 6px;
+  font-size: 12px;
+  line-height: 17px;
+  text-align: left;
+  white-space: normal;
+}
+.markdown-image-viewer :is(.pj-image-previous, .pj-image-next) {
+  position: absolute;
+  top: 50%;
+  color: white;
+  background: transparent;
+  border: 0;
+  font-size: 32px;
+  cursor: pointer;
+}
+.pj-image-previous {
+  left: 10px;
+}
+.pj-image-next {
+  right: 10px;
+}

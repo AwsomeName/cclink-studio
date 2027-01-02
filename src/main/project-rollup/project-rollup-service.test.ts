@@ -134,7 +134,8 @@ it('defaults off, validates IPC and uses a scoped FileService even after a works
   })
   const saved = await readFile(path, 'utf8')
   expect(saved).not.toContain('report/app')
-  expect(saved).toContain('../../assets/' + hash(image) + '.png')
+  expect(saved).not.toContain('../../assets/')
+  expect(view.state.run?.branches[0].images).toContain('../../assets/' + hash(image) + '.png')
   expect(await readFile(join(dirname(path), '../../assets', hash(image) + '.png'))).toEqual(image)
   expect(generate.mock.calls[0][0].prompt).toContain('仅写真实进展')
   expect((await service.getView({ source })).last?.entries).toMatchObject([
@@ -874,4 +875,103 @@ it('never writes an unresolved second draft or starts a third draft', async () =
   expect(view.candidate?.warnings[0].message).toContain('错误的上线时间')
   expect(view.candidate?.diff.join('')).toContain('修订稿')
   expect(await readFile(path, 'utf8')).toBe(base)
+})
+
+it('removes legacy upload exercises on rewrite and apply while preserving manual references and original evidence', async () => {
+  const bytes = Buffer.from('89504e470d0a1a0a00', 'hex')
+  const dir = join(dirname(report), 'assets/2026-12')
+  await mkdir(dir, { recursive: true })
+  await writeFile(join(dir, 'example.png'), bytes)
+  const raw = [
+    '采集截至 2026-12-31 03:11',
+    '供远程日报上传和预览测试使用。',
+    '![项目进展](assets/2026-12/example.png)',
+    '采集截至 2026-12-31 11:00',
+    '样机结构改进',
+  ].join('\n')
+  await writeFile(report, raw)
+  const src = '../../assets/' + hash(bytes) + '.png'
+  const manual = '![手工保留的参考](' + src + ')'
+  const { docs, store } = await service.context(source)
+  await writeFile(
+    path,
+    base +
+      '\n' +
+      manual +
+      '\n日报上传和同日多图预览保留了两张图标，检查漏图。\n![应用图标](' +
+      src +
+      ')',
+  )
+  const view = await finish(await service.run({ source, kind: 'rewrite' }))
+  const request = generate.mock.calls[0][0]
+  expect(request.prompt).not.toContain('预览测试使用')
+  expect(request.prompt).not.toContain('应用图标')
+  expect(request.prompt).not.toContain('检查漏图')
+  expect(request.prompt).toContain('样机结构改进')
+  expect(request.images).toBeUndefined()
+  expect(view.state.run?.branches[0].images).toEqual([src])
+  expect(view.state.run?.branches[0].imageReasons?.[src]).toContain('测试附件')
+  await service.apply({
+    source,
+    candidateId: view.candidate!.id,
+    diffHash: view.candidate!.diffHash,
+  })
+  const saved = await docs.read(today)
+  expect(saved).toContain(manual)
+  expect(saved).not.toContain('应用图标')
+  expect(await readFile(report, 'utf8')).toBe(raw)
+  expect(await readFile(join(dirname(path), src))).toEqual(bytes)
+  expect((await store.last())?.before).toContain('应用图标')
+})
+it('does not copy an automatic photo on the first background update of the day', async () => {
+  const { docs, store } = await service.context(source)
+  const previous = (await docs.dates())[0]
+  const src = '../../assets/' + '1'.repeat(64) + '.jpg'
+  const automatic = '![样机结构展示](' + src + ')'
+  const manual = '![人工记录](' + src + ')'
+  await rm(path)
+  const body = base + '\n' + automatic + '\n' + manual
+  await writeFile(docs.path(previous), body)
+  await store.saveState({
+    ...(await store.state()),
+    written: { date: previous, hash: hash(body), automaticImages: [automatic] },
+  })
+  await finish(await service.run({ source, kind: 'incremental' }))
+  expect(await docs.read(today)).toContain(manual)
+  expect(await docs.read(today)).not.toContain(automatic)
+  expect(await docs.read(previous)).toBe(body)
+})
+it('migrates a previous writer addition only when corroborated by branch evidence', async () => {
+  const { docs, store } = await service.context(source)
+  const previous = (await docs.dates())[0]
+  const path = '../../assets/' + 'c'.repeat(64) + '.jpg'
+  const auto = '![应用图标](' + path + ')'
+  const manual = '![人工参考](' + path + ')'
+  const after = [base, '', '日报上传和同日多图预览测试图标', '', auto, '', '进展'].join('\n')
+  await writeFile(docs.path(previous), after + '\n' + manual)
+  await store.saveLast({
+    date: previous,
+    at: 1,
+    runId: 'x',
+    before: base,
+    after,
+    consumed: [],
+    undecided: [],
+    entries: [],
+  })
+  await store.saveState({
+    ...(await store.state()),
+    written: { date: previous, hash: hash(after) },
+    run: {
+      id: 'x',
+      date: previous,
+      trigger: 'manual',
+      state: 'succeeded',
+      startedAt: 1,
+      attempts: [],
+      branches: [{ projectId: 'app', result: 'accepted', images: [path] }],
+    },
+  })
+  expect(await store.carry(docs, previous, today)).toBe([base, '', '进展', manual].join('\n'))
+  expect(await docs.read(previous)).toContain(auto)
 })

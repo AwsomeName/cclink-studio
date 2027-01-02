@@ -158,13 +158,14 @@ function isShortcutCommandAvailable(commandId: string): boolean {
 }
 
 const REOPEN_TAB = 'workbench.reopenClosedTab'
+const PROJECT_CYCLE_COMMANDS = ['workspace.nextProject', 'workspace.prevProject']
 
-// 个人微信整页也会登记浮层。恢复可离开该页面，但不能穿过其上的菜单或弹窗。
+// 个人微信整页也会登记浮层。恢复标签、切换项目可离开该页面，但不能穿过其上的菜单或弹窗。
 function blocksFloatingShortcut(commandId: string, open: boolean): boolean {
   return (
     open &&
     !(
-      commandId === REOPEN_TAB &&
+      (commandId === REOPEN_TAB || PROJECT_CYCLE_COMMANDS.includes(commandId)) &&
       useAppPageStore.getState().page === 'wechat' &&
       onlyPageSurfaceOpen()
     )
@@ -189,6 +190,7 @@ export function shouldSuppressShortcutForUi(input: {
 /** Studio 设置与记忆页里能用的快捷键：允许恢复并展示 Tab，其他隐藏 Tab 的操作仍拦截。 */
 const SETTINGS_PAGE_COMMANDS = new Set([
   REOPEN_TAB,
+  ...PROJECT_CYCLE_COMMANDS,
   'workbench.toggleSidebar',
   'workbench.toggleAgentPanel',
   'agent.newConversation',

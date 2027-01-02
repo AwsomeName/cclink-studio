@@ -11,6 +11,7 @@ import { formatWorkspaceSwitchTraceReport } from '@shared/workspace-switch-trace
 import { formatRuntimeLagReport } from '@shared/runtime-lag'
 import { APP_VERSION } from '../../app-metadata'
 import { GIT_SYNC_DIAGNOSTIC_TITLE, collectGitSyncDiagnostic } from './git-sync-diagnostic-report'
+import { RENDERER_ERROR_SECTION_TITLE, collectRendererErrors } from './renderer-error-report'
 import { collectCodexDiagnostic } from './codex-diagnostic-report'
 import { collectAndroidDiagnostic } from './android-diagnostic-report'
 import {
@@ -59,6 +60,7 @@ export async function collectFrameworkDiagnosticReport(): Promise<string> {
     gitSyncSection,
     switchTraceSection,
     runtimeLagSection,
+    rendererErrorSection,
   ] = await Promise.all([
     collectSection('工作台状态文件', async () =>
       formatFrameworkWorkspaceDiagnostics(await window.cclinkStudio.workspaceState.diagnostics()),
@@ -112,6 +114,7 @@ export async function collectFrameworkDiagnosticReport(): Promise<string> {
       const report = await window.cclinkStudio.diagnostics.getRuntimeLag()
       return report ? formatRuntimeLagReport(report) : '- 当前版本主进程未提供运行期卡顿采样'
     }),
+    collectSection(RENDERER_ERROR_SECTION_TITLE, collectRendererErrors),
   ])
 
   const runtimeSection = collectSyncSection('当前工作台运行状态', formatRuntimeState)
@@ -140,6 +143,7 @@ export async function collectFrameworkDiagnosticReport(): Promise<string> {
 
   const sections = [
     runtimeSection,
+    rendererErrorSection,
     runtimeLagSection,
     switchTraceSection,
     workspaceSection,

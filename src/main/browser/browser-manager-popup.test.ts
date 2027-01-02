@@ -1379,6 +1379,49 @@ describe('BrowserManager popup adoption', () => {
     expect(electronMocks.createdViews).toHaveLength(1)
   })
 
+  it.each([
+    ['Period', '.', 'workspace.nextProject'],
+    ['Period', '>', 'workspace.prevProject'],
+    ['Slash', '/', 'tab.nextTab'],
+    ['Slash', '?', 'tab.prevTab'],
+  ] as const)('forwards %s (%s) only from the focused page', async (code, key, commandId) => {
+    const { manager, source } = await createSource()
+    manager.reconcileViews({
+      workspaceKey: '/workspace/a',
+      views: [{ tabId: 'source-tab', profileId: 'wechat' }],
+      activeTabId: 'source-tab',
+    })
+    const reverse = commandId === 'tab.prevTab' || commandId === 'workspace.prevProject'
+    manager.syncFindShortcut({
+      configVersion: 8,
+      bindings: [],
+      pageBindings: [
+        {
+          commandId,
+          bindings: [{ code, modifiers: reverse ? ['primary', 'shift'] : ['primary'] }],
+        },
+      ],
+    })
+    const preventDefault = vi.fn()
+    const input = {
+      type: 'keyDown',
+      key,
+      code,
+      shift: key === '?' || key === '>',
+      meta: process.platform === 'darwin',
+      control: process.platform !== 'darwin',
+    }
+    source.isFocused.mockReturnValueOnce(false)
+    source.emit('before-input-event', { preventDefault }, input)
+    expect(preventDefault).not.toHaveBeenCalled()
+    source.emit('before-input-event', { preventDefault }, input)
+    expect(preventDefault).toHaveBeenCalledOnce()
+    expect(electronMocks.mainWebContents.send).toHaveBeenCalledWith(
+      browserIpcEvents.findShortcutTriggered,
+      expect.objectContaining({ commandId, tabId: 'source-tab', workspaceKey: '/workspace/a' }),
+    )
+  })
+
   it('forwards only the synced find chord and correlates native find results', async () => {
     const { manager, source } = await createSource()
     manager.reconcileViews({

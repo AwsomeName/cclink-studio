@@ -135,6 +135,7 @@ interface MarkdownEditorProps {
   tabId: string
   /** Slim toolbar for an editor embedded in a page (the My Space today page). */
   compact?: boolean
+  journalImages?: boolean
   /** Page-owned status and actions shown at the right of the compact toolbar. */
   belowToolbar?: React.ReactNode
   toolbarExtra?: React.ReactNode
@@ -179,6 +180,7 @@ function MarkdownEditorSession({
   filePath,
   tabId,
   compact,
+  journalImages,
   belowToolbar,
   toolbarExtra,
   toolbarBeforeSave,
@@ -321,6 +323,7 @@ function MarkdownEditorSession({
   const imageOptions = useMemo(
     () => ({
       documentPath: filePath,
+      journalImages,
       allowBase64: true,
       onViewerContextMenu(event: React.MouseEvent<HTMLImageElement>) {
         event.preventDefault()
@@ -338,7 +341,7 @@ function MarkdownEditorSession({
         })
       },
     }),
-    [filePath, tabId],
+    [filePath, tabId, journalImages],
   )
 
   const extensions = useMemo(

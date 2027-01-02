@@ -245,10 +245,11 @@ export class JournalDocuments {
 
   /**
    * The saved text of one day, for use as another day's document. Months have their own folders, so
-   * relative images and links must follow; within a month the text is identical.
+   * relative images and links must follow after filtering automatic attachments.
    */
-  async carry(from: string, to: string) {
-    const text = await this.read(from)
+  async carry(from: string, to: string, prepare: (saved: string) => string = (text) => text) {
+    const saved = await this.read(from)
+    const text = saved && prepare(saved)
     const base = relative(dirname(this.path(to)), dirname(this.path(from)))
       .split(sep)
       .join('/')
@@ -360,19 +361,19 @@ export function renderDefaultJournalRules(nodes: JournalNode[] = []) {
     '',
     '## 3. 整理与写作要求',
     '',
-    '- 站在公司负责人角度通读全部资料，按事情发展顺序融合新旧进展。没有新汇报也要复查各组判断、开发计划和本周重点，用自己的工作笔记口吻。',
+    '- 站在公司负责人角度通读全部资料，按事情发展顺序融合新旧进展。没有新汇报也要复查各组判断、开发计划和本周重点，用简明的工作笔记口吻。只保留本人明确表达过的判断，新增内容用客观语气，不代写第一人称决定。',
     '- 进展记录用明确日期交代背景、变化、结果与影响。按事项合并多仓证据，删除机器来源标记，不堆砌技术清单。',
     '- 严格区分「代码已提交」「文档已更新」「版本已发布」与「真机/实物验收通过」，不编造未发生的测试通过或最终交付。',
     '- 多项目共用的公共仓库，仅更新对应的公共服务或明确受影响的事项。',
     '',
     '## 4. 忽略与过滤',
     '',
-    '- 忽略纯代码格式化、拼写修正与无关的依赖版本微调。',
+    '- 忽略纯代码格式化、拼写修正、无关依赖微调及汇报流程演练。技术验收和权限细节只写改变交付或需本人行动的部分。',
     '- 已暂缓项与非工程事项若无实质新变化，保持原样。',
     '',
     '## 5. 保留底线',
     '',
-    '- 保留个人判断、战略取舍、有价值的历史、暂缓条件、未完成承诺、链接和图片，可按原意重组文字。',
+    '- 保留个人判断、战略取舍、有价值的历史、暂缓条件、未完成承诺、链接和人工图片，可按原意重组文字。自动附件仅在看过画面且有助于理解进展时配短说明，可淘汰、去重或替换。',
     '- 以已确定的研发方向调整计划，区分已决定的行动和待讨论的选择，禁止代定优先级。',
     '- 以本周一为本周重点的起始日期，修订已过期的计划，合并待归类进展。保留仍然有效的计划，不编造下一步。',
     '',

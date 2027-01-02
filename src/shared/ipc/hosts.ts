@@ -9,6 +9,7 @@ import type {
 } from '../hosts'
 import { HOST_NAME_LIMIT, HOST_NOTE_LIMIT, MAX_HOSTS } from '../hosts'
 import { defineIpcInvoke, defineNoArgsIpc, ipcArgs } from './contract'
+import { transferRequest, type TransferRequest, type TransferReply } from './host-transfer'
 
 const id = z.uuid()
 /** Also safe as an unquoted shell word, because the copyable command contains these values. */
@@ -114,6 +115,9 @@ export type HostFocus = z.infer<typeof focusInput>
 
 export const hostsIpcEvents = { usageChanged: 'hosts:usageChanged' } as const
 export const hostsIpc = {
+  transfer: defineIpcInvoke<[TransferRequest], TransferReply>('hosts:transfer', (args) =>
+    ipcArgs(z.tuple([transferRequest]).parse(args)[0]),
+  ),
   revokeUsage: defineIpcInvoke<[string], void>('hosts:revokeUsage', (args) =>
     ipcArgs(id.parse(args[0])),
   ),
@@ -150,6 +154,7 @@ export const hostsIpc = {
 }
 
 export interface HostsApi {
+  transfer(request: TransferRequest): Promise<TransferReply>
   revokeUsage(grantId: string): Promise<void>
   onUsageChanged(callback: () => void): () => void
   list(): Promise<HostsSnapshot>

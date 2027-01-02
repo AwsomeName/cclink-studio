@@ -364,8 +364,7 @@ export function mergeBlocks(
       (b.plan && !item.plan
         ? (/[。！？.!?]$/.test(b.text) ? '' : '。') + '下一步：' + cell(b.plan)
         : '') +
-      mark(projectId) +
-      b.images.map((p) => ' ![汇报图片](' + p + ')').join('')
+      mark(projectId)
     const { title, group } = item
     // The same entry can already be here when the document came from a second Mac.
     if (!append && text.includes(inserted)) {

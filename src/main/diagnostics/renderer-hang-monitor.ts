@@ -1,4 +1,5 @@
 import type { BrowserWindow } from 'electron'
+import { getRendererErrorStore } from './renderer-error-store'
 import { getWorkspaceSwitchTrace } from './workspace-switch-trace-store'
 
 const PROBE_INTERVAL_MS = 3_000
@@ -78,7 +79,10 @@ export function installRendererHangMonitor(window: BrowserWindow): void {
   window.webContents.on('unresponsive', () => markHung('系统报告无响应'))
   window.webContents.on('responsive', () => markRecovered('系统报告恢复'))
   window.webContents.on('render-process-gone', (_event, details) => {
-    record('主窗口界面进程退出', `${details.reason} exitCode=${details.exitCode}`)
+    const message = `${details.reason} exitCode=${details.exitCode}`
+    record('主窗口界面进程退出', message)
+    if (details.reason !== 'clean-exit')
+      getRendererErrorStore()?.record({ kind: 'process-gone', area: '整个窗口', message })
   })
   window.on('closed', () => clearInterval(interval))
 }

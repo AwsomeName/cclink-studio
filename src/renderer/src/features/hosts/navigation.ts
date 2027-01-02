@@ -15,6 +15,13 @@ export async function openHostsWorkbench(): Promise<boolean> {
   return true
 }
 
+export const TRANSFER_SCOPE_ID = 'tool:file-transfer'
+export const TRANSFER_TITLE = '⇄ 文件互传'
+export function selectTransfer() {
+  setSelectedHost(TRANSFER_SCOPE_ID)
+  useTabStore.getState().selectScope(hostScope(TRANSFER_SCOPE_ID), TRANSFER_TITLE)
+}
+
 export function hostTabTitle(name: string): string {
   return name + ' · 概览'
 }

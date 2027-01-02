@@ -32,6 +32,8 @@ export const browserPageCommands = [
   'workbench.findPrevious',
   'workbench.closeTab',
   'workbench.reopenClosedTab',
+  'workspace.nextProject',
+  'workspace.prevProject',
   'tab.nextTab',
   'tab.prevTab',
   'agent.captureActiveTab',

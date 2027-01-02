@@ -207,6 +207,7 @@ export function MarkdownDocumentView({
 }
 
 interface ScopedMarkdownProps {
+  journalImages?: boolean
   remoteTabId?: string
   renderToolbar?: (tools: React.ReactNode) => React.ReactNode
   title: string
@@ -224,6 +225,7 @@ export function ReadonlyMarkdownDocument(props: ScopedMarkdownProps) {
  * scoped links, image resolution, saves or paste through the local document store. */
 export function ScopedMarkdownDocument({
   remoteTabId,
+  journalImages,
   title,
   source,
   resources,
@@ -243,8 +245,8 @@ export function ScopedMarkdownDocument({
   const editable = Boolean(onChange && !disabled)
   const tabSize = useSettingsStore((s) => s.settings.editorTabSize)
   const extensions = useMemo(
-    () => markdownDocumentExtensions(tabSize, { resources }),
-    [resources, tabSize],
+    () => markdownDocumentExtensions(tabSize, { resources, journalImages }),
+    [resources, tabSize, journalImages],
   )
   const editor = useEditor(
     {

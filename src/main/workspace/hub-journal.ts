@@ -24,6 +24,7 @@ import {
   renderJournalMarkdown,
   writeAtomic,
 } from './hub-journal-markdown'
+import { RollupStore } from '../project-rollup/rollup-store'
 import { filterAgentEvidence } from './workspace-brief-ai'
 
 type Context = {
@@ -247,7 +248,10 @@ export class HubJournal {
         // creation must leave the original structured record available for an identical retry.
         if (fresh && day) {
           if (pending) validateNodes(journalDay.parse(day).nodes)
-          const text = last === undefined ? undefined : await documents.carry(last, today)
+          const text =
+            last === undefined
+              ? undefined
+              : await new RollupStore(this.root, key, check).carry(documents, last, today)
           await documents.create(
             today,
             text ?? legacyText ?? renderJournalMarkdown(day.nodes),

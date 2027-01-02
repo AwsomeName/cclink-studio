@@ -22,6 +22,21 @@ function hasWorkspace() {
   return useWorkspaceStore.getState().activeWorkspaceRef.kind !== 'global'
 }
 
+// Use the strip's actual order and click path, including the topbar's unsaved-settings guard.
+function cycleProject(delta: 1 | -1) {
+  const projects = Array.from(
+    document.querySelectorAll<HTMLButtonElement>('.project-strip button[data-project-entry]'),
+  )
+  if (!projects.length) return
+  const index = projects.findIndex((button) => button.getAttribute('aria-current') === 'page')
+  // From a fixed space, enter the strip at its first or last project.
+  const next =
+    index < 0
+      ? projects[delta === 1 ? 0 : projects.length - 1]
+      : projects[(index + delta + projects.length) % projects.length]
+  if (next !== projects[index] && !next.closest('[inert]')) next.click()
+}
+
 export function createWorkspaceCommands(): Command[] {
   return [
     ...(['production', 'scheduled-tasks'] as const).map((panel) => ({
@@ -109,6 +124,20 @@ export function createWorkspaceCommands(): Command[] {
         if (leaveBlocked(() => void useFsStore.getState().closeWorkspace())) return
         return useFsStore.getState().closeWorkspace()
       },
+    },
+    {
+      id: 'workspace.nextProject',
+      ...macShortcut('global', { code: 'Period', modifiers: ['primary'] }),
+      label: '下一个项目',
+      category: '工作空间',
+      action: () => cycleProject(1),
+    },
+    {
+      id: 'workspace.prevProject',
+      ...macShortcut('global', { code: 'Period', modifiers: ['primary', 'shift'] }),
+      label: '上一个项目',
+      category: '工作空间',
+      action: () => cycleProject(-1),
     },
     {
       id: 'workspace.open',

@@ -220,9 +220,13 @@ export function createTabCommands(standard = false, terminalFirst = false): Comm
             ? [
                 { code: 'Tab', modifiers: ['control'] },
                 { code: 'BracketRight', modifiers: ['primary', 'shift'] },
+                { code: 'Slash', modifiers: ['primary'] },
               ]
             : mac
-              ? [{ code: 'BracketRight', modifiers: ['primary', 'alt'] }]
+              ? [
+                  { code: 'BracketRight', modifiers: ['primary', 'alt'] },
+                  { code: 'Slash', modifiers: ['primary'] },
+                ]
               : [{ code: 'Tab', modifiers: ['primary'] }],
       },
       action: () => cycleTab(1),
@@ -240,9 +244,13 @@ export function createTabCommands(standard = false, terminalFirst = false): Comm
             ? [
                 { code: 'Tab', modifiers: ['control', 'shift'] },
                 { code: 'BracketLeft', modifiers: ['primary', 'shift'] },
+                { code: 'Slash', modifiers: ['primary', 'shift'] },
               ]
             : mac
-              ? [{ code: 'BracketLeft', modifiers: ['primary', 'alt'] }]
+              ? [
+                  { code: 'BracketLeft', modifiers: ['primary', 'alt'] },
+                  { code: 'Slash', modifiers: ['primary', 'shift'] },
+                ]
               : [{ code: 'Tab', modifiers: ['primary', 'shift'] }],
       },
       action: () => cycleTab(-1),

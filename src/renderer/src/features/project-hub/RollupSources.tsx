@@ -8,7 +8,11 @@ import type { Rollup } from './use-project-rollup'
 function receiptText(value?: string) {
   if (!value) return '回执缺失'
   try {
-    return JSON.stringify(JSON.parse(value), null, 2)
+    return JSON.stringify(
+      JSON.parse(value),
+      (key, item) => (key === 'fingerprints' ? undefined : item),
+      2,
+    )
   } catch {
     return '回执损坏'
   }
@@ -66,7 +70,7 @@ export function RollupSources({
       <p>综合编写使用当前正文、生成规则、所连汇总来源的产品和项目档案、研发计划及汇报。</p>
       <div className="ru-settings">
         <section>
-          <b>整理引擎（纯文本）</b>
+          <b>整理引擎（看图不可用时仅整理文字）</b>
           <select
             aria-label="整理引擎"
             value={settings.preferredEngine}
@@ -154,7 +158,15 @@ export function RollupSources({
             {current.summary && <p>{current.summary}</p>}
             <code>reports/{current.projectId}/latest.json</code>
             <pre>{receiptText(current.receipt)}</pre>
-            {current.images?.map((p) => r.path && <Asset key={p} path={r.path} refPath={p} />)}
+            {current.images?.map(
+              (p) =>
+                r.path && (
+                  <div key={p}>
+                    <Asset path={r.path} refPath={p} />
+                    {current.imageReasons?.[p] && <small>{current.imageReasons[p]}</small>}
+                  </div>
+                ),
+            )}
             {current.target && (
               <div>
                 正文定位 · {current.target}{' '}

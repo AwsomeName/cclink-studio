@@ -6,9 +6,12 @@
  */
 
 import { Component, type ErrorInfo, type ReactNode } from 'react'
+import { reportRendererError } from '../../features/diagnostics/renderer-error-report'
 
 interface ErrorBoundaryProps {
   children: ReactNode
+  /** 崩溃记录里的受影响范围；具体组件由组件栈给出。 */
+  area?: string
   /** 自定义回退 UI，接收 error 和 retry 回调 */
   fallback?: (error: Error, retry: () => void) => ReactNode
   /** 错误发生时的回调（日志上报等） */
@@ -32,6 +35,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
   componentDidCatch(error: Error, errorInfo: ErrorInfo): void {
     console.error('[ErrorBoundary] 捕获到渲染错误:', error, errorInfo)
+    reportRendererError('render', this.props.area ?? '局部面板', error, errorInfo.componentStack)
     this.props.onError?.(error, errorInfo)
   }
 

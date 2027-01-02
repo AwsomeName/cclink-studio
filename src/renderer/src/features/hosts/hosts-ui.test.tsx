@@ -35,6 +35,9 @@ import { restoreModalTarget, selectModalTarget } from './modal-view'
 import { ColabBadge } from './ColabHostOverview'
 import { useColabView } from './colab-view'
 import { HostsSidebar } from './HostsSidebar'
+import { TransferStatus } from './TransferEntry'
+import { browse, readFolder, transfer, useTransfersView } from './transfer-view'
+import { TRANSFER_SCOPE_ID } from './navigation'
 import { HostOverview } from './HostOverview'
 import { ImportSshConfigDialog } from './ImportSshConfigDialog'
 import { SetupPasswordlessDialog } from './SetupPasswordlessDialog'
@@ -60,6 +63,7 @@ const host: SshHost = {
   createdAt: 1,
 }
 const api = {
+  transfer: vi.fn(),
   list: vi.fn(),
   create: vi.fn(),
   update: vi.fn(),
@@ -666,6 +670,194 @@ describe('host connection shortcuts', () => {
       ],
       knownDevices: [],
     })
+  })
+  it('keeps both entries on the same transfer tab and returns a paired host to the chosen pane', async () => {
+    useTransfersView.setState(useTransfersView.getInitialState())
+    api.transfer.mockResolvedValue({
+      ok: true,
+      folder: { home: '/demo', path: '/demo', free: 1000, entries: [] },
+      jobs: [],
+    })
+    await show('local')
+    await click(button('⇄ 文件互传'))
+    expect(useHostsStore.getState().selectedId).toBe(TRANSFER_SCOPE_ID)
+    const right = container.querySelector<HTMLSelectElement>('select[aria-label="右栏主机"]')!
+    expect([...right.options].map((o) => o.value)).toEqual(
+      expect.arrayContaining(['local', id, 'codexhost:a']),
+    )
+    expect(right.textContent).not.toMatch(/Pixel|Kaggle|Modal|Colab/)
+    await type(right, 'codexhost:a')
+    await click(button('补充 SSH 登录'))
+    const dialog = useHostsStore.getState().dialog
+    if (dialog?.kind !== 'add') throw Error('missing dialog')
+    expect(dialog).toMatchObject({ name: 'Mac', links: { codexhost: 'a' }, transferSide: 'right' })
+    await render(<AddEditSshHostDialog {...dialog} />)
+    expect(field('主机名称').value).toBe('Mac')
+    await type(field('主机地址'), '10.0.1.4')
+    api.create.mockResolvedValue({ ...host, name: 'Mac' })
+    await click(button('保存并查看'))
+    expect(useTransfersView.getState().right.host).toBe(id)
+    expect(useHostsStore.getState().selectedId).toBe(TRANSFER_SCOPE_ID)
+    expect(useTransfersView.getState().left.host).toBe('local')
+    useTransfersView.setState(useTransfersView.getInitialState())
+  })
+  it('shows partial copies with skipped paths and no pending action', async () => {
+    const initial = useTransfersView.getInitialState()
+    const message = '已跳过 2 个链接或特殊文件（project/cycle、project/pipe）'
+    api.transfer.mockResolvedValue({
+      ok: true,
+      folder: { home: '/demo', path: '/demo', free: 1000, entries: [] },
+      jobs: [],
+    })
+    useTransfersView.setState({
+      ...initial,
+      jobs: [
+        {
+          id: 'copy',
+          name: 'project',
+          from: 'local',
+          to: id,
+          destination: '/demo/project',
+          side: 'right',
+          state: 'partial',
+          total: 10,
+          offset: 10,
+          speed: 0,
+          message,
+        },
+      ],
+    })
+    try {
+      await show(TRANSFER_SCOPE_ID)
+      const row = container.querySelector('.hosts-transfer article')
+      expect(row?.textContent).toContain('部分完成')
+      expect(row?.textContent).toContain(message)
+      expect(row?.textContent).toContain('定位文件')
+      expect(row?.textContent).not.toMatch(/已完成|继续|取消/)
+    } finally {
+      await act(async () => useTransfersView.setState(initial))
+    }
+  })
+  it('suspends status polling while hidden and refreshes when visible', async () => {
+    const initial = useTransfersView.getInitialState()
+    useTransfersView.setState(initial)
+    const hidden = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    api.transfer.mockResolvedValue({ ok: true, jobs: [] })
+    await render(<TransferStatus />)
+    expect(api.transfer).not.toHaveBeenCalled()
+    hidden.mockReturnValue('visible')
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    expect(api.transfer).toHaveBeenCalledTimes(1)
+  })
+  it('discards a stale action response after a newer status update', async () => {
+    useTransfersView.setState(useTransfersView.getInitialState())
+    let finish!: (r: unknown) => void
+    api.transfer.mockImplementationOnce(
+      () =>
+        new Promise((r) => {
+          finish = r
+        }),
+    )
+    const first = transfer({ action: 'cancel', id })
+    api.transfer.mockResolvedValue({ ok: true, jobs: [] })
+    await transfer({ action: 'status' })
+    finish({ ok: true, jobs: [{ id, state: 'running' }] })
+    await first
+    expect(useTransfersView.getState().jobs).toEqual([])
+  })
+  it('reloads the pane on SSH endpoint edits and drops selections when removed', async () => {
+    useTransfersView.setState({
+      ...useTransfersView.getInitialState(),
+      left: { host: id, selected: [] },
+    })
+    api.transfer.mockResolvedValue({
+      ok: true,
+      jobs: [],
+      folder: { path: '/demo', home: '/demo', free: 1, entries: [] },
+    })
+    await show(TRANSFER_SCOPE_ID)
+    const count = api.transfer.mock.calls.length
+    await act(async () =>
+      useHostsStore.setState({
+        snapshot: snapshot({ ...host, address: '10.0.0.5', command: 'ssh root@10.0.0.5' }),
+      }),
+    )
+    expect(api.transfer.mock.calls.length).toBeGreaterThan(count)
+    await act(async () => useHostsStore.setState({ snapshot: { ...snapshot(host), hosts: [] } }))
+    expect(container.textContent).toContain('已移除')
+    expect(useTransfersView.getState().left.folder).toBeUndefined()
+  })
+  it('shows a completed empty folder at 100% and matches a decomposed arrival name', async () => {
+    const initial = useTransfersView.getInitialState()
+    const file = '中文é'
+    const job = {
+      id,
+      name: file,
+      state: 'done' as const,
+      from: id,
+      to: 'local',
+      side: 'left' as const,
+      destination: '/demo/' + file,
+      total: 0,
+      offset: 0,
+      speed: 0,
+    }
+    useTransfersView.setState({
+      ...initial,
+      left: { host: 'local', path: '/demo', selected: [], arrived: job.destination },
+      jobs: [job],
+    })
+    api.transfer.mockResolvedValue({
+      ok: true,
+      jobs: [job],
+      folder: {
+        home: '/demo',
+        path: '/demo',
+        free: 100,
+        entries: [{ name: file.normalize('NFD'), kind: 'dir' }],
+      },
+    })
+    await show(TRANSFER_SCOPE_ID)
+    expect(container.textContent).toContain('100%')
+    expect(container.querySelector('.arrived')).toBeTruthy()
+  })
+  it('submits the same copy only once while the first click is still pending', async () => {
+    useTransfersView.setState(useTransfersView.getInitialState())
+    const request = {
+      action: 'copy' as const,
+      from: { host: id, path: '/a' },
+      to: { host: 'local', path: '/b' },
+      names: ['x'],
+      targetSide: 'right' as const,
+    }
+    api.transfer.mockResolvedValue({ ok: true, jobs: [] })
+    await Promise.all([transfer(request), transfer(request)])
+    expect(api.transfer).toHaveBeenCalledTimes(1)
+  })
+  it('keeps the latest directory when an earlier list arrives late', async () => {
+    useTransfersView.setState(useTransfersView.getInitialState())
+    let finish!: (r: unknown) => void
+    api.transfer.mockImplementationOnce(
+      () =>
+        new Promise((r) => {
+          finish = r
+        }),
+    )
+    browse('left', id, '/old')
+    const old = readFolder('left')
+    browse('left', 'local', '/new')
+    const response = (path: string) => ({
+      ok: true,
+      folder: { path, home: '/', free: 1, entries: [] },
+      jobs: [],
+    })
+    api.transfer.mockResolvedValue(response('/new'))
+    await readFolder('left')
+    finish(response('/old'))
+    await old
+    expect(useTransfersView.getState().left.folder?.path).toBe('/new')
   })
   async function show(hostId: string) {
     useHostsStore.setState({ selectedId: hostId })

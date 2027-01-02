@@ -73,12 +73,23 @@ function hostSegmentsReady(session: LogicalSession<ArchiveCandidate>) {
   )
 }
 
+/** Title marks of automated test sessions, e.g. those the release console dispatches. */
+const TEST_SESSION_TITLE = /^\s*\[(?:测试任务|链路探针)\]/
+
 /**
- * An unread result does not keep a finished delegated task, or a session from before today, in the
- * list. `sortedAt` is the time the list groups by, so this matches its「今天」heading.
+ * An unread result does not keep a finished delegated task, a test session, or a session from
+ * before today in the list. `sortedAt` is the time the list groups by, so this matches its「今天」
+ * heading.
  */
-function canArchiveUnread(delegated: boolean, sortedAt: number, now = new Date()): boolean {
-  return delegated || sortedAt < new Date(now).setHours(0, 0, 0, 0)
+function canArchiveUnread(
+  delegated: boolean,
+  title: string,
+  sortedAt: number,
+  now = new Date(),
+): boolean {
+  return (
+    delegated || TEST_SESSION_TITLE.test(title) || sortedAt < new Date(now).setHours(0, 0, 0, 0)
+  )
 }
 
 /** Read, or unread but no longer worth keeping. Running and waiting sessions never qualify. */
@@ -87,7 +98,7 @@ function isBadgeArchivable(session: LogicalSession<ArchiveCandidate>, now?: Date
   if (session.badge !== '新完成') return false
   const delegated =
     !session.independent && session.segments.some((node) => node.relation?.delegation)
-  return canArchiveUnread(delegated, session.sortedAt, now)
+  return canArchiveUnread(delegated, session.row.title, session.sortedAt, now)
 }
 
 function isSessionArchivable<T extends ArchivableSessionNode>(
@@ -105,8 +116,8 @@ export interface ReadArchivableGroup {
 }
 
 /**
- * Selects the sessions one click archives: read ones, finished delegated tasks, and those from
- * before today. Skips running, waiting, pinned and currently active sessions.
+ * Selects the sessions one click archives: read ones, finished delegated tasks, test sessions,
+ * and those from before today. Skips running, waiting, pinned and currently active sessions.
  * A session that stays keeps its ancestors, never its siblings or descendants. Each result is a
  * whole subtree, children first, so no remaining task is orphaned.
  */
@@ -174,6 +185,7 @@ async function archiveSingleReadTarget(
       (unseenCompletionAt(item) &&
         !canArchiveUnread(
           Boolean(item.delegationParentId && !independentSessions[key]),
+          item.title,
           localSessionSortTime(item),
         )) ||
       selectedProjectConversation(state, workspace.ref, item.hubSource ?? undefined)?.id === item.id
@@ -435,7 +447,7 @@ export function ArchiveReadSessionsButton<T extends ArchivableSessionNode>({
   const title = archiving
     ? '正在归档会话…'
     : count > 0
-      ? `一键归档 ${count} 个会话：已读、已结束的派生会话、今天之前的会话（跳过置顶、当前、运行中与待确认）`
+      ? `一键归档 ${count} 个会话：已读、已结束的派生会话和测试任务、今天之前的会话（跳过置顶、当前、运行中与待确认）`
       : '暂无可归档的会话（跳过置顶、当前、运行中、待确认、未加载，以及今天未读的原生会话）'
 
   return (

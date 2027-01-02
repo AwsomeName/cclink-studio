@@ -5,6 +5,7 @@ import { handoffLabels } from '../../shared/agent-handoff'
 export interface TextRequest {
   purpose: string
   prompt: string
+  images?: import('../../shared/image-attachment').TransientImageAttachment[]
   order: readonly TextSlot[]
   signal: AbortSignal
   timeoutMs?: number

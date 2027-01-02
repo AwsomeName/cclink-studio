@@ -41,6 +41,8 @@ const PRIMARY_COMMANDS = new Set([
   'workbench.newTab',
   'workbench.closeTab',
   'workbench.reopenClosedTab',
+  'workspace.nextProject',
+  'workspace.prevProject',
   'tab.nextTab',
   'tab.prevTab',
   'settings.open',

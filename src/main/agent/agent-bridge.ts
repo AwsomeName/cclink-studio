@@ -1456,6 +1456,7 @@ export class AgentBridge {
    * 结果不会进入普通 Agent 对话流；调用方仍需对文本做领域 schema 校验。
    */
   async requestInternalText(input: {
+    images?: TextRequest['images']
     purpose: string
     prompt: string
     workspacePath?: string
@@ -1559,6 +1560,7 @@ export class AgentBridge {
       // Observe rejection immediately even when a backend holds sendMessage until completion.
       void result.catch(() => undefined)
       const sending = this.sendMessage(input.prompt, conversationId, {
+        images: input.images,
         automaticRuntime: !explicit,
         ...(explicit ? { runtimeBinding: explicit.binding, textSignal: input.signal } : {}),
         ...(input.predictionBinding

@@ -92,6 +92,7 @@
     "smoke:workflow": "node scripts/workflow-smoke.mjs",
     "smoke:remote-desktop-keep-alive": "node scripts/remote-desktop-keep-alive-smoke.mjs",
     "smoke:restore": "node scripts/restore-smoke.mjs",
+    "smoke:renderer-crash-log": "electron-vite build --outDir .cache/diary-build && node scripts/renderer-crash-log-smoke.mjs",
     "smoke:browser-audio": "electron-vite build && node scripts/browser-audio-smoke.mjs",
     "smoke:tab-recovery": "node scripts/tab-recovery-smoke.mjs",
     "smoke:tab-conversation": "node scripts/tab-conversation-smoke.mjs",

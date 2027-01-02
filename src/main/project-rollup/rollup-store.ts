@@ -1,3 +1,4 @@
+import { editorialBase, legacyImages, withoutAutomatic } from './rollup-images'
 import { mkdir, readdir, realpath, rename, rm } from 'node:fs/promises'
 import { join, dirname, basename } from 'node:path'
 import { z } from 'zod'
@@ -11,7 +12,7 @@ import {
   type RollupState,
   type RollupSettings,
 } from '../../shared/project-rollup'
-import { readRegular, writeAtomic } from '../workspace/hub-journal-markdown'
+import { type JournalDocuments, readRegular, writeAtomic } from '../workspace/hub-journal-markdown'
 
 export async function privateDir(root: string, ...names: string[]) {
   let dir = await realpath(root)
@@ -84,6 +85,22 @@ export class RollupStore {
       archive: 'not-applicable',
       late: [],
     })
+  }
+  async carry(docs: JournalDocuments, from: string, to: string, previousRun?: RollupState['run']) {
+    const { written, run } = await this.state()
+    if (written?.date !== from) return docs.carry(from, to)
+    if (written.automaticImages !== undefined) {
+      const tracked = written.automaticImages
+      return docs.carry(from, to, (saved) => withoutAutomatic(saved, tracked))
+    }
+    // Before provenance was stored, corroborate the writer's diff with the prior report evidence.
+    const prior = previousRun ?? run
+    if (prior?.date !== from) return docs.carry(from, to)
+    const last = await this.last()
+    const paths = new Set(prior.branches.flatMap((b) => b.images ?? []))
+    if (!paths.size || last?.date !== from || last.undone) return docs.carry(from, to)
+    const retired = legacyImages(last.after, paths, new Set(), last.before)
+    return docs.carry(from, to, (saved) => editorialBase(saved, retired, paths))
   }
   async last() {
     return read<RollupWrite | undefined>(await this.file('last'), rollupWrite, undefined)

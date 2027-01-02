@@ -651,6 +651,22 @@ it('reports real host steps, skips empty scans and keeps the serialized six-argu
     progress.mockClear()
     const snapshot = join(dir, 'snapshot.json')
     const job = { action: 'run' as const, config, date: '2026-12-30', runId: 'run', snapshot }
+    const isolated = await reportHost(
+      dir,
+      { ...job, reportKind: 'test' },
+      () => false,
+      write,
+      signal,
+      builtin,
+      progress,
+    )
+    expect(isolated.notice).toContain('测试汇报已隔离')
+    expect(write).not.toHaveBeenCalled()
+    expect(existsSync(snapshot)).toBe(false)
+    write.mockResolvedValueOnce({ text: '【测试汇报】\n预览测试', engine: 'test' })
+    expect((await run()).notice).toContain('未写入正式日报')
+    expect(progress.mock.calls.some(([, , text]) => text.includes('推送'))).toBe(false)
+    progress.mockClear()
     await expect(
       reportHost(
         dir,

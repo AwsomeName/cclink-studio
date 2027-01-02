@@ -49,6 +49,8 @@ export interface HostEntry {
   statusText: string
   cloud?: boolean
   ssh?: SshHost
+  /** The SSH channel alone. `status` covers every channel of the host. */
+  sshChannel?: Status
   codexhost?: { machine: CodexHostMachine; probe?: MachineProbeState; policy: CodexHostPolicy }
   cclink?: { server: CclinkServer; stale: boolean }
   share?: PairedDevice
@@ -76,7 +78,7 @@ interface Sources {
 function sshStatus(probe: Sources['probes'][string] | undefined): Status {
   if (!probe) return { status: 'unknown', statusText: '未检测' }
   if (probe === 'probing') return { status: 'checking', statusText: '检测中' }
-  if (!probe.reachable) return { status: 'offline', statusText: '离线 · ' + probe.message }
+  if (!probe.reachable) return { status: 'offline', statusText: '未连通 · ' + probe.message }
   return {
     status: 'online',
     statusText: probe.latencyMs === undefined ? '在线' : `在线 · ${probe.latencyMs} ms`,
@@ -96,6 +98,19 @@ function serverStatus(server: CclinkServer, stale: boolean): Status {
   return server.status === 'online'
     ? { status: 'online', statusText: '在线' }
     : { status: 'offline', statusText: '离线' }
+}
+
+/** SSH being down says nothing about CodexHost or CCLink, which use their own routes. */
+function linkedHostStatus(ssh: Status, linked: Array<[string, Status]>): Status {
+  if (ssh.status === 'online') return ssh
+  const online = linked.filter(([, channel]) => channel.status === 'online')
+  if (online.length)
+    return { status: 'online', statusText: '在线 · ' + online.map(([name]) => name).join('、') }
+  const checking = linked.find(([, channel]) => channel.status === 'checking')
+  if (checking) return checking[1]
+  return ssh.status === 'offline'
+    ? { ...ssh, statusText: ssh.statusText.replace(/^未连通/, '离线') }
+    : ssh
 }
 
 function inferTransport(serial: string, transport?: AndroidTransport): AndroidTransport {
@@ -136,13 +151,18 @@ export function buildHostEntries(sources: Sources): HostEntry[] {
     // A linked device is shown on its SSH host instead of a second row.
     if (machine) machines.delete(machine.id)
     if (server) servers.delete(server.id)
+    const sshChannel = sshStatus(sources.probes[host.id])
+    const linked: Array<[string, Status]> = []
+    if (machine) linked.push(['CodexHost', machineStatus(sources.machineProbes[machine.id])])
+    if (server) linked.push(['CCLink', serverStatus(server, sources.serversStale)])
     return {
       id: host.id,
       name: host.name,
       local: false,
       subtitle: sshTarget(host),
-      ...sshStatus(sources.probes[host.id]),
+      ...linkedHostStatus(sshChannel, linked),
       ssh: host,
+      sshChannel,
       ...(machine
         ? {
             codexhost: {

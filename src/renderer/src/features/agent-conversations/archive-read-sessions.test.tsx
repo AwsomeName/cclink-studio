@@ -229,6 +229,45 @@ describe('archive read sessions', () => {
     expect(useAgentStore.getState().conversations['old-unread'].viewedCompletionAt).toBe(0)
   })
 
+  it('archives today’s unread test sessions by title mark, but not running, pinned or unmarked ones', async () => {
+    const today = new Date().setHours(0, 0, 0, 0)
+    const unread = {
+      createdAt: today,
+      runStatus: 'completed' as const,
+      lastRunEventAt: today + 5,
+      viewedCompletionAt: 0,
+    }
+    const title = '[测试任务] 0.3.70 · e6d94504'
+    seedLocal(
+      'current',
+      { id: 'current' },
+      { id: 'test', ...unread, title },
+      { id: 'probe', ...unread, title: '[链路探针]权限' },
+      { id: 'mention', ...unread, title: '看看 [测试任务] 为什么失败' },
+      { id: 'running', createdAt: today, title, loading: true, activeRunId: 'run' },
+      { id: 'pinned', ...unread, title },
+    )
+    useAgentStore.setState({
+      archiveConversation: vi.fn(async (id: string) =>
+        useAgentStore.setState((state) => ({
+          conversations: {
+            ...state.conversations,
+            [id]: { ...state.conversations[id], archivedAt: 999 },
+          },
+        })),
+      ),
+    })
+    useUIStore.setState({ sessionPins: { [sessionPinKey(localWorkspace, 'pinned')]: 1 } })
+    mountDock(localWorkspace)
+    await click('.dock-archive-read')
+    expect(
+      Object.values(useAgentStore.getState().conversations)
+        .filter((item) => item.archivedAt)
+        .map((item) => item.id)
+        .sort(),
+    ).toEqual(['probe', 'test'])
+  })
+
   it('archives a parent separately, keeps today’s independent unread task and restores old marks on undo', async () => {
     const today = new Date().setHours(0, 0, 0, 0)
     const unread = {

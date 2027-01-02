@@ -104,6 +104,54 @@ it.each([true, false])(
   },
 )
 
+it.each([true, false])(
+  'cycles projects and tabs without replacing saved keys (standard=%s)',
+  (standard) => {
+    const commands = registry(standard)
+    const bindings = resolveEffectiveKeybindings(commands, [])
+    const keys = (id: string) =>
+      bindings.filter((b) => b.commandId === id).map((b) => keyChordId(b.chord))
+    expect(keys('workspace.nextProject')).toEqual(['primary:Period'])
+    expect(keys('workspace.prevProject')).toEqual(['primary+shift:Period'])
+    expect(keys('tab.nextTab')).toEqual(
+      standard
+        ? ['control:Tab', 'primary+shift:BracketRight', 'primary:Slash']
+        : ['primary+alt:BracketRight', 'primary:Slash'],
+    )
+    expect(keys('tab.prevTab')).toEqual(
+      standard
+        ? ['control+shift:Tab', 'primary+shift:BracketLeft', 'primary+shift:Slash']
+        : ['primary+alt:BracketLeft', 'primary+shift:Slash'],
+    )
+    for (const id of [
+      'workspace.nextProject',
+      'workspace.prevProject',
+      'tab.nextTab',
+      'tab.prevTab',
+    ])
+      expect(isBrowserPageCommand(id)).toBe(true)
+    const saved = resolveOverrides(commands, [
+      { commandId: 'workbench.newTab', bindings: [{ code: 'Period', modifiers: ['primary'] }] },
+      { commandId: 'workspace.prevProject', bindings: [] },
+      { commandId: 'tab.nextTab', bindings: [] },
+      { commandId: 'tab.prevTab', bindings: [] },
+    ])
+    const custom = resolveEffectiveKeybindings(commands, saved)
+    expect(
+      custom
+        .filter((b) =>
+          [
+            'primary:Period',
+            'primary+shift:Period',
+            'primary:Slash',
+            'primary+shift:Slash',
+          ].includes(keyChordId(b.chord)),
+        )
+        .map((b) => b.commandId),
+    ).toEqual(['workbench.newTab'])
+  },
+)
+
 it('keeps all standard Mac shortcuts reachable with only disjoint defaults', () => {
   const commands = registry()
   const bindings = resolveEffectiveKeybindings(commands, [])
@@ -134,10 +182,10 @@ it('keeps all standard Mac shortcuts reachable with only disjoint defaults', () 
       .map((b) => b.scope)
       .sort(),
   ).toEqual(['browser', 'interface'])
-  expect(commands).toHaveLength(80)
-  expect(new Set(bindings.map((b) => b.commandId)).size).toBe(69)
-  expect(bindings).toHaveLength(74)
-  expect(new Set(bindings.map((b) => keyChordId(b.chord))).size).toBe(63)
+  expect(commands).toHaveLength(82)
+  expect(new Set(bindings.map((b) => b.commandId)).size).toBe(71)
+  expect(bindings).toHaveLength(78)
+  expect(new Set(bindings.map((b) => keyChordId(b.chord))).size).toBe(67)
 })
 it.each([true, false])(
   'keeps global search, command palette and in-page find distinct (standard=%s)',

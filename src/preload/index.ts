@@ -42,6 +42,7 @@ import { officialIpc } from '../shared/ipc/official'
 import { diagnosticsIpc } from '../shared/ipc/diagnostics'
 import type { WorkspaceSwitchTraceInput } from '../shared/workspace-switch-trace'
 import type { RendererLagWindowInput } from '../shared/runtime-lag'
+import type { RendererErrorInput } from '../shared/renderer-errors'
 import {
   parseSettingsChangedEvent,
   settingsIpc,
@@ -560,6 +561,9 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
     reportRendererLag: (input: RendererLagWindowInput) =>
       invokeIpcContract(diagnosticsIpc.reportRendererLag, input),
     getRuntimeLag: () => invokeIpcContract(diagnosticsIpc.getRuntimeLag),
+    recordRendererError: (input: RendererErrorInput) =>
+      invokeIpcContract(diagnosticsIpc.recordRendererError, input),
+    getRendererErrors: () => invokeIpcContract(diagnosticsIpc.getRendererErrors),
   },
 
   // Agent

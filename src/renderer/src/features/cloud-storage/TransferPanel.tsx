@@ -1,3 +1,4 @@
+import { TransferRow, TransferQueue } from '../../components/common/TransferQueue'
 import { spaceDetail } from './DownloadFile'
 import { useEffect, useState } from 'react'
 import {
@@ -113,52 +114,71 @@ export function TransferPanel({ root }: { root: string }) {
   }
   if (!tasks.length) return null
   return (
-    <section className="drive-transfers">
-      <b>传输队列 · {status?.activeCount} 项进行中</b>
+    <TransferQueue title={<>传输队列 · {status?.activeCount} 项进行中</>}>
       {message && <p role="alert">{message}</p>}
       {tasks.map((t) => (
-        <article key={t.taskId}>
-          <div className="drive-row">
-            <b>
+        <TransferRow
+          key={t.taskId}
+          name={
+            <>
               {t.direction === 'upload' ? '↑' : '↓'} {t.name}
-            </b>
-            {labels[t.state]} · {cloudSize(t.offset)} / {cloudSize(t.size)}
-            {t.verified && ' · 摘要一致'}
-            {t.remoteWrite && !t.verified && ' · 云端已写入'}
-            {t.message ??
-              (t.reason === 'user'
-                ? ''
-                : t.reason === 'connection_changed'
-                  ? '连接已变化，请核对账号后续传'
-                  : t.reason === 'disabled'
-                    ? 'Agent 工具已停用'
-                    : t.reason)}
-            {t.reason === 'offline' && ' · 网络恢复后请点断点续传'}
-            {t.candidates?.map((f) => (
-              <small key={f.id}>
-                {f.name} · {f.id}
-              </small>
-            ))}
-            {t.observedFreeBytes && ' · 当前可用 ' + cloudSize(t.observedFreeBytes)}
-            {t.moveToTrash && t.localTrash === 'retained' && ' · 本机保留'}
-            {spaceDetail(t.space)}
-            {t.residue && <small>临时路径 · {t.residue}</small>}
-            {t.retryAt && ' · ' + new Date(t.retryAt).toLocaleString()}
-            {t.restarted && ' · 重传 ' + cloudSize(t.restarted)}
-            {t.reason !== 'trash_uncertain' &&
-              !['trash_pending', 'done', 'skipped', 'failed', 'cancelled'].includes(t.state) && (
-                <>
-                  <button onClick={() => void control(t, busyTransfer(t) ? 'pause' : 'resume')}>
-                    {busyTransfer(t)
-                      ? '暂停'
-                      : t.state === 'needs_verification'
-                        ? '重新核验'
-                        : '断点续传'}
-                  </button>
-                  <button onClick={() => void control(t, 'cancel')}>取消</button>
-                </>
-              )}
-          </div>
+            </>
+          }
+          offset={Number(t.offset)}
+          total={Number(t.size)}
+          status={
+            <>
+              {' '}
+              {labels[t.state]} · {cloudSize(t.offset)} / {cloudSize(t.size)}
+              {t.verified && ' · 摘要一致'}
+              {t.remoteWrite && !t.verified && ' · 云端已写入'}
+              {t.message ??
+                (t.reason === 'user'
+                  ? ''
+                  : t.reason === 'connection_changed'
+                    ? '连接已变化，请核对账号后续传'
+                    : t.reason === 'disabled'
+                      ? 'Agent 工具已停用'
+                      : t.reason)}
+              {t.reason === 'offline' && ' · 网络恢复后请点断点续传'}
+              {t.candidates?.map((f) => (
+                <small key={f.id}>
+                  {f.name} · {f.id}
+                </small>
+              ))}
+              {t.observedFreeBytes && ' · 当前可用 ' + cloudSize(t.observedFreeBytes)}
+              {t.moveToTrash && t.localTrash === 'retained' && ' · 本机保留'}
+              {spaceDetail(t.space)}
+              {t.residue && <small>临时路径 · {t.residue}</small>}
+              {t.retryAt && ' · ' + new Date(t.retryAt).toLocaleString()}
+              {t.restarted && ' · 重传 ' + cloudSize(t.restarted)}
+            </>
+          }
+          actions={
+            <>
+              {' '}
+              {t.reason !== 'trash_uncertain' &&
+                !['trash_pending', 'done', 'skipped', 'failed', 'cancelled'].includes(t.state) && (
+                  <>
+                    <button onClick={() => void control(t, busyTransfer(t) ? 'pause' : 'resume')}>
+                      {busyTransfer(t)
+                        ? '暂停'
+                        : t.state === 'needs_verification'
+                          ? '重新核验'
+                          : '断点续传'}
+                    </button>
+                    <button onClick={() => void control(t, 'cancel')}>取消</button>
+                  </>
+                )}
+            </>
+          }
+          detail={
+            <>
+              {t.localPath} · Drive {t.fileId ?? t.folderId} · {t.taskId}{' '}
+              {t.sha256 && ' · SHA-256 ' + t.sha256} {t.md5 && ' · MD5 ' + t.md5}
+            </>
+          }
+        >
           {t.items && (
             <small>
               {t.folderMode === 'archive' ? '归档' : '原目录'} · 已核 {t.items.verified} · 失败{' '}
@@ -168,13 +188,8 @@ export function TransferPanel({ root }: { root: string }) {
             </small>
           )}
           {t.items && <ItemList job={t} />}
-          <progress value={Number(t.offset)} max={Number(t.size) || 1} />
-          <small>
-            {t.localPath} · Drive {t.fileId ?? t.folderId} · {t.taskId}{' '}
-            {t.sha256 && ' · SHA-256 ' + t.sha256} {t.md5 && ' · MD5 ' + t.md5}
-          </small>
-        </article>
+        </TransferRow>
       ))}
-    </section>
+    </TransferQueue>
   )
 }
