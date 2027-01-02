@@ -43,8 +43,20 @@ export function registerCloudServicesIpc(
   service: CloudService,
   isProject: (root: string) => boolean,
 ) {
-  registerTrustedIpcContract(cloudServicesIpcContracts.settings, guard, (_event, input) =>
-    service.settings(input),
+  registerTrustedIpcContract(
+    cloudServicesIpcContracts.settings,
+    guard,
+    async (_event, input): Promise<CloudResult> => {
+      if (input.action !== 'openTokenPage') return service.settings(input)
+      try {
+        await (
+          await import('electron')
+        ).shell.openExternal('https://dash.cloudflare.com/profile/api-tokens')
+        return { ok: true, value: { accounts: [], items: [] } }
+      } catch {
+        return { ok: false, code: 'open', error: '未能打开 Cloudflare 创建页' }
+      }
+    },
   )
   registerTrustedIpcContract(cloudServicesIpcContracts.workspace, guard, (event, root, input) => {
     const scope = captureProjectScope(

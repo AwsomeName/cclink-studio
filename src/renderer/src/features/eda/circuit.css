@@ -1,0 +1,163 @@
+.circuit {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  gap: 8px;
+  background: var(--bg-secondary, #222225);
+  color: var(--text-primary, #ddd);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.sidebar-circuits {
+  flex: 1;
+  padding: 9px;
+}
+.circuit :is(header, .circuit-pair, .circuit-part) {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.circuit header {
+  justify-content: space-between;
+}
+.circuit header button {
+  font-size: 15px;
+  padding: 0 7px;
+}
+.circuit article,
+.circuit-note,
+.circuit-warn {
+  border: 1px solid var(--border-color, #38383d);
+  background: var(--bg-primary, #1b1b1e);
+  padding: 8px;
+  border-radius: 6px;
+  margin: 0 0 8px;
+}
+.circuit small {
+  white-space: nowrap;
+  border-radius: 12px;
+  padding: 1px 6px;
+  border: 1px solid #3e719f;
+  color: #8bc4ff;
+}
+.circuit button,
+.circuit input:not([type='checkbox']) {
+  font: inherit;
+  color: inherit;
+  background: var(--bg-tertiary, #2b2b30);
+  border: 1px solid var(--border-color, #41414a);
+  padding: 4px 7px;
+  min-width: 0;
+  border-radius: 5px;
+}
+.circuit button,
+.circuit summary {
+  cursor: pointer;
+}
+.circuit button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.circuit button:hover:not(:disabled) {
+  border-color: #69acff;
+}
+.circuit .primary {
+  background: var(--accent-primary, #1676ed);
+  border-color: transparent;
+  color: white;
+}
+.circuit .selected,
+.circuit button[aria-pressed='true'],
+.circuit .circuit-order {
+  border-color: #377ed6;
+  background: #1972dc23;
+}
+.circuit .circuit-pair {
+  margin: 7px 0;
+}
+.circuit-pair button {
+  flex: 1;
+}
+.circuit-scroll {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  padding-right: 2px;
+}
+.circuit .circuit-warn,
+.circuit [role='alert'] {
+  color: #ffd36d;
+  background: #efae2412;
+  border-color: #825e22;
+}
+.circuit [role='alert'] {
+  padding: 6px;
+  color: #ffb19c;
+}
+.circuit p {
+  margin: 6px 0;
+  color: var(--text-secondary, #bdbdc6);
+}
+.circuit input:not([type='checkbox']),
+.circuit-order,
+.sidebar-circuits > .circuit-scroll > button,
+.circuit footer button {
+  display: block;
+  width: 100%;
+  margin: 6px 0;
+  box-sizing: border-box;
+}
+.circuit .circuit-folder {
+  text-align: left;
+  border: none;
+  background: transparent;
+}
+.circuit-part {
+  padding: 4px;
+  cursor: pointer;
+}
+.circuit details summary {
+  padding: 8px 0;
+}
+.circuit-panel {
+  border-left: 1px solid var(--border-color, #38383d);
+  padding: 10px 12px;
+}
+.circuit-panel > header,
+.circuit-panel > footer {
+  flex-shrink: 0;
+}
+.circuit-panel > header {
+  border-bottom: 1px solid var(--border-color, #38383d);
+  padding-bottom: 6px;
+}
+.circuit-panel > footer {
+  border-top: 1px solid var(--border-color, #38383d);
+  padding-top: 6px;
+}
+.circuit-panel ol {
+  padding-left: 20px;
+}
+.circuit-panel li {
+  margin: 8px 0;
+}
+.sch-body:has(> .circuit-panel) {
+  grid-template-columns: minmax(0, 1fr) clamp(270px, 27vw, 355px);
+}
+/* The existing checks dock stays below the canvas. Keep the action column full-height. */
+.sch-editor:has(> .sch-body > .circuit-panel) {
+  --circuit-width: clamp(270px, 27vw, 355px);
+}
+.sch-editor:has(> .sch-body > .circuit-panel) > .sch-dock {
+  margin-right: var(--circuit-width);
+}
+.sch-editor:has(> .sch-dock) > .sch-body > .circuit-panel {
+  height: calc(100% + 150px);
+  z-index: 1;
+  box-sizing: border-box;
+}
+.sch-body:has(> .circuit-panel) {
+  grid-template-rows: minmax(0, 1fr);
+}

@@ -1,0 +1,42 @@
+.cf-checks {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin: 6px 0;
+}
+.cf-checks span {
+  border-radius: 20px;
+  padding: 2px 7px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+.cf-checks .readable {
+  color: color-mix(in srgb, #21b471 78%, var(--text-primary));
+  background: #21b47113;
+  border-color: #21b47155;
+}
+.cf-checks .denied {
+  color: color-mix(in srgb, #ea8650 82%, var(--text-primary));
+  background: #e1792514;
+  border-color: #e1792560;
+}
+.cf-guide {
+  background: #3782dc11;
+  border: 1px solid #3782dc55;
+  border-radius: 8px;
+  padding: 10px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.cf-guide button {
+  float: right;
+  margin: 0 0 5px 8px;
+  color: var(--titlebar-accent);
+  cursor: pointer;
+}
+.cf-guide p {
+  margin: 5px 0 0;
+  clear: both;
+}

@@ -494,8 +494,8 @@ function ProjectActivities(): React.ReactElement {
   if (!legacy && workspaceType === 'electronics') {
     modes.sort(
       (a, b) =>
-        Number(b.id === 'product-shape' || b.id === 'production') -
-        Number(a.id === 'product-shape' || a.id === 'production'),
+        Number(b.id === 'product-shape' || b.id === 'production' || b.id === 'circuit-design') -
+        Number(a.id === 'product-shape' || a.id === 'production' || a.id === 'circuit-design'),
     )
   }
   if (!fixedCompany || legacy) entries.push(...modes)

@@ -181,8 +181,10 @@ exec "${realGit}" -c "url.${bare}.insteadOf=https://github.com/test/hub.git" "$@
       await expect(bind()).rejects.toThrow('网络暂时不可用')
       writeFileSync(policy, 'PRIVATE')
       vi.stubEnv('HOME', root)
+      // Proxies exported by the developer's shell would win over the Git config under test.
+      for (const key of ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'ALL_PROXY'])
+        vi.stubEnv(key, undefined)
       vi.stubEnv('all_proxy', 'socks5://example.invalid')
-      vi.stubEnv('https_proxy', undefined)
       writeFileSync(
         join(root, '.gitconfig'),
         '[http]\n proxy = http://unused.invalid\n[https]\n proxy = http://example.invalid\n',

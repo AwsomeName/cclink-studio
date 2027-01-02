@@ -21,7 +21,7 @@ import {
 } from '../../shared/ipc/cloud-services'
 import type { CredentialService } from '../credentials/credential-service'
 import type { DataAndCloudDeclarativeSettings } from '../../shared/settings-declarative-schema'
-import { CloudError, pagesEnvironment, reason } from './provider'
+import { CloudError, VerificationError, pagesEnvironment, reason } from './provider'
 import { workspaceRepo } from './workflow'
 
 const prefix = 'extension:cloudflare:'
@@ -202,6 +202,7 @@ export class CloudService {
         ok: false as const,
         code: e instanceof CloudError ? e.code : 'invalid',
         error: reason(e),
+        ...(e instanceof VerificationError ? { checks: e.checks } : {}),
       }),
     )
   }
@@ -253,6 +254,7 @@ export class CloudService {
   settings(input: CloudSettingsInput) {
     return this.transact(async (rows) => {
       const warnings: string[] = []
+      let checks: CloudSnapshot['checks']
       if (input.action === 'save') {
         const id = prefix + input.account
         const old = this.credentials.resolveCredential(id)
@@ -262,7 +264,8 @@ export class CloudService {
         const fields: Record<string, string> = { alias: input.alias, token }
         if (input.verify) {
           const check = await this.provider.verify(input.account, token)
-          fields.verified = new Date().toISOString()
+          checks = check.checks
+          fields.verified = new Date(checks?.checkedAt ?? Date.now()).toISOString()
           fields.access = check.access.join(',')
           warnings.push(...check.warnings)
         }
@@ -272,7 +275,7 @@ export class CloudService {
         await this.credentials.removeCredential(prefix + input.account)
         this.tickets.clear()
       }
-      return { accounts: this.accounts(rows), items: [], warnings }
+      return { accounts: this.accounts(rows), items: [], warnings, ...(checks ? { checks } : {}) }
     })
   }
   async workspace(scope: CloudScope, input: CloudWorkspaceInput): Promise<CloudResult> {

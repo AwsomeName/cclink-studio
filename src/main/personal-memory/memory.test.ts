@@ -1567,3 +1567,50 @@ it('does not resend text on inject off and cannot clear a revocation by searchin
   await agent.confirmReset('session')
   expect((await agent.prepare(ordinary, 'session', '')).reset).toBe(false)
 })
+it('rejects forged, closed, custom and stale foreground projects before test search', async () => {
+  const memory = { workspacePath: '/memory', projectId: 'mem' }
+  const project = { workspacePath: '/p', projectId: 'A' }
+  let open = true,
+    custom = false
+  const identity = vi.fn(async (path: string) => (path === '/p' ? project : memory))
+  const service = new PersonalMemory(
+    file,
+    {
+      getFixedSpaces: () => ({ memory }),
+      listLocalWorkspaces: () => [memory, project],
+      registeredWorkIdentity: identity,
+      hostingIdentity: async () => memory.projectId,
+      isLocalProjectOpen: () => open,
+      getWorkspaceSettings: async () => ({
+        customSpace: custom,
+        status: 'saved',
+        settings: { type: 'general' },
+      }),
+    } as never,
+    { agentBridge: null, gitWorkspaceService: null },
+  )
+  try {
+    const test = (workspace: string, current = true, root = '/memory') =>
+      service.handle(
+        { op: 'searchTest', workspace, query: '结论', revision: 1, agent: 'codex' },
+        root,
+        () => current,
+      )
+    for (const request of [test('invalid'), test('mem'), test('A', false), test('A', true, '/p')])
+      expect(await request).toHaveProperty('error')
+    open = false
+    expect(await test('A')).toHaveProperty('error')
+    open = true
+    custom = true
+    expect(await test('A')).toHaveProperty('error')
+    expect(identity).not.toHaveBeenCalled()
+    custom = false
+    expect(await test('A')).toMatchObject({ error: expect.stringContaining('未启用') })
+    service.agent.bindModuleEnabled(() => true)
+    expect(await test('A')).toMatchObject({ error: expect.stringContaining('索引就绪') })
+    expect(identity.mock.calls.every(([path]) => path === project.workspacePath)).toBe(true)
+  } finally {
+    service.sync.stop()
+    await service.sync.drain()
+  }
+})

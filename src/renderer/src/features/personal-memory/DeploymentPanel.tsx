@@ -1,25 +1,26 @@
-import { type ReactNode, useEffect, useState, useRef } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import type { CloudAccount } from '@shared/ipc/cloud-services'
-import { utcMonth, address, type MemoryRequest, type MemoryView } from '@shared/personal-memory'
-import { useAppPageStore } from '../../stores/app-page-store'
+import { address, type MemoryRequest, type MemoryView } from '@shared/personal-memory'
+import { connectionName } from '../../components/settings/CloudflareSettings'
 
 export type Run = (input: MemoryRequest) => Promise<boolean>
+export type ConnectionProps = {
+  data: MemoryView
+  run: Run
+  accounts: CloudAccount[]
+  account: string
+  choose: (account: string) => void
+  configure: (account: string) => void
+}
 export function DeploymentPanel({
   data,
   run,
-  reading,
-  knowledge,
-}: {
-  data: MemoryView
-  run: Run
-  reading: ReactNode
-  knowledge: ReactNode
-}) {
-  const k = data.knowledge
-  const [selected, select] = useState(k.account ?? '')
+  accounts,
+  account,
+  choose,
+  configure,
+}: ConnectionProps) {
   const d = data.deploy
-  const [accounts, set] = useState<CloudAccount[]>([])
-  const [account, choose] = useState(d?.account ?? '')
   const [email, owner] = useState(d?.email ?? '')
   const [existing, reuse] = useState(false)
   const [service, target] = useState('')
@@ -31,30 +32,11 @@ export function DeploymentPanel({
     launch.current = false
     void run({ op: 'open' })
   }, [d, change, run])
-  const page = useAppPageStore((s) => s.page)
-  useEffect(() => {
-    void window.cclinkStudio.cloudServices.settings({ action: 'list' }).then((r) => {
-      if (!r.ok) return
-      set(r.value.accounts)
-      select(
-        (old) =>
-          old ||
-          r.value.accounts.find((a) => a.verified && a.configured && a.access.includes('AISearch'))
-            ?.account ||
-          '',
-      )
-      choose(
-        (a) => a || r.value.accounts.find((acc) => acc.verified && acc.configured)?.account || '',
-      )
-    })
-  }, [page])
-  const configure = (id?: string) =>
-    useAppPageStore.getState().openSettings('connections:cloudflare' + (id ? ':' + id : ''))
   const valid = accounts.some((a) => a.account === account && a.configured && a.verified)
   return (
     <>
       <section>
-        <h3>Cloudflare · 手机阅读页</h3>
+        <h3>手机只读阅读页 · 可选</h3>
         <p>仅本人可读。部署不上传记忆，另行选择文件夹后生效。</p>
         {(!d || change) && (
           <>
@@ -72,7 +54,7 @@ export function DeploymentPanel({
                 <option value="">请选择账号</option>
                 {accounts.map((a) => (
                   <option value={a.account} key={a.account}>
-                    {a.alias} · {a.account.slice(-6)}
+                    {connectionName(a)}
                     {a.verified ? '' : ' · 待验证'}
                   </option>
                 ))}
@@ -126,11 +108,13 @@ export function DeploymentPanel({
             </button>
           </>
         )}
-        <button onClick={() => configure(d?.account ?? account)}>配置手机阅读页账号与权限</button>
+        <button onClick={() => configure(change ? account : (d?.account ?? account))}>
+          配置手机阅读页账号与权限
+        </button>
         {d && !change && (
           <>
             <p>
-              {accounts.find((a) => a.account === d.account)?.alias ?? d.account} · {d.email}
+              {'…' + d.account.slice(-6)} · {d.email}
               <br />
               {d.name}
             </p>
@@ -182,7 +166,7 @@ export function DeploymentPanel({
             )}
             {d.step === 5 && (
               <>
-                <p className="good">服务就绪 · 已核实 {data.cloudflare.copies.length} 条</p>
+                <p className="good">服务就绪 · 同步回执 {data.cloudflare.copies.length} 条</p>
                 <p>{address(d)}</p>
                 <button onClick={() => void run({ op: 'open' })}>打开私人阅读页</button>
               </>
@@ -200,60 +184,17 @@ export function DeploymentPanel({
             </button>
           </>
         )}
-        {change && <button onClick={() => edit(false)}>保留原目标</button>}
-      </section>
-      {reading}
-      <section>
-        <h3>Agent 知识库</h3>
-        <p>
-          只需已验证的 Cloudflare 连接，无需 Access 或邮箱。选定正文与搜索词会发往 Cloudflare；900
-          次为本机软上限，付费账号超额可能产生费用。
-        </p>
-        <label>
-          知识库账号
-          <select
-            value={selected}
-            onChange={(e) => select(e.target.value)}
-            disabled={
-              data.running.includes('knowledge') ||
-              data.folders.some((f) => f.knowledge) ||
-              k.removing > 0
-            }
+        {change && (
+          <button
+            onClick={() => {
+              choose(d?.account ?? '')
+              edit(false)
+            }}
           >
-            <option value="">请选择账号</option>
-            {accounts.map((a) => (
-              <option key={a.account} value={a.account} disabled={!a.verified || !a.configured}>
-                {a.alias} · {a.account.slice(-6)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <p>
-          {k.ready ? '已就绪' : '未就绪'} · {k.instance} · 已索引 {k.indexed} · 处理中{' '}
-          {k.processing} · 失败 {k.failed} · 待撤回 {k.removing}
-        </p>
-        <p>本月用量（UTC） {k.usage?.month === utcMonth() ? k.usage.queries : 0} / 900</p>
-        {k.removing > 0 && <p className="warn">撤回尚未核实，云端旧副本可能仍可见。</p>}
-        <button onClick={() => configure(k.account ?? selected)}>配置知识库账号与权限</button>
-        {k.warning && <p className="warn">{k.warning}</p>}
-        {k.error && <p role="alert">{k.error}</p>}
-        {k.permissionDenied && <p role="alert">请核对 AI Search:Run 权限后重试。</p>}
-        {k.blockedMonth === utcMonth() && <p>本月云端查询额度已用完。</p>}
-        <button
-          disabled={
-            !accounts.some((a) => a.verified && a.configured && a.account === selected) ||
-            data.running.includes('knowledge')
-          }
-          onClick={() => void run({ op: 'knowledge', account: selected, revision: data.revision })}
-        >
-          {data.running.includes('knowledge')
-            ? '处理中'
-            : selected === k.account
-              ? '重试知识库'
-              : '启用知识库'}
-        </button>
+            保留原目标
+          </button>
+        )}
       </section>
-      {knowledge}
     </>
   )
 }

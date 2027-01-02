@@ -37,6 +37,7 @@ export type ActivityPanel =
   | 'scheduled-tasks'
   | 'writing'
   | 'product-shape'
+  | 'circuit-design'
   | 'custom-capability'
   | 'cclink'
 
@@ -211,6 +212,9 @@ export interface Tab {
     picked?: { x: number; y: number; z: number } | null
   }
   directoryGoal?: string
+  circuitRoot?: string
+  kicadView?: { x: number; y: number; scale: number }
+  circuit?: import('../features/eda/circuit-model').CircuitPanel
   boardView?: {
     section?: string
     selected?: string | null

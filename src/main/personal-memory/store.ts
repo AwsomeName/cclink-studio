@@ -1,7 +1,11 @@
+import { isDeepStrictEqual } from 'node:util'
 import { randomUUID } from 'node:crypto'
 import { readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import {
   library,
+  folderImpact,
+  folderImpactConflict,
+  knowledgeSummary,
   memoryDraft,
   type Library,
   type MemoryRequest,
@@ -202,6 +206,10 @@ export function editLibrary(data: Library, input: MemoryRequest, source?: string
   check('revision' in input && input.revision === data.revision, '记忆已变化，请重新核对后保存')
   if (input.op === 'folder') {
     const f = input.folder
+    if (input.impact) {
+      const actual = folderImpact({ ...data, ...knowledgeSummary(data) }, f.id)
+      check(isDeepStrictEqual(actual, input.impact), folderImpactConflict)
+    }
     const prior = data.folders.find((p) => p.id === f.id)
     if (!f.search && prior?.knowledge) f.knowledge = false
     if (f.knowledge && !prior?.knowledge) {

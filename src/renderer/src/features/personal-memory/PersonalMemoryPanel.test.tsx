@@ -2,8 +2,12 @@
 import React, { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as memoryShared from '@shared/personal-memory'
+import type { CloudResult } from '@shared/ipc/cloud-services'
+import { FolderMatrix } from './FolderMatrix'
 import type { MemoryReply, MemoryRequest, MemoryView } from '@shared/personal-memory'
 import { localWorkspaceRef } from '@shared/workspace-ref'
+import { useOpenProjectsStore } from '../../stores/open-projects-store'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { isCommandBlockedBySettings } from '../shortcuts/use-shortcut-router'
@@ -96,8 +100,13 @@ describe('PersonalMemoryPanel standalone entry', () => {
     await act(async () => {
       root!.render(createElement(PersonalMemoryPanel, { sidebarVisible: true, sidebarWidth: 240 }))
     })
-    await click('同步管理')
-    return container!.querySelector('dialog')!
+    await click('云同步与知识库')
+    expect(container!.querySelector('dialog')).toBeNull()
+    expect(container!.querySelector('.pm-cap')?.getAttribute('aria-label')).toContain(
+      'Agent 知识库',
+    )
+    await click('2. GitHub')
+    return container!.querySelector('.pm-cap')!
   }
   const typeRepository = async (name: string) =>
     act(async () => {
@@ -193,7 +202,7 @@ describe('PersonalMemoryPanel standalone entry', () => {
     expect(description.includes('手机阅读页')).toBe(cloudflare)
     data.knowledge.removing = 1
     const dialog = await openSync(data)
-    await click('Cloudflare')
+    await click('1. Agent')
     expect(dialog.textContent).toContain('待撤回 1')
     expect(dialog.textContent).not.toContain('已删除')
   })
@@ -383,16 +392,295 @@ describe('PersonalMemoryPanel standalone entry', () => {
       existing: false,
     }
     await openSync(data)
-    await click('Cloudflare')
-    const open = vi.spyOn(useAppPageStore.getState(), 'openSettings').mockImplementation(() => {})
-    try {
-      await click('配置手机阅读页账号')
-      await click('配置知识库账号')
-      expect(open.mock.calls.map((args) => args[0])).toEqual(
-        [data.deploy.account, data.knowledge.account].map((id) => 'connections:cloudflare:' + id),
+    await click('1. Agent')
+    const controls = Array.from(
+      container!.querySelectorAll<HTMLButtonElement>('.pm-connections button'),
+    ).filter((b) => b.textContent === '补充 Token')
+    expect(controls).toHaveLength(2)
+    for (const [index, id] of [data.knowledge.account, data.deploy.account].entries()) {
+      await act(async () => controls[index].click())
+      expect(
+        container!.querySelector<HTMLInputElement>('dialog input[placeholder*="Account ID"]')
+          ?.value,
+      ).toBe(id)
+      await click('关闭')
+    }
+  })
+  it('offers an explicit replacement for a removed binding and does not silently switch it', async () => {
+    const data = indexedView()
+    data.folders[0].knowledge = false
+    data.knowledge.indexed = 0
+    data.knowledgeItems = []
+    data.knowledgeReceipts = []
+    const account = 'a'.repeat(32)
+    window.cclinkStudio.cloudServices.settings = async () => ({
+      ok: true,
+      value: {
+        items: [],
+        accounts: [
+          {
+            account,
+            alias: 'new',
+            configured: true,
+            verified: new Date(1).toISOString(),
+            access: ['Worker'],
+            projects: 0,
+          },
+        ],
+      },
+    })
+    await openSync(data)
+    await click('1. Agent')
+    const select = container!.querySelector<HTMLSelectElement>('[aria-label="知识库账号"]')!
+    expect(select.value).toBe(data.knowledge.account)
+    expect(button('重试知识库').disabled).toBe(true)
+    await act(async () => {
+      select.value = account
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(memoryMock.mock.calls.some(([i]) => i.op === 'knowledge')).toBe(false)
+    await click('切换并启用知识库')
+    expect(memoryMock).toHaveBeenCalledWith({ op: 'knowledge', account, revision: 3 })
+  })
+  it('confirms only enabled uploads, retains a separate reader scope and drops drafts on hide', async () => {
+    const data = indexedView()
+    data.folders[0].knowledge = false
+    data.entries.push({
+      ...data.entries[0],
+      id: crypto.randomUUID(),
+      enabled: false,
+      title: '不应索引',
+    })
+    data.deploy = {
+      account: 'b'.repeat(32),
+      step: 5,
+      name: 'studio-memory-' + 'a'.repeat(24),
+      domain: 'example',
+      email: 'a@example.org',
+      existing: false,
+    }
+    await openSync(data)
+    await click('1. Agent')
+    await toggleSwitch('加入知识库')
+    expect(container!.querySelector('.pm-matrix')?.textContent).toContain('2 条（启用 1）')
+    expect(container!.querySelector('.pm-matrix-status')?.textContent).toBe('待确认')
+    expect(container!.querySelector('.pm-confirm')?.textContent).toContain('上传 1 条启用正文')
+    expect(container!.querySelector('.pm-confirm')?.textContent).not.toContain('不应索引')
+    await click('3. 手机')
+    await toggleSwitch('同步到阅读页')
+    expect(container!.querySelector('.pm-confirm')?.textContent).toContain('同步 2 条')
+    expect(container!.querySelector('.pm-confirm')?.textContent).toContain('example.workers.dev')
+    await act(async () => {
+      root!.render(<PersonalMemoryPanel suspended sidebarVisible sidebarWidth={240} />)
+      useAppPageStore.setState({ page: 'settings' })
+    })
+    await act(async () => useAppPageStore.setState({ page: 'memory' }))
+    expect(container!.querySelector('.pm-confirm')).toBeNull()
+    expect(memoryMock.mock.calls.some(([i]) => i.op === 'folder')).toBe(false)
+  })
+  function indexedView() {
+    const data = sampleView()
+    const note = data.entries[0]
+    Object.assign(data.knowledge, {
+      ready: true,
+      account: 'b'.repeat(32),
+      instance: 'studio-memory-' + 'e'.repeat(24),
+      indexed: 1,
+    })
+    Object.assign(data.folders[0], { search: true, knowledge: true })
+    data.knowledgeItems = [{ id: note.id, version: note.version, state: 'indexed' }]
+    data.knowledgeReceipts = [{ id: note.id, version: note.version, confirmed: true }]
+    return data
+  }
+  const toggleSwitch = async (name: string) =>
+    act(async () =>
+      container!
+        .querySelector<HTMLInputElement>('[role=switch][aria-label="未分类 · ' + name + '"]')!
+        .click(),
+    )
+  it('returns to the referenced note without carrying an unconfirmed cloud change', async () => {
+    const view = indexedView()
+    const second = {
+      ...view.entries[0],
+      id: crypto.randomUUID(),
+      title: '引用目标',
+      text: '另一份正文',
+    }
+    view.entries.push(second)
+    await openSync(view)
+    await click('1. Agent')
+    await toggleSwitch('加入知识库')
+    expect(container!.querySelector('.pm-confirm')).not.toBeNull()
+    await act(async () => useMemoryLink.setState({ id: second.id }))
+    expect(container!.querySelector('.pm-grid article h2')?.textContent).toBe(second.title)
+    expect(useMemoryLink.getState().id).toBeUndefined()
+    await click('云同步与知识库')
+    expect(container!.querySelector('.pm-confirm')).toBeNull()
+    expect(memoryMock.mock.calls.some(([i]) => i.op === 'folder')).toBe(false)
+  })
+  it('withdraws search and knowledge together, drops drafts and rechecks same-revision receipts', async () => {
+    vi.useFakeTimers()
+    const view = indexedView()
+    view.entries[0].version = 2
+    view.knowledgeItems![0].version = 2
+    view.knowledgeReceipts!.push({ id: view.entries[0].id, version: 2, confirmed: false })
+    await openSync(view)
+    await click('1. Agent')
+    await toggleSwitch('允许 Agent 搜索')
+    expect(
+      container!.querySelector<HTMLInputElement>('[aria-label="未分类 · 加入知识库"]')?.disabled,
+    ).toBe(true)
+    expect(container!.textContent).toContain('撤回 1 个副本，另有 1 个版本待核对')
+    await click('取消')
+    await toggleSwitch('加入知识库')
+    await click('3. 手机')
+    await click('1. Agent')
+    expect(container!.querySelector('.pm-confirm')).toBeNull()
+    await toggleSwitch('允许 Agent 搜索')
+    const next = structuredClone(view)
+    next.knowledgeReceipts![1].confirmed = true
+    memoryMock.mockResolvedValue({ view: next })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2500)
+    })
+    await click('确认保存范围')
+    expect(container!.textContent).toContain('撤回 2 个副本')
+    expect(memoryMock.mock.calls.some(([v]) => v.op === 'folder')).toBe(false)
+    const saving = Promise.withResolvers<MemoryReply>()
+    memoryMock.mockReturnValueOnce(saving.promise)
+    await click('确认保存范围')
+    await click('确认保存范围')
+    expect(memoryMock.mock.calls.filter(([v]) => v.op === 'folder')).toHaveLength(1)
+    expect(memoryMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        op: 'folder',
+        folder: { ...view.folders[0], search: false, knowledge: false },
+      }),
+    )
+    await act(async () => saving.resolve({ view: next }))
+  })
+  it.each(['unrelated', 'changed', 'removed', 'identity'])(
+    'retries only unrelated folder revisions (%s)',
+    async (kind) => {
+      const view = indexedView()
+      const next = structuredClone(view)
+      next.revision++
+      if (kind === 'changed') next.entries[0].version++
+      if (kind === 'removed') next.folders = [{ ...view.folders[0], id: crypto.randomUUID() }]
+      if (kind === 'identity')
+        next.github.identity = { account: 'alice', accountId: 1, repositoryId: 12 }
+      await openSync(view)
+      await click('1. Agent')
+      await toggleSwitch('加入知识库')
+      memoryMock.mockImplementation(async (input) =>
+        input.op === 'folder' && input.revision === 3 ? { error: '记忆已变化' } : { view: next },
       )
+      await click('确认保存范围')
+      expect(memoryMock.mock.calls.filter(([v]) => v.op === 'folder')).toHaveLength(
+        kind === 'unrelated' ? 2 : 1,
+      )
+      if (kind === 'removed') expect(button('确认保存范围').disabled).toBe(true)
+      else if (kind !== 'unrelated') expect(container!.textContent).toContain('请重新核对')
+    },
+  )
+  it('separates two backup targets from the enabled-only knowledge scope and preserves a login challenge', async () => {
+    const view = indexedView()
+    view.entries.push({
+      ...view.entries[0],
+      id: crypto.randomUUID(),
+      enabled: false,
+      title: '已停用示例',
+    })
+    view.repository = view.github.destination = 'alice/backup'
+    view.github.origin = 'independent'
+    view.github.identity = { account: 'alice', accountId: 1, repositoryId: 12 }
+    view.github.absentAt = 1
+    view.deploy = {
+      account: 'a'.repeat(32),
+      step: 4,
+      challenge: crypto.randomUUID(),
+      name: 'studio-memory-' + 'd'.repeat(24),
+      domain: 'example',
+      email: 'a@example.org',
+      existing: false,
+    }
+    await openSync(view)
+    await toggleSwitch('同步到 GitHub')
+    expect(container!.querySelector('.pm-confirm')?.textContent).toContain('同步 2 条（含停用项）')
+    await click('3. 手机')
+    expect(container!.textContent).toContain('等待本人登录')
+    expect(
+      container!.querySelector<HTMLInputElement>('[aria-label="未分类 · 同步到阅读页"]')?.disabled,
+    ).toBe(true)
+    await click('1. Agent')
+    await click('3. 手机')
+    expect(container!.textContent).toContain('登录验证本人身份')
+    expect(memoryMock.mock.calls.some(([v]) => ['folder', 'open', 'deploy'].includes(v.op))).toBe(
+      false,
+    )
+  })
+  it('uses the source project, discards late results and jumps from the actual version receipt', async () => {
+    const view = indexedView()
+    view.workspaces = [
+      { id: 'B', path: '/b' },
+      { id: 'A', path: '/a' },
+    ]
+    useOpenProjectsStore.setState({ openProjectPaths: ['/a', '/b'] })
+    Object.assign(window.cclinkStudio, {
+      workspaceState: {
+        getSettings: async () => ({ settings: { type: 'general' }, status: 'saved' }),
+      },
+    })
+    try {
+      await openSync(view)
+      await click('记忆库')
+      expect(container!.textContent).toContain('已索引 · v1')
+      await act(async () =>
+        useAppPageStore.setState({ memoryReturnTarget: localWorkspaceRef('/a') }),
+      )
+      await click('管理')
+      const project = container!.querySelector<HTMLSelectElement>('[aria-label="测试项目"]')!
+      expect(project.title).toBe('/a')
+      expect(project.selectedOptions[0].textContent).toBe('a')
+      const response = Promise.withResolvers<MemoryReply>()
+      memoryMock.mockReturnValueOnce(response.promise)
+      await click('周报')
+      expect(memoryMock.mock.calls.some(([i]) => i.op === 'searchTest')).toBe(false)
+      await click('测试检索')
+      expect(memoryMock).toHaveBeenCalledWith({
+        op: 'searchTest',
+        revision: 3,
+        workspace: 'A',
+        agent: 'codex',
+        query: '周报',
+      })
+      await act(async () => {
+        const select = container!.querySelector<HTMLSelectElement>('[aria-label="测试项目"]')!
+        select.value = 'B'
+        select.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      await act(async () =>
+        response.resolve({
+          searchTest: {
+            results: [
+              {
+                id: view.entries[0].id,
+                title: '迟到正文',
+                version: 1,
+                excerpt: 'A',
+                folder: '写作',
+                via: 'both',
+              },
+            ],
+            cloud: 'ok',
+            elapsedMs: 17,
+            revision: 3,
+          },
+        }),
+      )
+      expect(container!.textContent).not.toContain('迟到正文')
     } finally {
-      open.mockRestore()
+      await act(async () => useOpenProjectsStore.setState({ openProjectPaths: [] }))
     }
   })
   it('refreshes immediately on an invalidation without waiting for the poll and unsubscribes on exit', async () => {
@@ -430,13 +718,12 @@ describe('PersonalMemoryPanel standalone entry', () => {
     expect(container!.textContent).toContain('← 返回 air-app')
     expect(container!.textContent).toContain('周报先写结论')
 
-    // Open sync management modal and save an independent GitHub repository
-    const syncBtn = Array.from(container!.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('同步管理'),
-    )!
-    await act(async () => syncBtn.click())
-
-    expect(button('预览并设置').disabled).toBe(true)
+    await click('云同步与知识库')
+    await click('2. GitHub')
+    expect(button('一键新建并绑定').disabled).toBe(false)
+    expect(
+      container!.querySelector<HTMLInputElement>('[aria-label="未分类 · 同步到 GitHub"]')?.disabled,
+    ).toBe(true)
     expect(container!.querySelector<HTMLInputElement>('#pm-repo-name')?.value).toBe('my-memory')
     await click('绑定已有私有仓库')
     expect(listRepos).toHaveBeenCalledOnce()
@@ -457,6 +744,7 @@ describe('PersonalMemoryPanel standalone entry', () => {
       },
     })
 
+    await click('＋ 新建记忆')
     // While dialog is open, Escape must NOT close the whole memory view
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
@@ -504,13 +792,15 @@ describe('PersonalMemoryPanel standalone entry', () => {
     expect(useAppPageStore.getState().settingsSection).toBe('connections:github')
   })
 
-  it('creates my-memory by default, keeps errors in the same dialog and never offers the diary', async () => {
+  it('creates my-memory by default, keeps errors in the same panel and never offers the diary', async () => {
     const dialog = await openSync(sampleView({ personalRepository: 'alice/my-space' }))
     expect(dialog.textContent).toContain('未绑定独立仓库')
     expect(button('一键新建私有仓库（推荐）').getAttribute('aria-pressed')).toBe('true')
     expect(dialog.textContent).toContain('同名已存在时不会自动复用或覆盖')
     expect(dialog.textContent).toContain('请先新建或绑定独立 GitHub 私有仓库')
-    expect(button('预览并设置').disabled).toBe(true)
+    expect(
+      container!.querySelector<HTMLInputElement>('[aria-label="未分类 · 同步到 GitHub"]')?.disabled,
+    ).toBe(true)
     expect(dialog.textContent).toContain('alice/my-memory')
     expect(dialog.textContent).not.toContain('沿用我的空间仓库')
     expect(dialog.textContent).not.toContain('打开我的空间同步设置')
@@ -525,7 +815,7 @@ describe('PersonalMemoryPanel standalone entry', () => {
       folders: [],
       target: { kind: 'create', account: 'alice', repository: 'my-memory' },
     })
-    expect(dialog.textContent).toContain('同名仓库已存在')
+    expect(container!.textContent).toContain('同名仓库已存在')
     await click('绑定已有私有仓库')
     expect(dialog.querySelector('option[value="alice/my-space"]')).toBeNull()
     await typeRepository('ALICE/my-space')
@@ -535,7 +825,7 @@ describe('PersonalMemoryPanel standalone entry', () => {
   })
 
   it.each([true, false])(
-    'previews legacy migration within the dialog, preserves selections, allows adjustment and cancels without writes (explicit=%s)',
+    'previews legacy migration within the panel, preserves selections, allows adjustment and cancels without writes (explicit=%s)',
     async (explicit) => {
       const data = legacy()
       if (explicit) data.githubRepository = 'Alice/My-Space'
@@ -553,7 +843,7 @@ describe('PersonalMemoryPanel standalone entry', () => {
       )
       await click('← 返回')
       await click('一键剥离并新建独立仓库')
-      expect(container!.querySelector('dialog')).toBe(dialog)
+      expect(container!.querySelector('.pm-cap')).toBe(dialog)
       expect(dialog.textContent).toContain('不改动 main')
       expect(dialog.textContent).toContain('无需先取消再重选')
       expect(dialog.querySelector<HTMLInputElement>('input[type=radio]')?.checked).toBe(true)
@@ -781,14 +1071,14 @@ describe('PersonalMemoryPanel standalone entry', () => {
     expect(useMemoryLink.getState().pendingCount).toBe(1)
     expect(container!.textContent).toContain('1 个原仓分支待处理')
     await typeRepository('my-draft')
-    await click('Cloudflare')
-    await click('GitHub')
+    await click('1. Agent')
+    await click('2. GitHub')
     expect(dialog.querySelector<HTMLInputElement>('#pm-repo-name')?.value).toBe('my-draft')
     accountStatus.mockResolvedValueOnce({ username: 'bob', tokenConfigured: true })
     await act(async () => {
       window.dispatchEvent(new Event('focus'))
     })
-    expect(dialog.textContent).toContain('bob/my-draft')
+    expect(dialog.textContent).toContain('bob/my-memory')
   })
 
   it('locks the selected list ID and waits for verification of a manually typed URL before binding', async () => {
@@ -926,7 +1216,7 @@ describe('PersonalMemoryPanel standalone entry', () => {
   })
 
   it.each(['error', 'success'])(
-    'isolates late %s after progress polling and closing the dialog',
+    'isolates late %s after progress polling and leaving the panel',
     async (outcome) => {
       vi.useFakeTimers()
       const data = legacy()
@@ -936,7 +1226,7 @@ describe('PersonalMemoryPanel standalone entry', () => {
       const pending = Promise.withResolvers<MemoryReply>()
       memoryMock.mockReturnValueOnce(pending.promise)
       await click('确认新建并剥离迁移')
-      expect(dialog.textContent).toContain('关闭并在后台继续')
+      expect(dialog.textContent).toContain('返回记忆库并在后台继续')
       memoryMock.mockResolvedValueOnce({
         view: {
           ...data,
@@ -956,13 +1246,13 @@ describe('PersonalMemoryPanel standalone entry', () => {
         await vi.advanceTimersByTimeAsync(500)
       })
       expect(dialog.querySelector('[aria-current=step]')?.textContent).toContain('阶段 2/3')
-      await click('关闭并在后台继续')
+      await click('返回记忆库并在后台继续')
       memoryMock.mockResolvedValueOnce({ view: { ...data, revision: 5, sequence: 7 } })
       await act(async () => {
         await vi.advanceTimersByTimeAsync(2500)
       })
-      await click('同步管理')
-      await click('Cloudflare')
+      await click('云同步与知识库')
+      await click('1. Agent')
       await act(async () =>
         pending.resolve(
           outcome === 'error'
@@ -970,7 +1260,8 @@ describe('PersonalMemoryPanel standalone entry', () => {
             : { view: sampleView({ sequence: 6, revision: 4, entries: [] }) },
         ),
       )
-      expect(container!.querySelector('dialog')!.textContent).not.toContain('迟到的迁移错误')
+      expect(container!.textContent).not.toContain('迟到的迁移错误')
+      await click('记忆库')
       expect(container!.textContent).toContain('周报先写结论')
     },
   )
@@ -987,16 +1278,16 @@ describe('PersonalMemoryPanel standalone entry', () => {
     )
   })
 
-  it('keeps both inputs across modes, back and sync tabs, using a single named, focused dialog', async () => {
+  it('keeps both inputs across modes, back and sync tabs, using a single named, focused panel', async () => {
     const dialog = await openSync(legacy())
     const checkTitle = (expected: string) => {
-      expect(container!.querySelectorAll('dialog')).toHaveLength(1)
-      expect(container!.querySelector('dialog')).toBe(dialog)
-      const heading = dialog.querySelector('#' + dialog.getAttribute('aria-labelledby'))
+      expect(container!.querySelectorAll('dialog')).toHaveLength(0)
+      expect(container!.querySelector('.pm-cap')).toBe(dialog)
+      const heading = dialog.querySelector('.pm-dialog-head h3')
       expect(heading?.textContent).toBe(expected)
       expect(document.activeElement).toBe(heading)
     }
-    checkTitle('同步管理')
+    checkTitle('GitHub 私有备份')
     await click('一键剥离并新建独立仓库')
     checkTitle('一键剥离并新建独立仓库')
     expect(dialog.textContent).toMatch(/1. 目标新仓库.*2. 保留并迁移.*3. 原仓库/)
@@ -1024,9 +1315,9 @@ describe('PersonalMemoryPanel standalone entry', () => {
     expect(input().value).toBe('notes-work')
     expect(dialog.textContent).not.toContain('剥离')
     await click('← 返回')
-    checkTitle('同步管理')
-    await click('Cloudflare')
-    await click('GitHub')
+    checkTitle('GitHub 私有备份')
+    await click('1. Agent')
+    await click('2. GitHub')
     await click('剥离并绑定已有仓库')
     checkTitle('剥离并绑定已有私有仓库')
     expect(input().value).toBe('alice/private-memory')
@@ -1045,7 +1336,8 @@ describe('PersonalMemoryPanel standalone entry', () => {
       expect(useAppPageStore.getState().page).toBe('settings')
       accountStatus.mockResolvedValue({ username, tokenConfigured: true })
       await act(async () => useAppPageStore.getState().openMemory())
-      await click('同步管理')
+      await click('云同步与知识库')
+      await click('2. GitHub')
       expect(container!.querySelector<HTMLInputElement>('#pm-repo-name')?.value).toBe(
         username === 'alice' ? 'my-draft' : 'my-memory',
       )
@@ -1126,15 +1418,16 @@ describe('PersonalMemoryPanel standalone entry', () => {
     const change = Promise.withResolvers<MemoryReply>()
     memoryMock.mockReturnValueOnce(change.promise)
     await click('确认新建并剥离迁移')
-    await click('关闭并在后台继续')
+    await click('返回记忆库并在后台继续')
     expect(container!.querySelector('dialog')).toBeNull()
     await click('正在切换记忆仓库')
-    const dialog = container!.querySelector('dialog')!
+    const dialog = container!.querySelector('.pm-cap')!
     expect(dialog.querySelector('[aria-current=step]')?.textContent).toContain('阶段 1/3')
     expect(dialog.querySelectorAll('.pm-repo-card')).toHaveLength(3)
     await act(async () => change.resolve({ error: '同名仓库已存在' }))
-    expect(dialog.textContent).toContain('同名仓库已存在')
+    expect(container!.textContent).toContain('同名仓库已存在')
     expect(dialog.textContent).toContain('历史沿用「我的空间」')
+    await click('记忆库')
     expect(container!.querySelector('article')?.textContent).toContain('alice/my-space')
   })
 
@@ -1146,7 +1439,7 @@ describe('PersonalMemoryPanel standalone entry', () => {
     const change = Promise.withResolvers<MemoryReply>()
     memoryMock.mockReturnValueOnce(change.promise)
     await click('确认新建并剥离迁移')
-    const close = button('关闭并在后台继续')
+    const close = button('返回记忆库并在后台继续')
     close.focus()
     const next = structuredClone(old)
     next.revision++
@@ -1182,29 +1475,30 @@ describe('PersonalMemoryPanel standalone entry', () => {
     await act(async () => change.resolve({ view: { ...next, sequence: 4 } }))
     expect(dialog.textContent).toContain('独立记忆仓库')
     expect(dialog.textContent).toContain('已核实 1 条')
-    expect(container!.querySelector('.pm-page > small')?.textContent).toContain('GitHub 1')
-    expect(container!.querySelector('article')?.textContent).toContain(
-      'alice/my-memory · 独立私有仓库',
-    )
-    expect(container!.querySelector('article')?.textContent).not.toContain('alice/my-space')
+    expect(container!.querySelector('.pm-page > small')?.textContent).toContain('GitHub 回执 1')
     expect(useMemoryLink.getState().pendingCount).toBe(0)
     expect(button('更换仓库（可一键新建）').disabled).toBe(false)
     expect(button('配置 GitHub 连接').disabled).toBe(false)
     expect(button('解绑仓库').disabled).toBe(false)
+    await click('记忆库')
+    expect(container!.querySelector('article')?.textContent).toContain(
+      'alice/my-memory · 独立私有仓库',
+    )
+    expect(container!.querySelector('article')?.textContent).not.toContain('alice/my-space')
   })
 
   it('never claims a failed retry deleted the old branch and allows manual handling', async () => {
     const dialog = await openSync(sampleView({ pendingCleanup: [{ repository: 'alice/archive' }] }))
     memoryMock.mockResolvedValueOnce({ error: '网络中断，请重试' })
     await click('重试删除原仓分支')
-    expect(dialog.textContent).toContain('网络中断，请重试')
+    expect(container!.textContent).toContain('网络中断，请重试')
     expect(dialog.textContent).not.toContain('已移除')
     expect(button('忽略，我自行在 GitHub 处理').disabled).toBe(false)
     expect(useMemoryLink.getState().pendingCount).toBe(1)
     memoryMock.mockResolvedValueOnce({ view: sampleView() })
     await click('忽略，我自行在 GitHub 处理')
     expect(dialog.textContent).toContain('已忽略清理提示')
-    expect(dialog.textContent).not.toContain('网络中断')
+    expect(container!.textContent).not.toContain('网络中断')
     expect(useMemoryLink.getState().pendingCount).toBe(0)
   })
 
@@ -1241,5 +1535,330 @@ describe('PersonalMemoryPanel standalone entry', () => {
     } finally {
       chatShell.remove()
     }
+  })
+  const cloudA = 'a'.repeat(32)
+  const cloudB = 'b'.repeat(32)
+  const cloudAccounts = (...ids: string[]) => ({
+    items: [],
+    accounts: ids.map((account) => ({
+      account,
+      alias: account.slice(-6),
+      configured: true,
+      verified: new Date(1).toISOString(),
+      projects: 0,
+      access: ['AISearch'],
+    })),
+  })
+  const denied = (account: string): CloudResult => ({
+    ok: false,
+    code: 'permission',
+    error: '验证请求被拒',
+    checks: {
+      account,
+      checkedAt: 2,
+      AISearch: 'denied',
+      accessOrg: 'readable',
+      accessApps: 'unknown',
+      Worker: 'unknown',
+      D1: 'unknown',
+      Pages: 'unknown',
+    },
+  })
+  const openConnection = async (accounts: string[], result: Promise<CloudResult>) => {
+    Object.assign(window.cclinkStudio, {
+      credentials: { getStatus: async () => ({ status: 'ready' }) },
+    })
+    window.cclinkStudio.cloudServices.settings = async (input) =>
+      input.action === 'list' ? { ok: true, value: cloudAccounts(...accounts) } : result
+    await openSync(sampleView())
+    await click('1. Agent')
+    await click(accounts.length ? '管理连接' : '连接 Cloudflare')
+  }
+  const fillConnection = async (selector: string, value: string) =>
+    act(async () => {
+      const el = container!.querySelector<HTMLInputElement>('dialog input' + selector)!
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, value)
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+
+  it.each([false, true])(
+    'ignores a late verification after closing the dialog (choose B: %s)',
+    async (change) => {
+      const saved = Promise.withResolvers<CloudResult>()
+      await openConnection([cloudA, cloudB], saved.promise)
+      const select = container!.querySelector<HTMLSelectElement>('dialog select')!
+      await act(async () => {
+        select.value = cloudA
+        select.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      await click('验证连接')
+      await click('关闭')
+      const preferred = container!.querySelector<HTMLSelectElement>('.pm-connections select')!
+      if (change)
+        await act(async () => {
+          preferred.value = cloudB
+          preferred.dispatchEvent(new Event('change', { bubbles: true }))
+        })
+      await act(async () => saved.resolve({ ok: true, value: cloudAccounts(cloudA, cloudB) }))
+      expect(preferred.value).toBe(change ? cloudB : '')
+      if (change) {
+        await click('一键启用知识库')
+        expect(memoryMock).toHaveBeenCalledWith({ op: 'knowledge', account: cloudB, revision: 3 })
+      } else expect(button('一键启用知识库').disabled).toBe(true)
+    },
+  )
+
+  it('refreshes a newly added account without silently selecting it after close', async () => {
+    const saved = Promise.withResolvers<CloudResult>()
+    const accounts: string[] = []
+    await openConnection(accounts, saved.promise)
+    await fillConnection('[placeholder*="星河"]', 'test')
+    await fillConnection('[placeholder*="Account ID"]', cloudA)
+    await fillConnection('[type=password]', 'fixture-only')
+    await click('保存并验证')
+    await click('关闭')
+    accounts.push(cloudA)
+    await act(async () => saved.resolve({ ok: true, value: cloudAccounts(cloudA) }))
+    expect(container!.querySelector('.pm-connections')!.textContent).toContain('aaaaaa')
+    expect(button('一键启用知识库').disabled).toBe(true)
+    expect(container!.querySelector<HTMLSelectElement>('.pm-connections select')?.value).toBe('')
+  })
+
+  it.each([false, true])(
+    'drops failed verification evidence on account edit or mismatched response (mismatch: %s)',
+    async (mismatch) => {
+      await openConnection([], Promise.resolve(denied(mismatch ? cloudB : cloudA)))
+      await fillConnection('[placeholder*="星河"]', 'test')
+      await fillConnection('[placeholder*="Account ID"]', cloudA)
+      await fillConnection('[type=password]', 'fixture-only')
+      await click('保存并验证')
+      if (!mismatch) {
+        expect(container!.querySelector('dialog')!.textContent).toContain('Access 组织 可读')
+        await fillConnection('[placeholder*="Account ID"]', cloudB)
+        expect(container!.querySelector('dialog')!.textContent).not.toContain('验证请求被拒')
+      }
+      expect(container!.querySelector('dialog .cf-checks')).toBeNull()
+    },
+  )
+
+  it.each([false, true])(
+    'updates the connection evidence only for a saved token recheck (rotation: %s)',
+    async (rotate) => {
+      await openConnection([cloudA], Promise.resolve(denied(cloudA)))
+      if (rotate) await fillConnection('[type=password]', 'fixture-replacement')
+      await click(rotate ? '保存并验证' : '验证连接')
+      expect(container!.querySelector('dialog')!.textContent).toContain('AI Search 读取被拒')
+      await click('关闭')
+      await act(async () => {
+        window.dispatchEvent(new Event('focus'))
+      })
+      expect(container!.querySelector('.pm-connections')!.textContent).toContain(
+        rotate ? 'AI Search 可读' : 'AI Search 读取被拒',
+      )
+    },
+  )
+
+  it('reuses recheck evidence on reopen only for the same saved credential', async () => {
+    await openConnection([cloudA], Promise.resolve(denied(cloudA)))
+    await click('验证连接')
+    await click('关闭')
+    await click('管理连接')
+    expect(container!.querySelector('dialog .cf-checks')!.textContent).toContain(
+      'AI Search 读取被拒',
+    )
+    await click('关闭')
+    const value = cloudAccounts(cloudA)
+    value.accounts[0].verified = new Date(3).toISOString()
+    window.cclinkStudio.cloudServices.settings = async () => ({ ok: true, value })
+    await click('管理连接')
+    expect(container!.querySelector('dialog .cf-checks')!.textContent).toContain('AI Search 可读')
+  })
+
+  it('hides the GitHub draft while offline and restores it only for the verified login', async () => {
+    const dialog = await openSync(sampleView())
+    await click('绑定已有私有仓库')
+    await typeRepository('alice/private-memory')
+    verify.mockClear()
+    accountStatus.mockRejectedValueOnce(Error('offline'))
+    const focus = async () =>
+      act(async () => {
+        window.dispatchEvent(new Event('focus'))
+      })
+    await focus()
+    expect(dialog.querySelector('#pm-repo-name')).toBeNull()
+    expect(verify).not.toHaveBeenCalled()
+    await focus()
+    expect(dialog.querySelector<HTMLInputElement>('#pm-repo-name')?.value).toBe(
+      'alice/private-memory',
+    )
+    expect(verify).toHaveBeenCalledWith(
+      expect.objectContaining({ account: 'alice', repository: 'alice/private-memory' }),
+    )
+  })
+
+  it('retains GitHub confirmation results across a concurrent phone preview', async () => {
+    const view = legacy()
+    view.deploy = {
+      account: cloudA,
+      step: 5,
+      name: 'studio-memory-' + 'd'.repeat(24),
+      domain: 'example',
+      email: 'a@example.org',
+      existing: false,
+    }
+    await openSync(view)
+    await click('解绑并剥离')
+    const pending = Promise.withResolvers<MemoryReply>()
+    memoryMock.mockReturnValueOnce(pending.promise)
+    await click('确认解绑')
+    memoryMock.mockResolvedValueOnce({ error: '阅读页打开失败' })
+    await click('手机只读预览')
+    expect(memoryMock).toHaveBeenCalledWith({ op: 'open' })
+    await act(async () =>
+      pending.resolve({ view: sampleView({ revision: view.revision + 1, deploy: view.deploy }) }),
+    )
+    expect(container!.textContent).not.toContain('账号或记忆已变化')
+    expect(container!.textContent).toContain('已解绑 alice/my-space')
+    expect(container!.textContent).toContain('阅读页打开失败')
+    await click('手机只读预览')
+    expect(container!.textContent).not.toContain('阅读页打开失败')
+  })
+
+  it('never previews the previous private address after changing accounts via global settings', async () => {
+    vi.useFakeTimers()
+    await openSync(sampleView())
+    await click('绑定已有私有仓库')
+    await typeRepository('alice/private-memory')
+    await click('记忆库')
+    await act(async () => {
+      root!.render(<PersonalMemoryPanel suspended sidebarVisible sidebarWidth={240} />)
+      useAppPageStore.getState().openSettings('connections:github')
+    })
+    accountStatus.mockResolvedValue({ username: 'bob', tokenConfigured: true })
+    listRepos.mockResolvedValue({
+      success: true,
+      username: 'bob',
+      accountId: 1,
+      generation: '1/1',
+      repositories: [],
+    })
+    verify.mockClear()
+    await act(async () => useAppPageStore.getState().openMemory())
+    await click('云同步与知识库')
+    await click('2. GitHub')
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(400)
+    })
+    expect(verify.mock.calls.some(([i]) => i.account === 'bob' && !!i.repository)).toBe(false)
+    expect(container!.querySelector<HTMLInputElement>('#pm-repo-name')!.value).toBe('my-memory')
+  })
+
+  it('sends the displayed receipt set and requires fresh confirmation after a mid-poll upload', async () => {
+    const view = indexedView()
+    const latest = structuredClone(view)
+    view.knowledgeReceipts = []
+    view.knowledgeItems![0].state = 'processing'
+    await openSync(view)
+    await click('1. Agent')
+    await toggleSwitch('加入知识库')
+    memoryMock.mockResolvedValueOnce({ error: '记忆已变化' }).mockResolvedValue({ view: latest })
+    await click('确认保存范围')
+    const calls = () => memoryMock.mock.calls.filter(([i]) => i.op === 'folder')
+    expect(calls()).toHaveLength(1)
+    expect(calls()[0][0]).toMatchObject({ impact: { knowledgeReceipts: [] } })
+    expect(container!.querySelector('.pm-confirm')!.textContent).toContain('撤回 1 个副本')
+    await click('确认保存范围')
+    expect(calls()[1][0]).toMatchObject({ impact: { knowledgeReceipts: latest.knowledgeReceipts } })
+  })
+
+  it.each([false, true])(
+    'requires manual review on rejected impact even if the receipt set changes back (retry: %s)',
+    async (retry) => {
+      const view = indexedView()
+      await openSync(view)
+      await click('1. Agent')
+      await toggleSwitch('加入知识库')
+      if (retry) {
+        memoryMock
+          .mockResolvedValueOnce({ error: '记忆已变化' })
+          .mockResolvedValueOnce({ view: { ...view, revision: 4 } })
+      }
+      memoryMock
+        .mockResolvedValueOnce({ error: '记忆已变化，请重新核对文件夹影响范围' })
+        .mockResolvedValue({ view: { ...view, revision: retry ? 4 : 3 } })
+      await click('确认保存范围')
+      expect(container!.querySelector('.pm-confirm')?.textContent).toContain('请重新核对')
+      expect(memoryMock.mock.calls.filter(([i]) => i.op === 'folder')).toHaveLength(retry ? 2 : 1)
+    },
+  )
+
+  it('keeps the unbind receipt when viewing progress on the same tab', async () => {
+    const view = legacy()
+    await openSync(view)
+    await click('解绑并剥离')
+    const pending = Promise.withResolvers<MemoryReply>()
+    memoryMock.mockReturnValueOnce(pending.promise)
+    await click('确认解绑')
+    await click('正在解绑记忆仓库')
+    await act(async () => pending.resolve({ view: sampleView({ revision: view.revision + 1 }) }))
+    expect(container!.textContent).not.toContain('账号或记忆已变化')
+    expect(container!.textContent).toContain('已解绑 alice/my-space')
+  })
+
+  it.each([true, false])(
+    'explains local-only legacy deselection with known destination: %s',
+    async (known) => {
+      const view = legacy()
+      if (!known) view.repository = view.github.destination = undefined
+      view.github.copies.push({ id: view.entries[0].id, version: 1, at: 1 })
+      await openSync(view)
+      await toggleSwitch('同步到 GitHub')
+      const impact = container!.querySelector('.pm-confirm')!.textContent
+      expect(impact).toContain('仅取消本机选择，原仓副本需另行处理')
+      expect(impact).not.toMatch(/undefined|撤回 1 条/)
+    },
+  )
+
+  it.each(['github', 'cloudflare'] as const)(
+    'groups %s differences once per snapshot across folder toggles',
+    async (purpose) => {
+      const data = legacy()
+      data.github.destination = data.githubRepository = data.repository = 'alice/independent'
+      data.github.origin = 'independent'
+      data.folders[0][purpose] = true
+      data.entries.push({ ...data.entries[0], folder: data.folders[1].id, id: crypto.randomUUID() })
+      data[purpose].pending = data.entries.map((e) => e.id)
+      const remaining = vi.spyOn(memoryShared, 'remaining')
+      try {
+        await act(async () => {
+          root!.render(<FolderMatrix data={data} purpose={purpose} run={async () => true} />)
+        })
+        const rows = container!.querySelectorAll('[role=row]')
+        expect(rows[1].textContent).toContain('待同步 1')
+        expect(rows[2].textContent).toContain('待撤回 1')
+        await toggleSwitch('允许 Agent 搜索')
+        expect(remaining).toHaveBeenCalledTimes(1)
+      } finally {
+        remaining.mockRestore()
+      }
+    },
+  )
+
+  it('shows deployment failure ahead of a retained login challenge', async () => {
+    const data = sampleView({
+      deploy: {
+        account: cloudA,
+        step: 4,
+        error: '验证超时',
+        challenge: crypto.randomUUID(),
+        name: 'studio-memory-' + 'd'.repeat(24),
+        email: 'a@example.org',
+        existing: false,
+      },
+    })
+    await openSync(data)
+    const status = button('3. 手机').textContent
+    expect(status).toContain('失败')
+    expect(status).not.toContain('等待本人登录')
   })
 })

@@ -101,7 +101,7 @@ export class PersonalAppRuntime {
         return { error: '记忆窗口已关闭' }
       const ref = guard.workspaceActivation?.().ref
       const review = input.op === 'review' || input.op === 'decide'
-      if (review) {
+      if (review || input.op === 'searchTest') {
         if (ref?.kind !== 'local') return { error: '仅支持本地工作空间' }
         const current = captureForegroundWorkspace(guard, event)
         return this.memory.handle(input, ref.path, () => !this.disposed && current(ref))

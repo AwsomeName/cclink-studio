@@ -8,7 +8,15 @@ const LEGACY_DEFAULT_CONVERSATION_ID = 'agent-default'
 
 export async function boundConversationId(
   ref: WorkspaceRef,
-  prefix: 'design' | 'board' | 'document' | PromotionStage | 'frontend' | 'backend' | 'video',
+  prefix:
+    | 'circuit'
+    | 'design'
+    | 'board'
+    | 'document'
+    | PromotionStage
+    | 'frontend'
+    | 'backend'
+    | 'video',
   projectId: string,
 ) {
   const data = JSON.stringify([workspaceRefKey(ref), projectId])
@@ -20,7 +28,7 @@ export async function boundConversationId(
   )
 }
 export function isBoundConversation(id: string) {
-  return /^(assets|topics|drafts|publish|video|design|board|document|writing|frontend|backend)-[a-f0-9]{64}$/.test(
+  return /^(assets|topics|drafts|publish|video|design|circuit|board|document|writing|frontend|backend)-[a-f0-9]{64}$/.test(
     id,
   )
 }

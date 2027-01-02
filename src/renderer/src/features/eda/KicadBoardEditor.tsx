@@ -1,3 +1,5 @@
+import { useCircuitPanel, useCircuitView, patchCircuitTab } from './circuit-navigation'
+import { CircuitSession, ExportPanel } from './CircuitPanels'
 import { BoardLiveDelta, useBoardLiveView } from './BoardLiveView'
 import { KicadToolbar } from './KicadToolbar'
 import { BoardLayers, useBoardLayers, fitBoardView } from './board-view'
@@ -138,7 +140,8 @@ export function KicadBoardEditor({
   const eda = window.cclinkStudio.eda
   const doc = useKicadDocument(filePath, tabId)
   const { snapshot } = doc
-  const [view, setView] = useState<View | null>(null)
+  const [view, setView] = useCircuitView(tabId)
+  const panel = useCircuitPanel(tabId)
   const [size, setSize] = useState({ width: 0, height: 0 })
   const [selection, setSelection] = useState<string[]>([])
   const [drag, setDrag] = useState<
@@ -174,7 +177,6 @@ export function KicadBoardEditor({
     height: '25',
   })
   const [search, setSearch] = useState({ open: false, query: '' })
-  const [exporting, setExporting] = useState<string | null>(null)
   const [routeSettings, setRouteSettings] = useState<RouteSettings>({
     mode: 'shove',
     layer: 'F.Cu',
@@ -668,22 +670,6 @@ export function KicadBoardEditor({
       .then(() => setView(null))
   }
 
-  const exportProduction = async (): Promise<void> => {
-    if (!snapshot) return
-    if (snapshot.dirty) {
-      doc.fail(new Error('请先保存电路板再导出生产文件'))
-      return
-    }
-    setExporting('导出中…')
-    try {
-      const result = await window.cclinkStudio.fs.exportKicadManufacturing(snapshot.path)
-      setExporting(`已导出到 ${result.folder.split('/').pop()}（DRC ${result.drc.errors} 错误）`)
-    } catch (error) {
-      setExporting(null)
-      doc.fail(error)
-    }
-  }
-
   // ---------- pointer & keys ----------
 
   const hit = (point: Point): BoardDrawnItem | null => {
@@ -1033,6 +1019,7 @@ export function KicadBoardEditor({
       data-testid="kicad-board-editor"
       data-revision={snapshot.revision}
     >
+      <CircuitSession tabId={tabId} file={filePath} />
       <KicadToolbar
         fileName={snapshot.fileName}
         path={snapshot.path}
@@ -1102,6 +1089,27 @@ export function KicadBoardEditor({
           title="布线（X）：从焊盘开始，V 打过孔换层"
         >
           ╱ 布线 <kbd>X</kbd>
+        </button>
+        <button
+          type="button"
+          onClick={() => void runDrc()}
+          disabled={drc.status === 'running'}
+          title="KiCad 在后台做设计规则检查，并核对与原理图是否一致"
+        >
+          {drc.status === 'running' ? '检查中…' : '✓ 检查'}
+        </button>
+        <button
+          type="button"
+          className="primary"
+          disabled={panel?.kind === 'export' && panel.busy}
+          onClick={() =>
+            patchCircuitTab(tabId, {
+              circuit: panel?.kind === 'export' ? undefined : { kind: 'export', mode: 'regular' },
+            })
+          }
+          title="由 KiCad 在后台导出 Gerber、钻孔、BOM、坐标"
+        >
+          导出生产文件
         </button>
         <button
           type="button"
@@ -1243,22 +1251,6 @@ export function KicadBoardEditor({
           title="重做（⌘⇧Z）"
         >
           ↷
-        </button>
-        <span className="sch-sep" />
-        <button
-          type="button"
-          onClick={() => void runDrc()}
-          disabled={drc.status === 'running'}
-          title="KiCad 在后台做设计规则检查，并核对与原理图是否一致"
-        >
-          {drc.status === 'running' ? '检查中…' : '✓ 检查'}
-        </button>
-        <button
-          type="button"
-          onClick={() => void exportProduction()}
-          title="由 KiCad 在后台导出 Gerber、钻孔、BOM、坐标"
-        >
-          导出生产文件
         </button>
         <span className="sch-sep" />
         <button
@@ -1416,14 +1408,6 @@ export function KicadBoardEditor({
             <span>· 需要处理：{update.summary.issues.join('；')}</span>
           )}
           <button type="button" onClick={() => setUpdate({ running: false, summary: null })}>
-            关闭
-          </button>
-        </div>
-      )}
-      {exporting && (
-        <div className="sch-banner warn">
-          {exporting}
-          <button type="button" onClick={() => setExporting(null)}>
             关闭
           </button>
         </div>
@@ -1742,85 +1726,94 @@ export function KicadBoardEditor({
             }}
           />
         )}
-        <aside className="sch-inspector">
-          {length.panel((at, net) => {
-            centerOn(at)
-            const track = model?.board.tracks.find((t) => t.net === net)
-            if (track) setSelection([track.uuid])
-          })}
-          {selected ? (
-            <>
-              <h4>
-                <span>{selected.reference}</span>
-                <span className="muted">{selected.layer === 'B.Cu' ? '底面' : '顶面'}</span>
-              </h4>
-              <BoardField
-                label="位号"
-                value={selected.reference}
-                onCommit={(value) =>
-                  void doc.edit([
-                    { op: 'set_footprint_field', uuid: selected.uuid, field: 'Reference', value },
-                  ])
-                }
-              />
-              <BoardField
-                label="值"
-                value={selected.value}
-                onCommit={(value) =>
-                  void doc.edit([
-                    { op: 'set_footprint_field', uuid: selected.uuid, field: 'Value', value },
-                  ])
-                }
-              />
-              <div className="sch-field">
-                <label>封装</label>
-                <div className="mono">{selected.libId}</div>
-              </div>
-              <div className="sch-field">
-                <label>位置 / 角度</label>
-                <div className="mono">
-                  {selected.at.x.toFixed(2)}, {selected.at.y.toFixed(2)} mm · {selected.angle}°
+        {panel?.kind === 'export' ? (
+          <ExportPanel
+            tabId={tabId}
+            board={snapshot.path}
+            panel={panel}
+            dirty={snapshot.dirty || snapshot.externalChange}
+          />
+        ) : (
+          <aside className="sch-inspector">
+            {length.panel((at, net) => {
+              centerOn(at)
+              const track = model?.board.tracks.find((t) => t.net === net)
+              if (track) setSelection([track.uuid])
+            })}
+            {selected ? (
+              <>
+                <h4>
+                  <span>{selected.reference}</span>
+                  <span className="muted">{selected.layer === 'B.Cu' ? '底面' : '顶面'}</span>
+                </h4>
+                <BoardField
+                  label="位号"
+                  value={selected.reference}
+                  onCommit={(value) =>
+                    void doc.edit([
+                      { op: 'set_footprint_field', uuid: selected.uuid, field: 'Reference', value },
+                    ])
+                  }
+                />
+                <BoardField
+                  label="值"
+                  value={selected.value}
+                  onCommit={(value) =>
+                    void doc.edit([
+                      { op: 'set_footprint_field', uuid: selected.uuid, field: 'Value', value },
+                    ])
+                  }
+                />
+                <div className="sch-field">
+                  <label>封装</label>
+                  <div className="mono">{selected.libId}</div>
                 </div>
+                <div className="sch-field">
+                  <label>位置 / 角度</label>
+                  <div className="mono">
+                    {selected.at.x.toFixed(2)}, {selected.at.y.toFixed(2)} mm · {selected.angle}°
+                  </div>
+                </div>
+                <div className="sch-field">
+                  <label>焊盘 → 网络</label>
+                  <table className="sch-pins">
+                    <tbody>
+                      {selected.pads
+                        .filter((pad) => pad.number)
+                        .map((pad, index) => (
+                          <tr key={`${pad.number}-${index}`}>
+                            <td className="mono">{pad.number}</td>
+                            <td className="mono">{pad.net || '—'}</td>
+                          </tr>
+                        ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            ) : (
+              <div className="sch-empty">
+                点封装查看和修改；拖动摆放（0.1 mm 格点），R 旋转，F 换面。X 布线（从焊盘开始，V
+                打过孔换层）。白色细线是还没连上的飞线。
+                <br />
+                绘制和编辑都在 Studio 中完成，KiCad 只在后台做检查、导出和保存校验。
               </div>
-              <div className="sch-field">
-                <label>焊盘 → 网络</label>
-                <table className="sch-pins">
-                  <tbody>
-                    {selected.pads
-                      .filter((pad) => pad.number)
-                      .map((pad, index) => (
-                        <tr key={`${pad.number}-${index}`}>
-                          <td className="mono">{pad.number}</td>
-                          <td className="mono">{pad.net || '—'}</td>
-                        </tr>
-                      ))}
-                  </tbody>
-                </table>
-              </div>
-            </>
-          ) : (
-            <div className="sch-empty">
-              点封装查看和修改；拖动摆放（0.1 mm 格点），R 旋转，F 换面。X 布线（从焊盘开始，V
-              打过孔换层）。白色细线是还没连上的飞线。
-              <br />
-              绘制和编辑都在 Studio 中完成，KiCad 只在后台做检查、导出和保存校验。
+            )}
+            <div className="sch-field">
+              <label>图层</label>
+              <BoardLayers board={board} layers={layers} />
+              <label className="pcb-layer">
+                <input
+                  type="checkbox"
+                  checked={ratsnestOn}
+                  onChange={(event) => setRatsnestOn(event.target.checked)}
+                />
+                <i style={{ background: PCB_COLORS.ratsnest }} />
+                飞线（{connectivity.ratsnest.length}）
+              </label>
             </div>
-          )}
-          <div className="sch-field">
-            <label>图层</label>
-            <BoardLayers board={board} layers={layers} />
-            <label className="pcb-layer">
-              <input
-                type="checkbox"
-                checked={ratsnestOn}
-                onChange={(event) => setRatsnestOn(event.target.checked)}
-              />
-              <i style={{ background: PCB_COLORS.ratsnest }} />
-              飞线（{connectivity.ratsnest.length}）
-            </label>
-          </div>
-          {rules && <RulesPanel rules={rules} source={rulesSource} />}
-        </aside>
+            {rules && <RulesPanel rules={rules} source={rulesSource} />}
+          </aside>
+        )}
       </div>
 
       {live.bar}

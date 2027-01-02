@@ -52,6 +52,7 @@ export interface KicadExportFile {
 }
 
 export interface KicadExportResult {
+  jlc?: JlcCheck
   /** New folder next to the board; Studio never overwrites an earlier export. */
   folder: string
   /** Gerber + drill files zipped, ready to upload to a board house. */
@@ -68,4 +69,32 @@ export const KICAD_MAX_FILE_BYTES = 64 * 1024 * 1024
 
 export function isKicadFileExtension(extension?: string): boolean {
   return ['.kicad_pcb', '.kicad_sch', '.kicad_pro'].includes((extension ?? '').toLowerCase())
+}
+
+export interface JlcPart {
+  ref: string
+  value: string
+  footprint: string
+  sheet: string
+  uuid: string
+  field: string
+  reason?: string
+  spec?: string
+}
+export interface JlcCheck {
+  version: string
+  missing: JlcPart[]
+  assigned: { ref: string; number: string }[]
+  unspecified: string[]
+  excluded: string[]
+  placementWarnings: string[]
+  errors: string[]
+  count: number
+  warnings: number
+}
+export const jlcNumber = /^C[0-9]+$/
+export function jlcField(name: string) {
+  return ['lcsc part #', 'lcsc', 'lcsc pn', 'lcsc part number', '立创编号', '立创料号'].includes(
+    name.trim().replace(/\s+/g, ' ').toLowerCase(),
+  )
 }

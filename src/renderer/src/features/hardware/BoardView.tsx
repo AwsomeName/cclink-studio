@@ -4,7 +4,7 @@ import { useTabStore } from '../../stores/tab-store'
 import { useHardwareStore } from '../../stores/hardware-store'
 import { DirectorySession, updateDirectoryTab } from '../agent-conversations/directory-capability'
 import { BoardCheckResults, BoardTop, useBoardCheck } from './BoardCheck'
-import { checkBoard } from './BoardSidebar'
+import { checkBoard } from './check-board'
 
 function tokens(text: string, known: Set<string>, jump: (ref: string) => void) {
   return text.split(/([\w.-]+)/).map((v, i) =>

@@ -73,6 +73,9 @@ describe('KiCad preview filesystem boundary', () => {
     await expect(service.renderFile(join(root, 'secret.kicad_pcb'))).rejects.toThrow(
       'OUTSIDE_WORKSPACE',
     )
+    await expect(service.inspectKicadAssembly(join(root, 'secret.kicad_pcb'))).rejects.toThrow(
+      'OUTSIDE_WORKSPACE',
+    )
     await expect(service.exportKicadManufacturing(join(root, 'secret.kicad_pcb'))).rejects.toThrow(
       'OUTSIDE_WORKSPACE',
     )
@@ -83,4 +86,18 @@ describe('KiCad preview filesystem boundary', () => {
     await service.exportKicadManufacturing(join(workspace, 'amp.kicad_pcb'))
     expect(kicad.exportManufacturing).toHaveBeenCalledWith(join(workspace, 'amp.kicad_pcb'))
   })
+})
+
+it('limits circuit discovery to one layer, without resolving links or hidden entries', async () => {
+  const { symlink } = await import('node:fs/promises')
+  const workspace = join(root, 'project')
+  const child = join(workspace, 'hardware')
+  await mkdir(child, { recursive: true })
+  await writeFile(join(child, 'nested.kicad_pcb'), 'nested')
+  await writeFile(join(workspace, '.hidden'), 'hidden')
+  await symlink(child, join(workspace, 'link'), 'junction')
+  const service = new FileService({ getActiveWorkspace: () => workspace })
+  expect(await service.readDir(workspace, { namesOnly: true })).toEqual([
+    { name: 'hardware', path: child, type: 'directory' },
+  ])
 })

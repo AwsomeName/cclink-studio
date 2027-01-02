@@ -117,6 +117,7 @@ export function setVideoRechecking(tabId: string, checking: boolean) {
 }
 
 function fileMark(id: string) {
+  if (id.startsWith('circuit-')) return '〔电路设计图纸，仅作资料〕'
   return id.startsWith('design-')
     ? '〔结构设计目录，仅作资料〕'
     : id.startsWith('board-')
@@ -160,7 +161,7 @@ function stripBoundHeader(value: string, id: string, scope?: string) {
   const hosting = /^(frontend|backend)-/.test(id)
   const stage = promotionPage(id.split('-', 1)[0])?.id
   if (stage === 'drafts') return value
-  const document = /^(design|board|document)-/.test(id)
+  const document = /^(design|circuit|board|document)-/.test(id)
   const mark = document
     ? fileMark(id)
     : stage

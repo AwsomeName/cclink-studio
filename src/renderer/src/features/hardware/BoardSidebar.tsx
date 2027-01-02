@@ -7,10 +7,7 @@ import { HistoryList } from '../writing/WritingSidebar'
 import { openDirectory } from '../agent-conversations/directory-capability'
 import './boards.css'
 
-export function checkBoard(root: string, dir: string) {
-  if (openDirectory(root, dir, 'production-board'))
-    void useHardwareStore.getState().writeProductionReportMarkdown(dir)
-}
+import { checkBoard } from './check-board'
 export function BoardSidebar({ root, workspaceRef }: { root: string; workspaceRef: WorkspaceRef }) {
   const [dirs, setDirs] = useState<string[]>([])
   const [error, setError] = useState('')

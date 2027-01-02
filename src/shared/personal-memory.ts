@@ -187,7 +187,13 @@ export function knowledgePlan(data: Library) {
   const pending = desired.filter((e) => !indexed.has(e.id))
   return { indexed, pending, remove, versions }
 }
-export function knowledgeView(data: Library) {
+const knowledgeReceipt = z.strictObject({ id, version, confirmed: z.boolean() })
+const knowledgeItem = z.strictObject({
+  id,
+  version,
+  state: z.enum(['indexed', 'processing', 'failed', 'removing']),
+})
+export function knowledgeSummary(data: Library) {
   const {
     ready,
     account,
@@ -200,27 +206,51 @@ export function knowledgeView(data: Library) {
     copies,
   } = data.knowledge
   const { indexed, pending, remove, versions } = knowledgePlan(data)
-  const failed = copies.filter(
-    (c) => c.status === 'error' && versions.get(c.id) === c.version,
-  ).length
+  const errors = new Set(
+    copies
+      .filter((c) => c.status === 'error' && versions.get(c.id) === c.version && !indexed.has(c.id))
+      .map((c) => c.id),
+  )
+  const knowledgeItems = z.array(knowledgeItem).parse([
+    ...Array.from(versions, ([id, version]) => ({
+      id,
+      version,
+      state: indexed.has(id) ? 'indexed' : errors.has(id) ? 'failed' : 'processing',
+    })),
+    ...remove.map(({ id, version }) => ({ id, version, state: 'removing' })),
+  ])
+  const failed = errors.size
   return {
-    ready,
-    account,
-    instance,
-    usage,
-    error,
-    blockedMonth,
-    permissionDenied,
-    writeBlockedMonth,
-    ...(copies.some((c) => c.warning && versions.get(c.id) === c.version)
-      ? { warning: 'Cloudflare 返回上传警告，元数据可能未被索引，请核对实例字段和过滤设置。' }
-      : {}),
-    pendingIds: [...new Set([...pending, ...remove].map((e) => e.id))],
-    indexed: indexed.size,
-    processing: pending.length - failed,
-    failed,
-    removing: remove.length,
+    knowledgeItems,
+    knowledgeReceipts: z.array(knowledgeReceipt).parse(
+      copies.map(({ id, version, itemId, status }) => ({
+        id,
+        version,
+        confirmed: !!itemId || status === 'completed',
+      })),
+    ),
+    knowledge: {
+      ready,
+      account,
+      instance,
+      usage,
+      error,
+      blockedMonth,
+      permissionDenied,
+      writeBlockedMonth,
+      ...(copies.some((c) => c.warning && versions.get(c.id) === c.version)
+        ? { warning: 'Cloudflare 返回上传警告，元数据可能未被索引，请核对实例字段和过滤设置。' }
+        : {}),
+      pendingIds: [...new Set([...pending, ...remove].map((e) => e.id))],
+      indexed: indexed.size,
+      processing: pending.length - failed,
+      failed,
+      removing: remove.length,
+    },
   }
+}
+export function knowledgeView(data: Library) {
+  return knowledgeSummary(data).knowledge
 }
 export const library = z.strictObject({
   format: z.literal(1),
@@ -257,9 +287,99 @@ export const library = z.strictObject({
   managementSessions: z.record(z.string(), z.literal(true)).optional(),
   sessions: z.record(z.string(), z.array(z.object({ id, version }))).default({}),
 })
+export const folderImpactConflict = '记忆已变化，请重新核对文件夹影响范围'
+const impactTarget = z.strictObject({
+  copies: z.array(z.strictObject({ id, version })),
+  pending: z.array(id),
+})
+const folderImpactSchema = z.strictObject({
+  entries: z.array(z.strictObject({ id, version, enabled: z.boolean() })).max(2000),
+  knowledgeReceipts: z.array(knowledgeReceipt),
+  knowledgeItems: z.array(knowledgeItem),
+  github: impactTarget,
+  cloudflare: impactTarget,
+})
+
+// The revision covers edits, but background receipts can change between polls.
+export function folderImpact(
+  view: Pick<
+    MemoryView,
+    'entries' | 'knowledgeItems' | 'knowledgeReceipts' | 'github' | 'cloudflare'
+  >,
+  folder: string,
+): z.infer<typeof folderImpactSchema> {
+  const entries = view.entries
+    .filter((e) => e.folder === folder)
+    .map(({ id, version, enabled }) => ({ id, version, enabled }))
+  const ids = new Set(entries.map((e) => e.id))
+  const included = (item: { id: string }) => ids.has(item.id)
+  const target = (state: Library[Target]) => ({
+    copies: state.copies.filter(included).map(({ id, version }) => ({ id, version })),
+    pending: state.pending.filter((id) => ids.has(id)),
+  })
+  return {
+    entries,
+    knowledgeReceipts: view.knowledgeReceipts?.filter(included) ?? [],
+    knowledgeItems: view.knowledgeItems?.filter(included) ?? [],
+    github: target(view.github),
+    cloudflare: target(view.cloudflare),
+  }
+}
 const revision = { revision: version }
+export function isMemorySearchProject(
+  snapshot: Pick<
+    import('./workspace-settings').WorkspaceSettingsSnapshot,
+    'status' | 'settings' | 'customSpace'
+  >,
+) {
+  return (
+    !snapshot.customSpace &&
+    (snapshot.status === 'saved' || snapshot.status === 'missing') &&
+    (snapshot.settings.type === 'general' || snapshot.settings.type === 'electronics')
+  )
+}
+export const memoryQuery = z.string().trim().min(1).max(300)
+export const searchTestResult = z.strictObject({
+  results: z
+    .array(
+      z.strictObject({
+        id,
+        version,
+        title: name,
+        folder: name,
+        excerpt: z.string().max(240),
+        via: z.enum(['local', 'cloud', 'both']),
+      }),
+    )
+    .max(20),
+  cloud: z.enum([
+    'disabled',
+    'ok',
+    'monthly_limit',
+    'rate_limited',
+    'permission',
+    'timeout',
+    'offline',
+  ]),
+  note: z
+    .enum([
+      '搜索词可能包含敏感信息，仅在本机搜索，未发送至 Cloudflare。',
+      '请检查 Cloudflare 连接和 AI Search:Run 权限，再在知识库面板重试。',
+    ])
+    .optional(),
+  elapsedMs: z.number().int().nonnegative(),
+  revision: version,
+})
+export type SearchTestResult = z.infer<typeof searchTestResult>
 export const memoryRequest = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('list') }),
+  z.strictObject({
+    op: z.literal('searchTest'),
+    query: memoryQuery,
+    workspace: key,
+    agent: z.enum(memoryAgents),
+    ...revision,
+  }),
   z.strictObject({ op: z.literal('githubInspect'), ...revision }),
   z.strictObject({
     op: z.literal('githubPreview'),
@@ -288,6 +408,7 @@ export const memoryRequest = z.discriminatedUnion('op', [
     op: z.literal('folder'),
     ...revision,
     folder: memoryFolder,
+    impact: folderImpactSchema.optional(),
     account: account.optional(),
     instance: deployment.shape.name.optional(),
     github: key.optional(),
@@ -359,6 +480,8 @@ export type MemoryView = Omit<
 > &
   PersonalRepositories & {
     knowledge: ReturnType<typeof knowledgeView>
+    knowledgeItems?: z.infer<typeof knowledgeItem>[]
+    knowledgeReceipts?: z.infer<typeof knowledgeReceipt>[]
     repository?: string
     sequence?: number
     githubProgress?: RepositoryProgress
@@ -442,6 +565,7 @@ export type GithubPreview = {
   repositoryId?: number
 }
 export type MemoryReply =
+  | { searchTest: SearchTestResult }
   | { githubPreview: GithubPreview }
   | { defaultBranch: boolean }
   | { review: MemoryReview }

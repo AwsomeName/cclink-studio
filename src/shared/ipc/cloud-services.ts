@@ -32,6 +32,18 @@ const draft = resourceSchema.extend({
   pipeline: pipelineSchema.optional(),
 })
 export const bindingSchema = draft.extend({ id })
+const readCheck = z.enum(['readable', 'denied', 'unknown'])
+export const cloudChecks = z.strictObject({
+  account,
+  checkedAt: z.number().int().positive(),
+  AISearch: readCheck,
+  Worker: readCheck,
+  Pages: readCheck,
+  D1: readCheck,
+  accessOrg: readCheck,
+  accessApps: readCheck,
+})
+export type CloudChecks = z.infer<typeof cloudChecks>
 export const cloudSettingsInput = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('list') }),
   z.strictObject({
@@ -46,6 +58,7 @@ export const cloudSettingsInput = z.discriminatedUnion('action', [
     verify: z.boolean(),
   }),
   z.strictObject({ action: z.literal('disconnect'), account }),
+  z.strictObject({ action: z.literal('openTokenPage') }),
 ])
 export const cloudWorkspaceInput = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('list') }),
@@ -136,6 +149,7 @@ export type Review = {
   binding: CloudBinding
 }
 export type CloudSnapshot = {
+  checks?: CloudChecks
   accounts: CloudAccount[]
   items: CloudItem[]
   resources?: CloudResource[]
@@ -147,7 +161,7 @@ export type CloudSnapshot = {
 }
 export type CloudResult =
   | { ok: true; value: CloudSnapshot }
-  | { ok: false; code: string; error: string }
+  | { ok: false; code: string; error: string; checks?: CloudChecks }
 export const cloudServicesIpc = {
   settings: defineIpcCall<[CloudSettingsInput], CloudResult>('cloud-services:settings'),
   workspace: defineIpcCall<[string, CloudWorkspaceInput], CloudResult>(

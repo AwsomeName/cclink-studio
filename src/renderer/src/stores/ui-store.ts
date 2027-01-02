@@ -182,6 +182,7 @@ export const HIDEABLE_WORK_MODES = new Set<ActivityPanel>([
   'writing',
   'video-creation',
   'product-shape',
+  'circuit-design',
   'production', // 保留旧项目的折叠偏好。
 ])
 
@@ -214,6 +215,7 @@ const VISIBLE_ACTIVITY_PANELS = new Set<ActivityPanel>([
   'scheduled-tasks',
   'writing',
   'product-shape',
+  'circuit-design',
   'custom-capability',
   'affairs',
   'cclink',

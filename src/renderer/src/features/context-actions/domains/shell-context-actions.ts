@@ -55,6 +55,7 @@ const ACTIVITY_LABELS: Record<string, string> = {
   'scheduled-tasks': '定时任务',
   'short-work': '写作',
   writing: '写作',
+  'circuit-design': '电路设计',
   'product-shape': '结构设计',
   handoffs: '交办',
   ...Object.fromEntries(promotionStages.map((s) => [s.panelId, s.name])),

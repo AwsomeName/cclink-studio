@@ -6,6 +6,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
   address,
   knowledgeProjection,
+  memoryRequest,
+  knowledgeSummary,
   knowledgeView,
   library,
   remaining,
@@ -357,7 +359,17 @@ async function prepare(indexed = true) {
     () => client.knowledge(instance),
   )
   await agent.prepare(turn, 'session', '')
+  agent.bindModuleEnabled(() => true)
+  const revision = (await store.read()).revision
   return {
+    test: (query = '结论', workspace = 'A', agentName: 'codex' | 'agy' = 'codex') =>
+      agent.searchTest(
+        { workspace, agent: agentName },
+        query,
+        revision,
+        () => {},
+        async () => {},
+      ),
     agent,
     search: (query = '结论', abortSignal?: AbortSignal) =>
       agent.execute('personal_memory_search', { query }, { ...context, abortSignal }),
@@ -373,7 +385,7 @@ it('filters stale, deleted, private and cross-workspace hits, deduplicates and r
     saveNote(s, { ...draft(note.folder, '未授权'), agent: 'agy' }, '手写')
     return s.entries
   })
-  const { search } = await prepare()
+  const { search, test } = await prepare()
   const send = vi.fn(async (_url: string, init: RequestInit) => {
     const body = JSON.parse(String(init.body))
     expect(body.ai_search_options.retrieval.filters).toEqual({
@@ -391,6 +403,18 @@ it('filters stale, deleted, private and cross-workspace hits, deduplicates and r
     )
   })
   vi.stubGlobal('fetch', send)
+  const preview = await test()
+  expect(preview).toMatchObject({
+    cloud: 'ok',
+    results: [
+      { id: note.id, excerpt: note.text, via: 'both' },
+      { id: valid.id, via: 'cloud' },
+    ],
+  })
+  expect(JSON.stringify(preview)).not.toMatch(/恶意|secret|他项目|未授权/)
+  expect(await store.read()).toMatchObject({ uses: [], sessions: {} })
+  expect(await test('结论', 'B', 'agy')).toMatchObject({ cloud: 'disabled', results: [] })
+  expect(send).toHaveBeenCalledOnce()
   const result = await search()
   expect(result).toMatchObject({
     cloud: 'ok',
@@ -418,13 +442,13 @@ it('rechecks authorization after a concurrent write while the request is outstan
 })
 it('reserves query 900 once across concurrent calls, resets on the next UTC month', async () => {
   await setup()
-  const { search } = await prepare()
+  const { search, test } = await prepare()
   await store.update((s) => {
     s.knowledge.usage = { month: utcMonth(), queries: 899 }
   })
   const send = vi.fn(async () => chunks())
   vi.stubGlobal('fetch', send)
-  const results = await Promise.all([search(), search(), search()])
+  const results = await Promise.all([search(), test(), search()])
   expect(results).toContainEqual(expect.objectContaining({ cloud: 'ok' }))
   expect(await search()).toMatchObject({ cloud: 'monthly_limit' })
   expect(send).toHaveBeenCalledTimes(1)
@@ -595,6 +619,7 @@ it('does not transmit or charge unindexed or sensitive queries', async () => {
   const { search } = await prepare(false)
   expect(await search()).toMatchObject({ cloud: 'disabled', results: [{ id: e.id }] })
   const indexed = await prepare()
+  expect(await indexed.test('token: abc')).toMatchObject({ cloud: 'disabled' })
   expect(await indexed.search('token: abc')).toMatchObject({
     cloud: 'disabled',
     note: expect.stringContaining('敏感'),
@@ -681,3 +706,123 @@ it('rechecks folder authorization after the instance privacy request', async () 
   expect(sent.mock.calls.some(([url]) => url.endsWith('/items'))).toBe(false)
   expect((await store.read()).knowledge.copies).toEqual([])
 })
+it('restricts test inputs, counts failed requests and omits stale receipts and session use', async () => {
+  const note = await setup()
+  const { test, agent } = await prepare()
+  const input = { op: 'searchTest', query: '结论', workspace: 'A', agent: 'codex', revision: 1 }
+  for (const extra of [
+    { root: 'A' },
+    { permission: 'full' },
+    { query: ' ' },
+    { query: 'x'.repeat(301) },
+    { agent: 'all' },
+    { instance },
+  ])
+    expect(memoryRequest.safeParse({ ...input, ...extra }).success).toBe(false)
+  const send = vi.fn(async () => fail(503, 0))
+  vi.stubGlobal('fetch', send)
+  expect(await test()).toMatchObject({ cloud: 'offline', results: [{ via: 'local' }] })
+  vi.stubGlobal('fetch', async () => chunks())
+  expect(await test('xyz')).toMatchObject({ cloud: 'ok', results: [] })
+  const state = await store.read()
+  expect(state).toMatchObject({ uses: [], sessions: {}, knowledge: { usage: { queries: 2 } } })
+  expect(knowledgeSummary(state).knowledgeItems).toEqual([
+    { id: note.id, version: 1, state: 'indexed' },
+  ])
+  agent.bindModuleEnabled(() => false)
+  await expect(test()).rejects.toThrow('未启用')
+  agent.bindModuleEnabled(() => true)
+  vi.stubGlobal('fetch', async () => {
+    await revoke()
+    return chunks(knowledgeKey(note))
+  })
+  await expect(test()).rejects.toThrow('已变化')
+  expect(knowledgeSummary(await store.read()).knowledgeItems).toEqual([
+    { id: note.id, version: 1, state: 'removing' },
+  ])
+})
+
+it('rejects a matrix confirmation when an upload lands between polls without a revision change', async () => {
+  const note = await setup()
+  const view = await store.read()
+  const empty = { copies: [], pending: [] }
+  const impact = {
+    entries: [{ id: note.id, version: note.version, enabled: true }],
+    knowledgeReceipts: [],
+    knowledgeItems: knowledgeSummary(view).knowledgeItems,
+    github: empty,
+    cloudflare: empty,
+  }
+  const input = {
+    op: 'folder' as const,
+    folder: { ...view.folders[0], knowledge: false },
+    revision: view.revision,
+    impact,
+  }
+  await store.update((s) => {
+    s.knowledge.copies.push({
+      id: note.id,
+      version: note.version,
+      status: 'completed',
+      at: 1,
+      key: knowledgeKey(note),
+    })
+  })
+  const before = await readFile(file)
+  await expect(store.update((s) => editLibrary(s, input))).rejects.toThrow('记忆已变化')
+  expect(await readFile(file)).toEqual(before)
+  expect(memoryRequest.safeParse(input).success).toBe(true)
+  expect(memoryRequest.safeParse({ ...input, impact: { ...impact, text: 'extra' } }).success).toBe(
+    false,
+  )
+  const { knowledgeReceipts, knowledgeItems } = knowledgeSummary(await store.read())
+  const confirmed = memoryRequest.parse({
+    ...input,
+    impact: { ...impact, knowledgeReceipts, knowledgeItems },
+  })
+  await store.update((s) => editLibrary(s, confirmed))
+  expect((await store.read()).folders[0].knowledge).toBe(false)
+})
+
+it.each([
+  [429, 7069, 'monthly_limit'],
+  [429, 7095, 'rate_limited'],
+  [403, 0, 'permission'],
+] as const)(
+  'records %s/%s even if the test revision expires before delivery',
+  async (status, code, cloud) => {
+    await setup()
+    const { test, search } = await prepare()
+    const send = vi.fn(async () => {
+      await store.update((s) => {
+        s.revision++
+      })
+      return fail(status, code)
+    })
+    vi.stubGlobal('fetch', send)
+    await expect(test()).rejects.toThrow('记忆已变化')
+    expect(await search()).toMatchObject({ cloud })
+    expect(send).toHaveBeenCalledTimes(1)
+    expect((await store.read()).knowledge.usage?.queries).toBe(1)
+  },
+)
+
+it.each(['same', 'account', 'instance'])(
+  'records the failed tool request after run end only on its original target (%s)',
+  async (change) => {
+    await setup()
+    const { agent, search } = await prepare()
+    vi.stubGlobal('fetch', async () => {
+      agent.end(turn.conversation, turn.run)
+      await store.update((s) => {
+        if (change === 'account') s.knowledge.account = 'd'.repeat(32)
+        if (change === 'instance') s.knowledge.instance = 'studio-memory-' + 'e'.repeat(24)
+      })
+      return fail(429, 7069)
+    })
+    await expect(search()).rejects.toThrow('会话已结束')
+    const state = await new MemoryStore(file).read()
+    expect(state.knowledge.blockedMonth).toBe(change === 'same' ? utcMonth() : undefined)
+    expect(state.sessions).toEqual({})
+  },
+)

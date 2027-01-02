@@ -1,6 +1,8 @@
 import { z } from 'zod'
 import {
   resourceSchema,
+  cloudChecks,
+  type CloudChecks,
   type CloudResource,
   type CloudDraft,
   type HistoricalVersion,
@@ -13,9 +15,23 @@ export class CloudError extends Error {
     message: string,
     readonly codes: number[] = [],
     readonly retryAfterMs?: number,
+    readonly insufficientScope = false,
   ) {
     super(message)
   }
+}
+export class VerificationError extends CloudError {
+  constructor(
+    message: string,
+    readonly checks: CloudChecks,
+  ) {
+    super('access', message)
+  }
+}
+function readFailure(error: unknown) {
+  return error instanceof CloudError && error.code === 'http-403' && error.insufficientScope
+    ? 'denied'
+    : 'unknown'
 }
 export function reason(error: unknown) {
   return error instanceof CloudError ? error.message : '无法读取数据，请检查服务响应和本机存储。'
@@ -109,6 +125,7 @@ export async function request(
                 : '请求未成功'),
         await errorCodes(response),
         retryDelay(response.headers.get('Retry-After')),
+        /\berror="?insufficient_scope\b/i.test(response.headers.get('WWW-Authenticate') ?? ''),
       )
     }
     const reader = response.body?.getReader()
@@ -255,6 +272,16 @@ export class Cloudflare {
     throw new CloudError('limit', kind + ' 资源超过分页上限，请缩小授权范围')
   }
   async discover(firstOnly = false) {
+    const checks: CloudChecks = {
+      account: this.account,
+      checkedAt: Date.now(),
+      Worker: 'unknown',
+      D1: 'unknown',
+      Pages: 'unknown',
+      AISearch: 'unknown',
+      accessOrg: 'unknown',
+      accessApps: 'unknown',
+    }
     const warnings: string[] = [],
       resources: CloudResource[] = [],
       access: (Kind | 'AISearch')[] = []
@@ -264,7 +291,9 @@ export class Cloudflare {
           const rows = await this.list(kind, firstOnly)
           resources.push(...rows.map((x) => x.resource))
           access.push(kind)
+          checks[kind] = 'readable'
         } catch (e) {
+          checks[kind] = readFailure(e)
           warnings.push(kind + ' · ' + reason(e))
         }
       }),
@@ -272,8 +301,32 @@ export class Cloudflare {
     try {
       page.parse(await this.get('ai-search/namespaces/default/instances?page=1&per_page=1'))
       access.push('AISearch')
+      checks.AISearch = 'readable'
     } catch (e) {
+      checks.AISearch = readFailure(e)
       if (!access.length) warnings.push('AISearch · ' + reason(e))
+    }
+    if (firstOnly) {
+      await Promise.all(
+        (['accessOrg', 'accessApps'] as const).map(async (key) => {
+          try {
+            if (key === 'accessOrg')
+              z.object({
+                success: z.literal(true),
+                result: z.object({
+                  auth_domain: z.string().regex(/^[a-z0-9-]+\.cloudflareaccess\.com$/),
+                }),
+              }).parse(await this.get('access/organizations'))
+            else page.parse(await this.get('access/apps?per_page=5'))
+            checks[key] = 'readable'
+          } catch (e) {
+            checks[key] = readFailure(e)
+          }
+        }),
+      )
+      const evidence = cloudChecks.parse({ ...checks, checkedAt: Date.now() })
+      if (!access.length) throw new VerificationError(warnings.join('；'), evidence)
+      return { warnings, resources, access, checks: evidence }
     }
     if (!access.length) throw new CloudError('access', warnings.join('；'))
     return { warnings, resources, access }

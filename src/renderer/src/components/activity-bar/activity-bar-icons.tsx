@@ -74,6 +74,17 @@ export function ActivityServicesIcon(props: ActivityIconProps): ReactElement {
   )
 }
 
+export function ActivityCircuitIcon(props: ActivityIconProps): ReactElement {
+  return ActivityIcon(
+    props,
+    <>
+      <rect x="3" y="3" width="18" height="18" rx="3" />
+      <path d="M3 10h6l3 3v8M21 8h-5v3" />
+      <circle cx="16" cy="13" r="2" />
+      <circle cx="7" cy="16" r="1" />
+    </>,
+  )
+}
 export function ActivityStructureIcon(props: ActivityIconProps): ReactElement {
   return ActivityIcon(
     props,

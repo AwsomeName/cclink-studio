@@ -1,3 +1,6 @@
+import { jlcField } from '@shared/kicad-preview'
+import { useCircuitPanel, useCircuitView } from './circuit-navigation'
+import { CircuitSession, FillPanel } from './CircuitPanels'
 import { KicadToolbar } from './KicadToolbar'
 import { SchematicSheet } from './SchematicPrimitives'
 /**
@@ -100,7 +103,8 @@ export function KicadSchematicEditor({
   const { snapshot, loadError, saving, banner, setBanner } = doc
   const hierarchy = useSchematicHierarchy(snapshot, context, doc.accept, doc.fail)
   const [frame, setFrame] = useState<{ start: Point; end: Point; done: boolean } | null>(null)
-  const [view, setView] = useState<View | null>(null)
+  const [view, setView] = useCircuitView(tabId)
+  const panel = useCircuitPanel(tabId)
   const [size, setSize] = useState({ width: 0, height: 0 })
   const [selection, setSelection] = useState<string[]>([])
   const [netIndex, setNetIndex] = useState<number | null>(null)
@@ -719,6 +723,7 @@ export function KicadSchematicEditor({
       onKeyDown={onKeyDown}
       data-testid="kicad-schematic-editor"
     >
+      <CircuitSession tabId={tabId} file={hierarchy.active?.root} />
       <KicadToolbar
         fileName={snapshot.fileName}
         path={snapshot.path}
@@ -935,7 +940,7 @@ export function KicadSchematicEditor({
         </div>
       )}
 
-      <div className={`sch-body${inspectorOpen ? '' : ' no-inspector'}`}>
+      <div className={`sch-body${inspectorOpen || panel?.kind === 'fill' ? '' : ' no-inspector'}`}>
         <div
           className={`sch-canvas${drag?.kind === 'pan' ? ' panning' : ''}${tools.mode !== 'select' ? ' drawing' : ''}`}
           ref={canvasRef}
@@ -1249,59 +1254,70 @@ export function KicadSchematicEditor({
           )}
         </div>
 
-        {inspectorOpen && (
-          <aside className="sch-inspector">
-            {netIndex !== null && hierarchy.active?.nets?.[netIndex] && (
-              <section data-testid="sch-project-net">
-                <b>工程网络 {unescapeKicad(hierarchy.active.nets[netIndex].name)}</b>
-                <p>{hierarchy.active.nets[netIndex].pins.join(' · ')}</p>
-              </section>
-            )}
-            {schematic.sheets
-              .filter((s) => selection.includes(s.uuid))
-              .map((sheet) => {
-                const page = hierarchy.pages.find(
-                  (p) => p.parent === hierarchy.active?.instance && p.sheetUuid === sheet.uuid,
-                )
-                if (!page) return null
-                const names = new Set([
-                  ...sheet.pins.map((p) => p.name),
-                  ...page.labels.map((l) => l.text),
-                ])
-                return (
-                  <section key={sheet.uuid}>
-                    <b>子图引脚 ↔ 层级标签</b>
-                    {[...names].map((name) => (
-                      <div key={name}>
-                        {name} ·{' '}
-                        {sheet.pins.some((p) => p.name === name)
-                          ? page.labels.some((l) => l.text === name)
-                            ? '已配对'
-                            : '子图内缺少标签'
-                          : '框上缺少引脚'}
-                      </div>
-                    ))}
-                    <button
-                      type="button"
-                      onClick={() => void hierarchy.act({ kind: 'import', uuid: sheet.uuid })}
-                    >
-                      导入层级标签
-                    </button>
-                  </section>
-                )
-              })}
+        {panel?.kind === 'fill' ? (
+          <FillPanel
+            key={panel.version + panel.parts[0].uuid}
+            tabId={tabId}
+            panel={panel}
+            doc={doc}
+            snapshot={snapshot}
+            root={hierarchy.active?.root}
+          />
+        ) : (
+          inspectorOpen && (
+            <aside className="sch-inspector">
+              {netIndex !== null && hierarchy.active?.nets?.[netIndex] && (
+                <section data-testid="sch-project-net">
+                  <b>工程网络 {unescapeKicad(hierarchy.active.nets[netIndex].name)}</b>
+                  <p>{hierarchy.active.nets[netIndex].pins.join(' · ')}</p>
+                </section>
+              )}
+              {schematic.sheets
+                .filter((s) => selection.includes(s.uuid))
+                .map((sheet) => {
+                  const page = hierarchy.pages.find(
+                    (p) => p.parent === hierarchy.active?.instance && p.sheetUuid === sheet.uuid,
+                  )
+                  if (!page) return null
+                  const names = new Set([
+                    ...sheet.pins.map((p) => p.name),
+                    ...page.labels.map((l) => l.text),
+                  ])
+                  return (
+                    <section key={sheet.uuid}>
+                      <b>子图引脚 ↔ 层级标签</b>
+                      {[...names].map((name) => (
+                        <div key={name}>
+                          {name} ·{' '}
+                          {sheet.pins.some((p) => p.name === name)
+                            ? page.labels.some((l) => l.text === name)
+                              ? '已配对'
+                              : '子图内缺少标签'
+                            : '框上缺少引脚'}
+                        </div>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => void hierarchy.act({ kind: 'import', uuid: sheet.uuid })}
+                      >
+                        导入层级标签
+                      </button>
+                    </section>
+                  )
+                })}
 
-            <Inspector
-              key={selection.join(',') + snapshot.revision}
-              model={model}
-              selectedItems={selectedItems}
-              symbol={selectedSymbol}
-              net={net}
-              reviewBaseline={review?.baseline ?? null}
-              onEdit={(ops) => void runEdit(ops)}
-              onSelectNet={(index) => setNetIndex(index)}
-            />
-          </aside>
+              <Inspector
+                key={selection.join(',') + snapshot.revision}
+                model={model}
+                selectedItems={selectedItems}
+                symbol={selectedSymbol}
+                net={net}
+                reviewBaseline={review?.baseline ?? null}
+                onEdit={(ops) => void runEdit(ops)}
+                onSelectNet={(index) => setNetIndex(index)}
+              />
+            </aside>
+          )
         )}
       </div>
 
@@ -1582,7 +1598,9 @@ function Inspector({
       ),
       ...symbol.fields.filter(
         (field) =>
-          !MAIN_FIELDS.includes(field.name) && field.value && !field.name.startsWith('ki_'),
+          !MAIN_FIELDS.includes(field.name) &&
+          (field.value || jlcField(field.name)) &&
+          !field.name.startsWith('ki_'),
       ),
     ]
     const pins = model.connectivity.pins.filter((pin) => pin.symbolUuid === symbol.uuid)

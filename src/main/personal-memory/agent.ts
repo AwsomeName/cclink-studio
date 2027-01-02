@@ -3,6 +3,9 @@ import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import { isInteractiveRun, requireToolGrant } from '../agent-core/tools/run-access'
 import {
+  memoryQuery,
+  searchTestResult,
+  type SearchTestResult,
   knowledgePlan,
   knowledgeProjection,
   utcMonth,
@@ -36,7 +39,8 @@ export type Turn = { conversation: string; run: string; root: string; agent: Age
 type Bound = Turn & { workspace: string; management?: boolean }
 type Proposal = Bound & { ticket: string; text: string; source: string; expires: number }
 const sessionKey = (id: string) => createHash('sha256').update(id).digest('hex')
-function allowed(data: Library, b: Bound) {
+type SearchScope = Pick<Bound, 'workspace' | 'agent'>
+function allowed(data: Library, b: SearchScope) {
   const folders = new Set(data.folders.filter((f) => f.search).map((f) => f.id))
   return data.entries.filter(
     (e) =>
@@ -73,20 +77,13 @@ function record(data: Library, b: Bound, entries: Note[], mode: '搜索' | '注�
   }
   data.uses = data.uses.slice(0, 500)
 }
-function searchable(data: Library, b: Bound) {
+function searchable(data: Library, b: SearchScope) {
   const visible = new Set(allowed(data, b))
   const { indexed } = knowledgePlan(data)
   return knowledgeProjection(data).filter((e) => visible.has(e) && indexed.has(e.id))
 }
-type CloudStatus =
-  | 'disabled'
-  | 'ok'
-  | 'monthly_limit'
-  | 'rate_limited'
-  | 'permission'
-  | 'timeout'
-  | 'offline'
-function cloudStatus(data: Library, b: Bound, month: string): CloudStatus {
+type CloudStatus = SearchTestResult['cloud']
+function cloudStatus(data: Library, b: SearchScope, month: string): CloudStatus {
   const k = data.knowledge
   if (!k.ready || !k.account || !k.instance || !searchable(data, b).length) return 'disabled'
   if (k.permissionDenied) return 'permission'
@@ -133,10 +130,12 @@ function destinations(f: Library['folders'][number]) {
 }
 export class MemoryAgent implements ToolModule {
   readonly name = 'personal-memory'
+  private registered = false
   private enabled = () => true
   private generation = 0
   private receipts = new WeakMap<Bound, { selected: Note[]; omitted: Note[] }>()
   bindModuleEnabled(enabled: () => boolean) {
+    this.registered = true
     this.enabled = enabled
   }
   confirmSent(conversation: string, run: string) {
@@ -446,12 +445,74 @@ export class MemoryAgent implements ToolModule {
       }
     }
     check(name === 'personal_memory_search', '未知操作')
-    const { query } = z.strictObject({ query: z.string().trim().min(1).max(300) }).parse(params)
+    const { query } = z.strictObject({ query: memoryQuery }).parse(params)
     const verify = () => {
       c?.abortSignal?.throwIfAborted()
       check(this.binding(c) === b, '会话已结束')
     }
+    return this.searchPersonalMemory(b, query, verify, c?.abortSignal, (data, rows) =>
+      record(data, b, rows, '搜索'),
+    )
+  }
+  async searchTest(
+    scope: SearchScope,
+    query: string,
+    revision: number,
+    guard: () => void,
+    validateProject: () => Promise<void>,
+  ) {
+    const start = performance.now()
+    const generation = this.generation
+    const verify = () => {
+      guard()
+      check(
+        this.registered && this.enabled() && generation === this.generation,
+        '个人记忆工具未启用或已变化',
+      )
+      check(!this.store.changed(revision), '记忆已变化，请重新检索')
+    }
+    await validateProject()
+    const result = await this.searchPersonalMemory(
+      scope,
+      query,
+      verify,
+      undefined,
+      undefined,
+      revision,
+    )
+    await validateProject()
+    verify()
+    return searchTestResult.parse({
+      ...result,
+      revision,
+      elapsedMs: Math.round(performance.now() - start),
+      results: result.results.map(({ id, version, title, folder, text, via }) => ({
+        id,
+        version,
+        title,
+        folder,
+        via,
+        excerpt: text.slice(0, 240),
+      })),
+    })
+  }
+  private async searchPersonalMemory(
+    b: SearchScope,
+    query: string,
+    verify: () => void,
+    signal?: AbortSignal,
+    onUse?: (data: Library, rows: Note[]) => void,
+    revision?: number,
+  ) {
     const snapshot = await this.store.read()
+    verify()
+    if (revision !== undefined)
+      check(
+        snapshot.revision === revision &&
+          snapshot.knowledge.ready &&
+          knowledgePlan(snapshot).indexed.size,
+        '请刷新记忆并等待索引就绪',
+      )
     const initial = allowed(snapshot, b)
     const local = searchMemory(initial, query)
     const month = utcMonth()
@@ -473,6 +534,7 @@ export class MemoryAgent implements ToolModule {
     if (cloud === 'ok' && account && instance) {
       cloud = await this.store.update((s) => {
         verify()
+        if (revision !== undefined) check(s.revision === revision, '记忆已变化，请重新检索')
         const status = same(s) ? cloudStatus(s, b, month) : 'disabled'
         if (status === 'ok') {
           const k = s.knowledge
@@ -485,10 +547,9 @@ export class MemoryAgent implements ToolModule {
         verify()
         try {
           const client = this.knowledge?.(account, instance)
-          if (client) keys = await client.search(query, b.workspace, b.agent, c?.abortSignal)
+          if (client) keys = await client.search(query, b.workspace, b.agent, signal)
           else cloud = 'offline'
         } catch (e) {
-          verify()
           const error = e instanceof CloudError ? e : undefined
           cloud = error?.codes.includes(7069)
             ? 'monthly_limit'
@@ -500,6 +561,8 @@ export class MemoryAgent implements ToolModule {
                   ? 'timeout'
                   : 'offline'
           if (cloud === 'monthly_limit' || cloud === 'rate_limited' || cloud === 'permission') {
+            // The request already consumed quota. Only the target owns its backoff,
+            // even if the caller can no longer receive the search results.
             await this.store.update((s) => {
               if (!same(s)) return
               if (cloud === 'monthly_limit') s.knowledge.blockedMonth = month
@@ -521,7 +584,7 @@ export class MemoryAgent implements ToolModule {
         same(data) && data.knowledge.ready ? keys.flatMap((key) => byKey.get(key) ?? []) : []
       const latest = isDeepStrictEqual(visible, initial) ? local : searchMemory(visible, query)
       const { rows, results } = merge(data, latest, remote)
-      record(data, b, rows, '搜索')
+      onUse?.(data, rows)
       return { results, visible, projection, revision: data.revision }
     }, verify)
     verify()

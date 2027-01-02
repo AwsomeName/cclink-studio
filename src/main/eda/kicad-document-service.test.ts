@@ -710,3 +710,43 @@ it('reports conflict if polling discovers the external replacement during valida
   await service.checkDisk(PATH, access)
   expect(service.redo(PATH).text).toBe(local)
 })
+
+describe('new circuit project', () => {
+  const fixture = () => {
+    const { service, files } = setup()
+    const disk = new Map<string, string>()
+    files.statFile = async (path) => {
+      if (!disk.has(path)) throw Object.assign(Error('missing'), { code: 'ENOENT' })
+      return { size: disk.get(path)!.length, modifiedAt: 1 }
+    }
+    files.writeNewFile = async (path, text) => {
+      if (disk.has(path)) throw Error('exists')
+      disk.set(path, text)
+    }
+    files.readTextDocument = async (path) => ({ ...snapshotOf(disk.get(path)!), path })
+    return { service, files, disk }
+  }
+  it('checks all three names before creating anything and never overwrites', async () => {
+    const { service, disk } = fixture()
+    disk.set('/workspace/A.kicad_pcb', 'mine')
+    await expect(service.createProject('/workspace/A.kicad_pro', access)).rejects.toThrow(/已存在/)
+    expect([...disk.values()]).toEqual(['mine'])
+    await service.createProject('/workspace/B.kicad_pro', access)
+    expect(disk.size).toBe(4)
+    expect(JSON.parse(disk.get('/workspace/B.kicad_pro')!).meta.filename).toBe('B.kicad_pro')
+    expect(parseKicadSchematic(disk.get('/workspace/B.kicad_sch')!).symbols).toEqual([])
+    expect(parseKicadBoard(disk.get('/workspace/B.kicad_pcb')!).footprints).toEqual([])
+  })
+  it('identifies missing files on partial failure', async () => {
+    const { service, disk, files } = fixture()
+    const write = files.writeNewFile!
+    files.writeNewFile = async (path, text) => {
+      if (path.endsWith('.kicad_sch')) throw Error('disk full')
+      await write(path, text)
+    }
+    await expect(service.createProject('/workspace/A.kicad_pro', access)).rejects.toThrow(
+      /已创建 A.kicad_pro.*缺少.*A.kicad_sch.*A.kicad_pcb.*disk full/,
+    )
+    expect(disk.size).toBe(1)
+  })
+})

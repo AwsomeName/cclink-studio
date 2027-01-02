@@ -205,7 +205,10 @@ describe('KicadCli without KiCad', () => {
 })
 
 // The KiCad demo shipped with the app: a real board with a schematic beside it.
-const DEMO = '/Library/Application Support/kicad/demos/pic_programmer'
+const DEMO = join(
+  process.env.KICAD_DEMOS ?? '/Library/Application Support/kicad/demos',
+  'pic_programmer',
+)
 const realCli = (await installedKicadClis()).length > 0
 const realDemo = realCli && existsSync(join(DEMO, 'pic_programmer.kicad_pcb'))
 
@@ -224,6 +227,26 @@ describe.skipIf(!realDemo)('KicadCli with the real kicad-cli', () => {
     }
     return out
   }
+
+  it('matches both assembly tables against the two-sheet demo and omits only explicit exclusions', async () => {
+    const dir = join(await scratch(), 'pic_programmer')
+    await cp(DEMO, dir, { recursive: true })
+    const pcb = join(dir, 'pic_programmer.kicad_pcb')
+    const before = await hashes(dir)
+    const cli = new KicadCli()
+    const check = await cli.inspectAssembly(pcb)
+    expect(check.errors).toEqual([])
+    expect(check.count).toBe(56)
+    expect(check.excluded.sort()).toEqual(['JP1', 'P101', 'P102', 'P103', 'P104', 'P105', 'P106'])
+    expect(check.missing).toHaveLength(56)
+    const exported = await cli.exportManufacturing(pcb, check.version)
+    const bom = await readFile(exported.bomPath!, 'utf8')
+    const positions = await readFile(exported.positionsPath, 'utf8')
+    expect(bom.trim().split('\n')).toHaveLength(57)
+    expect(positions.trim().split('\n')).toHaveLength(57)
+    expect(positions).toContain('C3,134.112000,-62.230000,Top,270.000')
+    expect(await hashes(dir)).toEqual(before)
+  }, 120_000)
 
   it('draws with the real KiCad when a damaged copy is found first', async () => {
     const root = await scratch()

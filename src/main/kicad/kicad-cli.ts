@@ -1,3 +1,5 @@
+import { assemblySource, convertAssembly } from './jlc-assembly'
+import type { JlcCheck } from '../../shared/kicad-preview'
 import { execFile } from 'node:child_process'
 import {
   cp,
@@ -29,6 +31,7 @@ export type KicadRun = (cli: string, args: string[], timeoutMs?: number) => Prom
 
 export interface KicadCliOptions {
   /** Installed `kicad-cli` copies in lookup order; the first that runs is used. */
+  assertSaved?: (path: string) => void
   findClis?: () => Promise<string[]>
   run?: KicadRun
   tempRoot?: string
@@ -204,6 +207,7 @@ export interface ReadOnlySheetOverlay {
 
 export class KicadCli {
   private readonly findClis: () => Promise<string[]>
+  private readonly assertSaved?: KicadCliOptions['assertSaved']
   private readonly run: KicadRun
   private readonly tempRoot: string
   private readonly now: () => Date
@@ -212,6 +216,7 @@ export class KicadCli {
 
   constructor(options: KicadCliOptions = {}) {
     this.findClis = options.findClis ?? (() => installedKicadClis())
+    this.assertSaved = options.assertSaved
     this.run = options.run ?? defaultRun
     this.tempRoot = options.tempRoot ?? tmpdir()
     this.now = options.now ?? (() => new Date())
@@ -317,7 +322,20 @@ export class KicadCli {
    * Gerber + drill (zipped for the board house), BOM, pick-and-place and a DRC report, written to
    * a new `<board>-生产文件-<time>` folder beside the board. Returns that folder's contents.
    */
-  async exportManufacturing(pcbPath: string): Promise<KicadExportResult> {
+  async exportManufacturing(pcbPath: string, jlcVersion?: string): Promise<KicadExportResult> {
+    const result = await this.manufacture(pcbPath, jlcVersion)
+    if (!('folder' in result)) throw Error('未完成生产文件导出')
+    return result
+  }
+  async inspectAssembly(pcbPath: string): Promise<JlcCheck> {
+    const result = await this.manufacture(pcbPath, 'inspect')
+    if ('folder' in result) throw Error('检查结果无效')
+    return result
+  }
+  private async manufacture(
+    pcbPath: string,
+    jlcVersion?: string,
+  ): Promise<KicadExportResult | JlcCheck> {
     const resolved = await this.resolve()
     if (!resolved) throw new KicadMissingError()
     if (resolved.problem !== null) {
@@ -328,45 +346,60 @@ export class KicadCli {
     const { path: cli, version: kicadVersion } = resolved
     const name = basename(pcbPath, extname(pcbPath))
     const target = join(dirname(pcbPath), `${name}-生产文件-${stamp(this.now())}`)
-    if (await exists(target)) throw new Error(`导出目录已存在，请一分钟后再试：${target}`)
-    const layers = parseBoardLayers(await readFile(pcbPath, 'utf8'))
-    const fab = [...copperLayers(layers), ...present(layers, FAB_EXTRA_LAYERS)]
-    if (!fab.some((layer) => layer.endsWith('.Cu')))
-      throw new Error('板子文件里没有铜层，无法导出 Gerber')
-    if (!fab.includes('Edge.Cuts')) throw new Error('板子没有板框层（Edge.Cuts），板厂无法确定外形')
-
+    const inspect = jlcVersion === 'inspect'
+    if (!inspect && (await exists(target)))
+      throw new Error(`导出目录已存在，请一分钟后再试：${target}`)
     return this.withStage(pcbPath, async (staged, work) => {
+      const layers = parseBoardLayers(await readFile(staged, 'utf8'))
+      const fab = [...copperLayers(layers), ...present(layers, FAB_EXTRA_LAYERS)]
+      if (!fab.some((layer) => layer.endsWith('.Cu')))
+        throw new Error('板子文件里没有铜层，无法导出 Gerber')
+      if (!fab.includes('Edge.Cuts'))
+        throw new Error('板子没有板框层（Edge.Cuts），板厂无法确定外形')
       const out = join(work, 'export')
-      const gerberDir = join(out, 'gerber')
-      await mkdir(gerberDir, { recursive: true })
-      await this.run(cli, [
-        'pcb',
-        'export',
-        'gerbers',
-        '--check-zones',
-        '-l',
-        fab.join(','),
-        '-o',
-        `${gerberDir}/`,
-        staged,
-      ])
-      await this.run(cli, [
-        'pcb',
-        'export',
-        'drill',
-        '--excellon-separate-th',
-        '-o',
-        `${gerberDir}/`,
-        staged,
-      ])
-      const zipName = `${name}-gerber.zip`
-      const entries: Record<string, Uint8Array> = {}
-      for (const file of (await readdir(gerberDir)).sort()) {
-        entries[file] = await readFile(join(gerberDir, file))
+      const source = jlcVersion ? await assemblySource(staged) : undefined
+      const checkDocuments = () => {
+        if (!source || !this.assertSaved) return
+        this.assertSaved(pcbPath)
+        for (const file of source.project.files.keys())
+          this.assertSaved(join(dirname(pcbPath), relative(dirname(staged), file)))
       }
-      if (Object.keys(entries).length === 0) throw new Error('KiCad 没有输出 Gerber 文件')
-      await writeFile(join(out, zipName), zipSync(entries, { level: 6 }))
+      checkDocuments()
+      const changed = '工程有变化，请重新检查后生成'
+      if (source && !inspect && source.version !== jlcVersion) throw Error(changed)
+      const zipName = name + '-gerber.zip'
+      await mkdir(out)
+      if (!inspect) {
+        const gerberDir = join(out, 'gerber')
+        await mkdir(gerberDir, { recursive: true })
+        await this.run(cli, [
+          'pcb',
+          'export',
+          'gerbers',
+          '--check-zones',
+          '-l',
+          fab.join(','),
+          '-o',
+          `${gerberDir}/`,
+          staged,
+        ])
+        await this.run(cli, [
+          'pcb',
+          'export',
+          'drill',
+          '--excellon-separate-th',
+          '-o',
+          `${gerberDir}/`,
+          staged,
+        ])
 
+        const entries: Record<string, Uint8Array> = {}
+        for (const file of (await readdir(gerberDir)).sort()) {
+          entries[file] = await readFile(join(gerberDir, file))
+        }
+        if (Object.keys(entries).length === 0) throw new Error('KiCad 没有输出 Gerber 文件')
+        await writeFile(join(out, zipName), zipSync(entries, { level: 6 }))
+      }
       const positions = `${name}-坐标.csv`
       await this.run(cli, [
         'pcb',
@@ -388,7 +421,7 @@ export class KicadCli {
       let bom: string | null = null
       if (await exists(schematic)) {
         bom = `${name}-BOM.csv`
-        await this.run(cli, ['sch', 'export', 'bom', '-o', join(out, bom), schematic])
+        if (!source) await this.run(cli, ['sch', 'export', 'bom', '-o', join(out, bom), schematic])
       }
 
       const drcName = `${name}-DRC.json`
@@ -405,9 +438,31 @@ export class KicadCli {
       ])
       const drc = summarizeDrc(await readFile(join(out, drcName), 'utf8'))
 
+      let jlc: JlcCheck | undefined
+      if (source) {
+        if (!bom) throw Error('请找回同名原理图')
+        jlc = await convertAssembly(
+          source,
+          this.run,
+          cli,
+          join(out, bom),
+          join(out, positions),
+          drc,
+        )
+        checkDocuments()
+        if (inspect) return jlc
+        if (jlc.errors.length) throw Error(jlc.errors.join('\n'))
+        if (
+          (await this.withStage(pcbPath, async (copy) => (await assemblySource(copy)).version)) !==
+          source.version
+        )
+          throw Error(changed)
+      }
       const files = await listFiles(out)
+      checkDocuments()
       await moveDirectory(out, target)
       return {
+        ...(jlc ? { jlc } : {}),
         folder: target,
         zipPath: join(target, zipName),
         files,

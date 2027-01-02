@@ -527,6 +527,15 @@ export async function bootstrapMainProcessServices(
   }
 
   runtime.fileService = new FileService({
+    kicad: new KicadCli({
+      assertSaved(path) {
+        const docs = runtime.kicadDocuments
+        if (!docs?.isOpen(path)) return
+        const snapshot = docs.snapshot(path)
+        if (snapshot.dirty || snapshot.review || snapshot.externalChange)
+          throw Error('请先审阅并保存 ' + snapshot.fileName)
+      },
+    }),
     assertWorkspaceOrigin: (root) => runtime.workspaceStateService!.assertWorkspaceOrigin(root),
     getActiveWorkspace: () =>
       runtime.workspaceStateService?.getActiveLocalWorkspace().workspacePath ?? null,

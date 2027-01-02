@@ -1,3 +1,4 @@
+import { ActivityCircuitIcon } from './activity-bar-icons'
 import { projectView } from '@shared/project-view'
 import { capabilityCatalog } from '@shared/file-capabilities'
 import { sameWorkspaceIdentity, type WorkspaceRef } from '@shared/workspace-ref'
@@ -48,6 +49,23 @@ export function useWorkCapabilities(
   const result: Capability[] = []
   for (const definition of capabilityCatalog(custom)) {
     if (definition.source === 'builtin') {
+      if (definition.id === 'circuit-design') {
+        const id = 'circuit-design'
+        result.push(
+          projectCapability(root, {
+            id,
+            label: '电路设计',
+            hint: '用 KiCad 画图、看板子和准备下单文件',
+            Icon: ActivityCircuitIcon,
+            panel: true,
+            active: active === id,
+            legacy: false,
+            recommended: workspaceType === 'electronics',
+            open: () => openPanel(id),
+          }),
+        )
+        continue
+      }
       const entry = WORK_MODE_ENTRIES.find((m) => m.panel === definition.sidebar)
       if (!entry) continue
       const { panel, mode, label, hint } = entry

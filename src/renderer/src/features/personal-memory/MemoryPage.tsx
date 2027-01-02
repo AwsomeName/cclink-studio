@@ -1,7 +1,10 @@
+import { agentLabels as labels } from './SearchTest'
+import { useFolderDraft, folderSnapshot, mergeDraft, type EditorRun } from './use-folder-draft'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   address,
   pendingMemory,
+  folderImpactConflict,
   memoryAgents,
   remaining,
   isLegacyRepository,
@@ -16,24 +19,18 @@ import {
   type Folder,
   type Note,
   type Target,
-  type MemoryRequest,
 } from '@shared/personal-memory'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { workspaceRefLabel } from '@shared/workspace-ref'
-import { GithubPanel, EntryPreview, emptyRepoDraft, type RepoDraft } from './GithubPanel'
+import { EntryPreview, emptyRepoDraft, type RepoDraft } from './GithubPanel'
 import { DialogHeader, MemoryDialog } from './MemoryDialog'
 import { useMemoryLink, scope, updateMemoryBadge } from './MemoryProposal'
-import { DeploymentPanel, type Run } from './DeploymentPanel'
+import type { Run } from './DeploymentPanel'
+import { MemoryCloudPanel, type Capability } from './MemoryCloudPanel'
+import { KnowledgeStatus } from './KnowledgePanel'
 import './memory.css'
 
-const names = { github: 'GitHub', cloudflare: 'Cloudflare' }
-const labels = {
-  codex: 'Codex',
-  'claude-code': '内置 Claude',
-  'claude-local': '本机 Claude',
-  opencode: 'OpenCode',
-  agy: '本机 agy',
-}
+const names = { github: 'GitHub', cloudflare: '手机只读阅读页' }
 const targets = ['github', 'cloudflare'] as const
 const date = (n: number) => new Date(n).toLocaleString()
 function status(data: MemoryView, target: Target, note?: Note) {
@@ -67,6 +64,15 @@ function status(data: MemoryView, target: Target, note?: Note) {
         {last && ' · 上次 v' + last.version + ' · ' + date(last.at)}
       </span>
     )
+  if (
+    target === 'cloudflare' &&
+    configured &&
+    selected &&
+    !deleting &&
+    !waiting &&
+    (state.error || state.destination !== address(data.deploy))
+  )
+    return <span className="warn">待核实</span>
   if (target === 'github' && !note && githubVerified(data))
     return <span className="good">已核实 {state.copies.length} 条</span>
   const text = deleting
@@ -137,22 +143,24 @@ function TargetRow({
           )}
         {manage && <button onClick={manage}>管理</button>}
       </div>
-      <small>
-        {dest || (target === 'github' ? '未绑定 GitHub 独立仓库' : '未配置')}
-        {target === 'github' && dest && (
-          <>
-            {' '}
-            ·{' '}
-            {state.error || !data.github.identity
-              ? '仓库待核对'
-              : legacy
-                ? '私有仓库'
-                : '独立私有仓库'}{' '}
-            / <code>{data.branch}</code>
-            {note && legacy && ' · 历史沿用「我的空间」'}
-          </>
-        )}
-      </small>
+      {(dest || target === 'github') && (
+        <small>
+          {dest || '未绑定 GitHub 独立仓库'}
+          {target === 'github' && dest && (
+            <>
+              {' '}
+              ·{' '}
+              {state.error || !data.github.identity
+                ? '仓库待核对'
+                : legacy
+                  ? '私有仓库'
+                  : '独立私有仓库'}{' '}
+              / <code>{data.branch}</code>
+              {note && legacy && ' · 历史沿用「我的空间」'}
+            </>
+          )}
+        </small>
+      )}
       {state.error && <p role="alert">{state.error}</p>}
       {!!diff.remove.length && (
         <p className="warn">
@@ -162,23 +170,6 @@ function TargetRow({
       )}
     </section>
   )
-}
-// Reapply only the fields the user changed. Keep concurrent changes to scope
-// and sync settings unless the user explicitly edited those fields too.
-function mergeDraft<T extends object>(before: T, local: T, latest: T): T {
-  const merged = { ...local }
-  for (const key of Object.keys(local) as (keyof T)[])
-    if (before[key] === local[key]) merged[key] = latest[key]
-  return merged
-}
-function folderSnapshot(view: MemoryView, id: string) {
-  return JSON.stringify([
-    view.folders.find((f) => f.id === id),
-    view.repository,
-    address(view.deploy),
-    view.knowledge.account,
-    view.knowledge.instance,
-  ])
 }
 function FolderEdit({
   data,
@@ -191,49 +182,8 @@ function FolderEdit({
   run: EditorRun
   close: () => void
 }) {
-  const [f, set] = useState(folder)
-  const [remove, del] = useState(false)
-  const [base, rebase] = useState(data)
-  const [conflict, showConflict] = useState(false)
-  const revision = base.revision
-  const retry = (latest: MemoryView) => {
-    const before = base.folders.find((v) => v.id === f.id)
-    const current = latest.folders.find((v) => v.id === f.id)
-    const affected = (v: MemoryView) =>
-      JSON.stringify(v.entries.filter((e) => e.folder === f.id).map((e) => [e.id, e.version]))
-    if (
-      folderSnapshot(base, f.id) === folderSnapshot(latest, f.id) &&
-      affected(base) === affected(latest) &&
-      (!remove ||
-        folderSnapshot(base, base.folders[0].id) === folderSnapshot(latest, latest.folders[0].id))
-    )
-      return true
-    if (before && current) {
-      const merged = mergeDraft(before, f, current)
-      set({ ...merged, knowledge: merged.search && merged.knowledge })
-    }
-    showConflict(true)
-    rebase(latest)
-    return false
-  }
-  const original = data.folders.find((v) => v.id === folder.id)
-  const entries = data.entries.filter((e) => e.folder === folder.id)
-  const first = folder.id === data.folders[0].id
-  const dest = remove ? data.folders[0] : f
-  const save = async () => {
-    const input: MemoryRequest = remove
-      ? { op: 'removeFolder', id: f.id, revision }
-      : {
-          op: 'folder',
-          folder: f,
-          account: data.knowledge.account,
-          instance: data.knowledge.instance,
-          revision,
-          github: data.repository,
-          cloudflare: address(data.deploy) || undefined,
-        }
-    if (await run(input, retry)) close()
-  }
+  const { f, set, remove, del, conflict, original, entries, first, dest, save, saving } =
+    useFolderDraft(data, folder, run, close)
   return (
     <>
       <DialogHeader
@@ -280,7 +230,7 @@ function FolderEdit({
             {!f.search
               ? '请先允许 Agent 搜索'
               : !data.knowledge.ready
-                ? '请先在同步管理启用知识库'
+                ? '请先在云同步与知识库启用知识库'
                 : data.knowledge.instance}
           </label>
           {(f.knowledge || original?.knowledge) && (
@@ -316,7 +266,7 @@ function FolderEdit({
       <div className="pm-row">
         <button
           className="primary"
-          disabled={!f.name.trim() || (conflict && !original && folder.name !== '')}
+          disabled={saving || !f.name.trim() || (conflict && !original && folder.name !== '')}
           onClick={() => void save()}
         >
           {remove ? '确认移入并删除' : '确认保存范围'}
@@ -326,7 +276,6 @@ function FolderEdit({
     </>
   )
 }
-type EditorRun = (input: MemoryRequest, retry?: (latest: MemoryView) => boolean) => Promise<boolean>
 function Editor({
   data,
   note,
@@ -546,22 +495,26 @@ export interface MemoryPageShell {
 type Panel =
   | { type: 'folder'; folder: Folder }
   | { type: 'editor'; note?: Note; text?: string; file?: string }
-  | { type: 'sync'; target: Target }
+
 export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
   const [data, display] = useState<MemoryView>()
   const [error, notify] = useState('')
   const [folder, select] = useState('')
   const [query, find] = useState('')
   const [filter, toggle] = useState('全部')
+  const [cap, setCap] = useState<Capability>()
+  const visible = useAppPageStore((s) => s.page === 'memory')
   const [panel, setPanel] = useState<Panel>()
   const [repoDraft, setRepoDraft] = useState<RepoDraft>(emptyRepoDraft)
   const [submitting, setSubmitting] = useState<RepositoryProgress>()
   const progress = data?.githubProgress ?? submitting
   const [backgroundError, setBackgroundError] = useState('')
   const interaction = useRef(0)
+  const previewInteraction = useRef(0)
+  const [previewError, setPreviewError] = useState('')
   const open = (next?: Panel) => {
     interaction.current++
-    if (next?.type !== 'sync') setRepoDraft(emptyRepoDraft)
+
     setPanel(next)
   }
   const [id, pick] = useState('')
@@ -578,23 +531,27 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
   const shown = useRef({ revision: 0, sequence: 0 })
   const run: EditorRun = async (input, retry) => {
     const list = input.op === 'list'
-    const ticket = list ? interaction.current : ++interaction.current
+    const preview = input.op === 'open'
+    const channel = preview ? previewInteraction : interaction
+    const ticket = list ? channel.current : ++channel.current
     const request = ++order.current
-    const active = () => ticket === interaction.current
+    const active = () => ticket === channel.current
     const changing = input.op === 'githubRepo'
     if (changing && data) {
       setBackgroundError('')
       setSubmitting(repositoryProgress(data, input))
     }
     const fail = (message: string) => {
-      if (active() && (!list || !shown.current.revision)) notify(message)
+      if (active() && preview) setPreviewError(message)
+      else if (active() && (!list || !shown.current.revision)) notify(message)
       else if (changing && input.revision === shown.current.revision) setBackgroundError(message)
       return false
     }
     try {
       const api = window.cclinkStudio.personalApp
       let result = await api.memory(input)
-      if (
+      let retried = false
+      while (
         active() &&
         retry &&
         (input.op === 'save' ||
@@ -604,24 +561,25 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
         'error' in result &&
         result.error.includes('记忆已变化')
       ) {
+        const requireReview = result.error === folderImpactConflict
+        if (retried && !requireReview) break
         const latest = await api.memory({ op: 'list' })
         if (!active()) return false
-        if ('view' in latest) {
-          if (retry(latest.view))
-            result = await api.memory({ ...input, revision: latest.view.revision })
-          else {
-            if (latest.view.revision >= shown.current.revision) {
-              shown.current = {
-                revision: latest.view.revision,
-                sequence: latest.view.sequence ?? request,
-              }
-              display(latest.view)
-              updateMemoryBadge(latest.view)
-            }
-            notify('')
-            return false
-          }
+        if (!('view' in latest)) break
+        if (retry(latest.view, requireReview) && !requireReview) {
+          retried = true
+          result = await api.memory({ ...input, revision: latest.view.revision })
+          continue
         }
+        const { revision, sequence = request } = latest.view
+        const last = shown.current
+        if (revision > last.revision || (revision === last.revision && sequence >= last.sequence)) {
+          shown.current = { revision, sequence }
+          display(latest.view)
+          updateMemoryBadge(latest.view)
+        }
+        notify('')
+        return false
       }
       if ('error' in result) return fail(result.error)
       if ('view' in result) {
@@ -638,7 +596,8 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
         }
       }
       if (!active()) return false
-      if (!list) notify('')
+      if (preview) setPreviewError('')
+      else if (!list) notify('')
       return true
     } catch {
       return fail('记忆服务暂时不可用')
@@ -649,6 +608,9 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
   useEffect(() => {
     const targetId = focusNoteId ?? link
     if (targetId) {
+      interaction.current++
+      setCap(undefined)
+      setPanel(undefined)
       pick(targetId)
       select('')
       find('')
@@ -681,6 +643,7 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
       unsubscribe?.()
       stopped = true
       interaction.current++
+      previewInteraction.current++
       reschedule.current = undefined
       window.clearTimeout(timer)
     }
@@ -699,13 +662,17 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
   }
   const close = () => {
     open(undefined)
-    if (panel?.type === 'sync' && panel.target === 'github') setBackgroundError('')
+
     notify('')
   }
   const current = data.folders.find((f) => f.id === folder)
-  const manage = (target: Target) => {
+  const manage = (target?: Capability) => {
+    if (target === cap) return
+    interaction.current++
     notify('')
-    open({ type: 'sync', target })
+    previewInteraction.current++
+    setPreviewError('')
+    setCap(target)
   }
   const edit = (f: Folder) => open({ type: 'folder', folder: f })
   const { entries: pending, cleanup, count } = pendingMemory(data)
@@ -719,41 +686,26 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
   )
   const note = list.find((e) => e.id === id) ?? list[0]
   const parent = data.folders.find((f) => f.id === note?.folder) ?? data.folders[0]
-  const syncHeader = panel?.type === 'sync' && (
-    <>
-      <DialogHeader title="同步管理" close={close} />
-      <div className="pm-row">
-        {targets.map((t) => (
-          <button key={t} aria-pressed={panel.target === t} onClick={() => manage(t)}>
-            {names[t]}
-          </button>
-        ))}
-      </div>
-    </>
-  )
-  const folderList = (purpose: Target | 'knowledge') => (
-    <section>
-      <h3>
-        选择文件夹 ·{' '}
-        {purpose === 'github' ? 'GitHub' : purpose === 'cloudflare' ? '手机阅读页' : 'Agent 知识库'}
-      </h3>
-      {purpose === 'github' && !data.repository && (
-        <p>请先新建或绑定独立 GitHub 私有仓库，再选择同步文件夹。</p>
-      )}
-      {data.folders.map((f) => (
-        <div key={f.id} className="pm-row">
-          <b>{f.name}</b>
-          <small>
-            {f[purpose] ? '已选择' : '未选择'} ·{' '}
-            {data.entries.filter((e) => e.folder === f.id).length} 条
-          </small>
-          <span className="spacer" />
-          <button disabled={purpose === 'github' && !data.repository} onClick={() => edit(f)}>
-            {f[purpose] ? '预览并设置（已选）' : '预览并设置'}
-          </button>
-        </div>
-      ))}
-    </section>
+  const warning =
+    count ||
+    needsGithubVerification(data) ||
+    isLegacyRepository(data) ||
+    data.knowledge.warning ||
+    data.github.error ||
+    data.cloudflare.error ||
+    data.deploy?.error ||
+    data.knowledge.error ||
+    data.knowledge.permissionDenied ||
+    data.knowledge.failed
+  const verified = data.knowledge.indexed || githubVerified(data) || data.deploy?.step === 5
+  const hint = warning ? '有待处理或异常' : verified ? '有已核实的云端服务' : '暂无已核实的云端记录'
+  const dot = (
+    <span
+      className={'pm-dot ' + (warning ? 'warn' : verified ? 'good' : '')}
+      title={hint}
+      aria-label={hint}
+      role="img"
+    />
   )
   const sidebarBody = (
     <nav className="pm pm-folders" aria-label="记忆文件夹">
@@ -778,8 +730,9 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
       {[undefined, ...data.folders].map((f) => (
         <button
           key={f?.id ?? 'all'}
-          aria-pressed={current === f}
+          aria-pressed={!cap && current === f}
           onClick={() => {
+            manage()
             select(f?.id ?? '')
             pick('')
           }}
@@ -795,6 +748,9 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
         </button>
       ))}
       {current && <button onClick={() => edit(current)}>文件夹设置</button>}
+      <button className="pm-shortcut" aria-pressed={!!cap} onClick={() => manage('knowledge')}>
+        云同步与知识库 {dot}
+      </button>
       <p className="pm-folders-note">
         个人记忆保存在本机受保护区。{current ? scope(current) : '按文件夹开关和条目范围生效。'}
       </p>
@@ -821,7 +777,20 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
       {sidebarVisible ? shell?.resizeHandle : null}
       <div className="pm-page">
         <div className="pm-row pm-header">
-          <b>个人记忆 / {current?.name ?? '全部记忆'}</b>
+          <b>个人记忆{!cap && ' / ' + (current?.name ?? '全部记忆')}</b>
+          <div className="pm-modes" role="tablist" aria-label="个人记忆视图">
+            <button role="tab" aria-selected={!cap} onClick={() => manage()}>
+              记忆库
+            </button>
+            <button
+              role="tab"
+              aria-label="云同步与知识库"
+              aria-selected={!!cap}
+              onClick={() => manage('knowledge')}
+            >
+              云同步与知识库 {dot}
+            </button>
+          </div>
           <span className="spacer" />
           <button className="primary" onClick={() => open({ type: 'editor' })}>
             ＋ 新建记忆
@@ -849,9 +818,6 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
               }
             }}
           />
-          <button aria-pressed={panel?.type === 'sync'} onClick={() => manage('github')}>
-            同步管理 {count || ''}
-          </button>
           {data.deploy?.step === 5 && (
             <button onClick={() => void run({ op: 'open' })}>手机只读预览</button>
           )}
@@ -862,8 +828,9 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
           )}
         </div>
         <small>
-          {data.entries.length} 条本机 · GitHub {data.github.copies.length} · Cloudflare{' '}
-          {data.cloudflare.copies.length} · 同步与 Agent 授权相互独立
+          {data.entries.length} 条本机 · 知识库已索引 {data.knowledge.indexed} · GitHub 回执{' '}
+          {data.github.copies.length} · 阅读页回执 {data.cloudflare.copies.length} · 待处理 {count}{' '}
+          · 同步与 Agent 授权相互独立
         </small>
         {progress ? (
           <button className="pm-repo-notice" onClick={() => manage('github')}>
@@ -877,121 +844,144 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
             </button>
           )
         )}
+        {previewError && !panel && <p role="alert">手机只读预览 · {previewError}</p>}
         {backgroundError && !panel && <p role="alert">GitHub 仓库操作未完成 · {backgroundError}</p>}
         {error && !panel && <p role="alert">{error}</p>}
-        <div className="pm-grid">
-          <aside>
-            <input
-              type="search"
-              placeholder="搜索标题、正文、来源…"
-              value={query}
-              onChange={(e) => find(e.target.value)}
+        {cap ? (
+          visible && (
+            <MemoryCloudPanel
+              cap={cap}
+              manage={manage}
+              data={data}
+              run={run}
+              draft={repoDraft}
+              setDraft={setRepoDraft}
+              progress={progress}
+              notify={(message) => {
+                setBackgroundError('')
+                notify(message)
+              }}
+              summary={cap !== 'knowledge' && <TargetRow target={cap} data={data} run={run} />}
             />
-            <div className="pm-row">
-              {['全部', '已启用', '全局注入', '待处理'].map((s) => (
-                <button key={s} aria-pressed={s === filter} onClick={() => toggle(s)}>
-                  {s}
+          )
+        ) : (
+          <div className="pm-grid" role="tabpanel" aria-label="记忆库">
+            <aside>
+              <input
+                type="search"
+                placeholder="搜索标题、正文、来源…"
+                value={query}
+                onChange={(e) => find(e.target.value)}
+              />
+              <div className="pm-row">
+                {['全部', '已启用', '全局注入', '待处理'].map((s) => (
+                  <button key={s} aria-pressed={s === filter} onClick={() => toggle(s)}>
+                    {s}
+                  </button>
+                ))}
+              </div>
+              {filter === '待处理' && !current && !query && withdrawn > 0 && (
+                <p className="warn">
+                  另有 {withdrawn} 条已删除记忆待撤回，请在云同步与知识库中核对。
+                </p>
+              )}
+              {list.map((e) => (
+                <button
+                  className="pm-item"
+                  key={e.id}
+                  aria-pressed={e === note}
+                  onClick={() => pick(e.id)}
+                >
+                  <strong>{e.title}</strong>
+                  <span>{e.text}</span>
+                  <small>
+                    {data.folders.find((f) => f.id === e.folder)?.name} · v{e.version}{' '}
+                    {e.inject ? ' · 注入' : ''}
+                    {pending.has(e.id) ? ' · 待处理' : ''}
+                  </small>
                 </button>
               ))}
-            </div>
-            {filter === '待处理' && !current && !query && withdrawn > 0 && (
-              <p className="warn">另有 {withdrawn} 条已删除记忆待撤回，请在同步管理中核对。</p>
-            )}
-            {list.map((e) => (
-              <button
-                className="pm-item"
-                key={e.id}
-                aria-pressed={e === note}
-                onClick={() => pick(e.id)}
-              >
-                <strong>{e.title}</strong>
-                <span>{e.text}</span>
-                <small>
-                  {data.folders.find((f) => f.id === e.folder)?.name} · v{e.version}{' '}
-                  {e.inject ? ' · 注入' : ''}
-                  {pending.has(e.id) ? ' · 待处理' : ''}
-                </small>
-              </button>
-            ))}
-          </aside>
-          <article>
-            {note ? (
-              <>
-                <small>
-                  v{note.version} · 来源 {note.source} · 创建 {date(note.createdAt)} · 修改{' '}
-                  {date(note.updatedAt)}
-                </small>
-                <h2>{note.title}</h2>
-                <pre>{note.text}</pre>
-                <button onClick={() => open({ type: 'editor', note })}>编辑、移动或删除</button>
-                <section>
-                  <div className="pm-row">
-                    <strong>{parent.name}</strong>
-                    <button onClick={() => edit(parent)}>文件夹设置</button>
-                  </div>
-                  {scope(parent)}
-                </section>
-                {targets.map((t) => (
-                  <TargetRow
-                    key={t}
-                    run={run}
-                    note={note}
-                    data={data}
-                    target={t}
-                    manage={() => manage(t)}
-                  />
-                ))}
-                <section>
-                  <h3>Agent 检索范围与全局注入</h3>
+            </aside>
+            <article>
+              {note ? (
+                <>
+                  <small>
+                    v{note.version} · 来源 {note.source} · 创建 {date(note.createdAt)} · 修改{' '}
+                    {date(note.updatedAt)}
+                  </small>
+                  <h2>{note.title}</h2>
+                  <pre>{note.text}</pre>
+                  <button onClick={() => open({ type: 'editor', note })}>编辑、移动或删除</button>
+                  <section>
+                    <div className="pm-row">
+                      <strong>{parent.name}</strong>
+                      <button onClick={() => edit(parent)}>文件夹设置</button>
+                    </div>
+                    {scope(parent)}
+                  </section>
+                  <section className="pm-row">
+                    <strong>Agent 知识库</strong>
+                    <KnowledgeStatus data={data} note={note} folder={parent} />
+                    <span className="spacer" />
+                    <button onClick={() => manage('knowledge')}>管理</button>
+                  </section>
+                  {targets.map((t) => (
+                    <TargetRow
+                      key={t}
+                      run={run}
+                      note={note}
+                      data={data}
+                      target={t}
+                      manage={() => manage(t)}
+                    />
+                  ))}
+                  <section>
+                    <h3>Agent 检索范围与全局注入</h3>
+                    <p>
+                      {!note.enabled
+                        ? '已停用'
+                        : !parent.search
+                          ? '文件夹未授权'
+                          : note.inject
+                            ? '已开启全局注入'
+                            : '仅按需搜索'}{' '}
+                      ·{' '}
+                      {note.workspace
+                        ? (data.workspaces.find((w) => w.id === note.workspace)?.path ??
+                          '原项目不可用')
+                        : '全部本地项目'}{' '}
+                      · {note.agent ? labels[note.agent] : '全部本地 Agent'}
+                    </p>
+                    <button onClick={() => open({ type: 'editor', note })}>调整范围与注入</button>
+                    <details>
+                      <summary>引用记录</summary>
+                      {data.uses
+                        .filter((u) => u.id === note.id)
+                        .map((u, i) => (
+                          <p key={i}>
+                            {u.mode} v{u.version} · {date(u.at)} · {u.agent} · {u.conversation}
+                          </p>
+                        ))}
+                    </details>
+                  </section>
+                </>
+              ) : (
+                <>
+                  <h2>{query || filter !== '全部' ? '没有匹配的记忆' : '先记下一条'}</h2>
                   <p>
-                    {!note.enabled
-                      ? '已停用'
-                      : !parent.search
-                        ? '文件夹未授权'
-                        : note.inject
-                          ? '已开启全局注入'
-                          : '仅按需搜索'}{' '}
-                    ·{' '}
-                    {note.workspace
-                      ? (data.workspaces.find((w) => w.id === note.workspace)?.path ??
-                        '原项目不可用')
-                      : '全部本地项目'}{' '}
-                    · {note.agent ? labels[note.agent] : '全部本地 Agent'}
+                    手写、导入 Markdown 或在项目里说「记住，周报先写结论」。新文件夹默认仅本机可见。
                   </p>
-                  <button onClick={() => open({ type: 'editor', note })}>调整范围与注入</button>
-                  <details>
-                    <summary>引用记录</summary>
-                    {data.uses
-                      .filter((u) => u.id === note.id)
-                      .map((u, i) => (
-                        <p key={i}>
-                          {u.mode} v{u.version} · {date(u.at)} · {u.agent} · {u.conversation}
-                        </p>
-                      ))}
-                  </details>
-                </section>
-              </>
-            ) : (
-              <>
-                <h2>{query || filter !== '全部' ? '没有匹配的记忆' : '先记下一条'}</h2>
-                <p>
-                  手写、导入 Markdown 或在项目里说「记住，周报先写结论」。新文件夹默认仅本机可见。
-                </p>
-              </>
-            )}
-          </article>
-        </div>
+                </>
+              )}
+            </article>
+          </div>
+        )}
       </div>
       {panel && (
-        <MemoryDialog
-          close={close}
-          error={
-            error || (panel.type === 'sync' && panel.target === 'github' ? backgroundError : '')
-          }
-        >
+        <MemoryDialog close={close} error={error}>
           {panel.type === 'folder' ? (
             <FolderEdit data={data} folder={panel.folder} run={run} close={close} />
-          ) : panel.type === 'editor' ? (
+          ) : (
             <Editor
               data={data}
               folder={panel.note ? parent : (current ?? data.folders[0])}
@@ -1000,6 +990,7 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
               close={(saved) => {
                 close()
                 if (saved) {
+                  setCap(undefined)
                   pick(panel.note?.id ?? '')
                   select('')
                   find('')
@@ -1007,34 +998,6 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
                 }
               }}
             />
-          ) : panel.target === 'github' ? (
-            <GithubPanel
-              draft={repoDraft}
-              setDraft={setRepoDraft}
-              data={data}
-              run={run}
-              close={close}
-              notify={(message) => {
-                setBackgroundError('')
-                notify(message)
-              }}
-              progress={progress}
-              header={syncHeader}
-              summary={<TargetRow target="github" data={data} run={run} />}
-            >
-              {folderList('github')}
-            </GithubPanel>
-          ) : (
-            <>
-              {syncHeader}
-              <TargetRow target="cloudflare" data={data} run={run} />
-              <DeploymentPanel
-                data={data}
-                run={run}
-                reading={folderList('cloudflare')}
-                knowledge={folderList('knowledge')}
-              />
-            </>
           )}
         </MemoryDialog>
       )}

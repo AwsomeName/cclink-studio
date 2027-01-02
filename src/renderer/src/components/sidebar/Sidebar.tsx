@@ -1,3 +1,4 @@
+import { CircuitSidebar } from '../../features/eda/CircuitSidebar'
 import { projectView } from '@shared/project-view'
 import { WritingSidebar } from '../../features/writing/WritingSidebar'
 import { DashboardPanel } from '../../features/company-workspace/DashboardPanel'
@@ -96,6 +97,8 @@ function getSidebarTitle(
       return '公司账目'
     case 'video-creation':
       return '视频创作'
+    case 'circuit-design':
+      return '电路设计'
     case 'production':
       return '硬件生产'
     case 'terminal':
@@ -180,6 +183,12 @@ export function Sidebar(): React.ReactElement {
       </div>
     )
   }
+  if (activePanel === 'circuit-design' && activeWorkspaceRef.kind === 'local' && workspacePath)
+    return (
+      <div className="sidebar" style={{ width: sidebarWidth, minWidth: sidebarWidth }}>
+        <CircuitSidebar key={workspacePath} root={workspacePath} />
+      </div>
+    )
   if (workMode?.panel === 'production' && workspacePath)
     return (
       <div className="sidebar" style={{ width: sidebarWidth, minWidth: sidebarWidth }}>

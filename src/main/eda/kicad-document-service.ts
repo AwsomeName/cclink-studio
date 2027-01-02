@@ -856,6 +856,53 @@ export class KicadDocumentService {
     }
   }
 
+  async createProject(path: string, access: FileAccessContext) {
+    if (!path.endsWith('.kicad_pro') || !basename(path).slice(0, -10).trim())
+      throw Error('请填写工程名')
+    const stem = resolve(path).slice(0, -10)
+    const files = ['.kicad_pro', '.kicad_sch', '.kicad_pcb'].map((ext) => stem + ext)
+    if (!this.files.writeNewFile || !this.files.statFile) throw Error('无法新建工程')
+    await this.files.withAccess(access, async () => {
+      for (const file of files) {
+        try {
+          await this.files.statFile!(file)
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue
+          throw error
+        }
+        throw Error(basename(file) + ' 已存在，请换一个名字，原文件不会被覆盖')
+      }
+      const created: string[] = []
+      try {
+        await this.files.writeNewFile!(
+          files[0],
+          JSON.stringify({ meta: { filename: basename(path), version: 1 } }, null, 2) + '\n',
+        )
+        created.push(files[0])
+        for (const file of files.slice(1)) {
+          await this.create(file, access)
+          created.push(file)
+        }
+      } catch (error) {
+        const missing: string[] = []
+        for (const file of files)
+          try {
+            await this.files.statFile!(file)
+          } catch {
+            missing.push(basename(file))
+          }
+        throw Error(
+          '工程未完整创建。已创建 ' +
+            (created.map((f) => basename(f)).join('、') || '无') +
+            '。缺少或无法读取 ' +
+            (missing.join('、') || '无') +
+            '。' +
+            String(error),
+        )
+      }
+    })
+  }
+
   /** Writes a blank schematic or board; refuses to replace an existing file. */
   async create(path: string, access: FileAccessContext): Promise<KicadDocumentSnapshot> {
     const key = resolve(path)

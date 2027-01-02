@@ -1,7 +1,9 @@
+import { isFixedSpacePath } from '../../shared/fixed-spaces'
 import { shell } from 'electron'
 import {
   address,
-  knowledgeView,
+  knowledgeSummary,
+  isMemorySearchProject,
   sameRepository,
   diaryRepositories,
   type PersonalRepositories,
@@ -138,6 +140,59 @@ export class PersonalMemory {
         return { empty: true }
       }
       check(current(), '记忆视图已关闭')
+      if (input.op === 'searchTest') {
+        const owner = this.ownerKey
+        const memory = this.spaces.getFixedSpaces().memory
+        const projects = () => this.workspaces().filter((w) => w.id === input.workspace)
+        const path = projects()[0]?.path
+        const guard = () => {
+          const fixed = this.spaces.getFixedSpaces()
+          const candidates = projects()
+          check(
+            current() &&
+              owner === this.ownerKey &&
+              memory?.workspacePath === root &&
+              fixed.memory?.workspacePath === root &&
+              fixed.memory?.projectId === memory.projectId,
+            '请在当前个人记忆页测试',
+          )
+          check(
+            path &&
+              candidates.length === 1 &&
+              candidates[0].path === path &&
+              this.spaces.isLocalProjectOpen(path) &&
+              !isFixedSpacePath(fixed, path),
+            '请选择已打开的普通本地项目',
+          )
+        }
+        const validateProject = async () => {
+          guard()
+          const settings = await this.spaces.getWorkspaceSettings(path).catch(() => {
+            throw new MemoryError('请重新打开测试项目并核对项目类型')
+          })
+          check(
+            isMemorySearchProject(settings) &&
+              (await this.identity(path).catch(() => null)) === input.workspace,
+            '项目身份或范围已变化',
+          )
+          // Fixed spaces need not have an ordinary owner-scoped project registration.
+          // Verify the directory and manifest without initializing or adopting a root.
+          check(
+            (await this.spaces.hostingIdentity(root).catch(() => null)) === memory?.projectId,
+            '记忆空间身份已变化，请重新打开',
+          )
+          guard()
+        }
+        return {
+          searchTest: await this.agent.searchTest(
+            input,
+            input.query,
+            input.revision,
+            guard,
+            validateProject,
+          ),
+        }
+      }
       if (input.op === 'githubPreview')
         return await this.sync.preview(input, () => this.personalRepositories())
       if (input.op === 'githubInspect') return await this.sync.inspect(input.revision)
@@ -170,7 +225,7 @@ export class PersonalMemory {
         sequence: ++this.sequence,
         revision: data.revision,
         format: data.format,
-        knowledge: knowledgeView(data),
+        ...knowledgeSummary(data),
         folders: data.folders,
         entries: data.entries,
         uses: data.uses,

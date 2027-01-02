@@ -213,6 +213,7 @@ export interface EdaApiContract {
     libId: string,
   ) => Promise<{ entry: SymbolLibraryEntry; text: string }>
   /** Writes a blank schematic or board at `path` (must not exist) and opens it. */
+  createCircuitProject: (path: string) => Promise<void>
   createDocument: (path: string) => Promise<KicadDocumentSnapshot>
   /** KiCad DRC of an open board (unsaved edits included), with schematic parity. */
   drcBoard: (path: string) => Promise<BoardDrcResult>
@@ -267,6 +268,7 @@ export const edaIpc = {
     [string | null, string],
     { entry: SymbolLibraryEntry; text: string }
   >('eda:getLibrarySymbol'),
+  createCircuitProject: defineIpcCall<[string], void>('eda:createCircuitProject'),
   createDocument: defineIpcCall<[string], KicadDocumentSnapshot>('eda:createDocument'),
   drcBoard: defineIpcCall<[string], BoardDrcResult>('eda:drcBoard'),
   upgradeBoardFormat: defineIpcCall<[string], KicadDocumentSnapshot>('eda:upgradeBoardFormat'),

@@ -59,6 +59,15 @@ import {
 } from './project-conversations'
 
 function kindOf(tab?: Tab) {
+  if (
+    tab?.type === 'file-preview' &&
+    tab.workspaceRef?.kind === 'local' &&
+    !tab.localExternal &&
+    !tab.localPreviewReason &&
+    !tab.localOpenError &&
+    /\.kicad_(pcb|sch)$/i.test(tab.filePath ?? '')
+  )
+    return '电路设计'
   if (tab?.type === 'product-design') return '结构设计'
   if (tab?.type === 'production-board') return '硬件生产'
   if (tab?.type === 'editor' && tab.manuscriptId && tab.workspaceRef?.kind === 'local')

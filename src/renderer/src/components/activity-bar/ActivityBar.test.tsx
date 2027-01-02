@@ -28,6 +28,7 @@ const localProjectEntries = {
   writing: '写作',
   'video-creation': '视频创作',
   'product-shape': '结构设计',
+  'circuit-design': '电路设计',
   production: '硬件生产',
   'scheduled-tasks': '定时任务',
 }

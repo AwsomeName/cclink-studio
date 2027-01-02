@@ -153,6 +153,9 @@ export function registerEdaIpc(
       return { entry, text }
     },
   )
+  registerTrustedIpcContract(edaIpcContracts.createCircuitProject, guard, (event, path) =>
+    documents.createProject(path, access(event)),
+  )
   registerTrustedIpcContract(edaIpcContracts.createDocument, guard, (event, path) =>
     documents.create(path, access(event)).then(record),
   )

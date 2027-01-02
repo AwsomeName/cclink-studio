@@ -55,26 +55,31 @@ export function openDirectory(
 
 export function DirectorySession({ tab, root, dir }: { tab: Tab; root: string; dir: string }) {
   const design = tab.type === 'product-design'
+  const circuit = tab.type === 'file-preview'
   const [session, setSession] = useState<{ dir: string; id: string }>()
   useEffect(() => {
     let live = true
-    void boundConversationId(localWorkspaceRef(root), design ? 'design' : 'board', dir).then(
-      (id) => {
-        if (live) setSession({ dir, id })
-      },
-    )
+    void boundConversationId(
+      localWorkspaceRef(root),
+      circuit ? 'circuit' : design ? 'design' : 'board',
+      dir,
+    ).then((id) => {
+      if (live) setSession({ dir, id })
+    })
     return () => {
       live = false
     }
-  }, [root, dir, design])
+  }, [root, dir, design, circuit])
   const id = session?.dir === dir ? session.id : undefined
   const binding = useBoundTabAgent({
     ref: tab.workspaceRef,
     tabId: tab.id,
     id,
     pending: !id,
-    title: (design ? '结构设计 · ' : '硬件生产 · ') + tab.title,
-    manuscript: dir,
+    title: circuit
+      ? '电路设计 · ' + dir.split('/').pop()
+      : (design ? '结构设计 · ' : '硬件生产 · ') + tab.title,
+    manuscript: circuit ? tab.filePath : dir,
   })
   useEffect(() => {
     const goal = tab.directoryGoal

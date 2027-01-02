@@ -1,6 +1,7 @@
 import type { BackendPlatform, BackendPlatformDescriptor } from '../../shared/backend-hosting'
 import type {
   CloudBinding,
+  CloudChecks,
   CloudDraft,
   CloudMetrics,
   CloudResource,
@@ -18,7 +19,10 @@ export interface InspectionResult {
 }
 export interface BackendHostingProvider {
   readonly descriptor: BackendPlatformDescriptor
-  verify(account: string, token: string): Promise<{ access: string[]; warnings: string[] }>
+  verify(
+    account: string,
+    token: string,
+  ): Promise<{ access: string[]; warnings: string[]; checks?: CloudChecks }>
   discover(
     account: string,
     token: string,

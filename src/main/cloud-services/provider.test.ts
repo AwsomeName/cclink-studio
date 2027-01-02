@@ -37,3 +37,43 @@ it('verifies AI Search alone without exporting instances as project resources', 
     access: ['AISearch'],
   })
 })
+it.each([401, 403, 404, 429])(
+  'keeps ambiguous HTTP %i and malformed responses separate from explicit scope refusal',
+  async (status) => {
+    const send = vi.fn(async (url: string, init: RequestInit) => {
+      expect(init.method).toBe('GET')
+      if (url.endsWith('/workers/scripts')) return Response.json({ success: true, result: [] })
+      if (url.endsWith('/access/organizations'))
+        return Response.json({
+          success: true,
+          result: { auth_domain: 'team.cloudflareaccess.com' },
+        })
+      if (url.includes('/access/apps'))
+        return new Response('private', {
+          status: 403,
+          headers: { 'WWW-Authenticate': 'Bearer error="insufficient_scope"' },
+        })
+      if (url.includes('/d1/')) return Response.json({ success: true, result: 'private' })
+      return new Response('private', { status })
+    })
+    vi.stubGlobal('fetch', send)
+    const client = new Cloudflare('a'.repeat(32), 'secret')
+    const result = await client.discover(true)
+    expect(send).toHaveBeenCalledTimes(6)
+    expect(result).toMatchObject({
+      access: ['Worker'],
+      checks: {
+        AISearch: 'unknown',
+        Worker: 'readable',
+        Pages: 'unknown',
+        D1: 'unknown',
+        accessOrg: 'readable',
+        accessApps: 'denied',
+      },
+    })
+    expect(JSON.stringify(result)).not.toMatch(/secret|private/)
+    send.mockClear()
+    expect(await client.discover()).not.toHaveProperty('checks')
+    expect(send).toHaveBeenCalledTimes(4)
+  },
+)

@@ -1088,7 +1088,7 @@ export class FileService {
   /** 读取目录内容（options.showHiddenFiles 为真时不过滤 . 开头的隐藏文件） */
   async readDir(
     dirPath: string,
-    options?: { showHiddenFiles?: boolean; folderTab?: boolean },
+    options?: { showHiddenFiles?: boolean; folderTab?: boolean; namesOnly?: boolean },
   ): Promise<DirEntry[]> {
     const safe = await this.validatePath(dirPath, 'workspace-browse')
     const root = this.getCurrentAccessRoot()
@@ -1096,7 +1096,18 @@ export class FileService {
     const directory = await this.validatePath(safe, 'workspace-browse', true)
     if (options?.folderTab && (isMacPackagePath(safe) || isMacPackagePath(directory)))
       throw Error(packageOpenError)
-    const entries = await readdir(directory, { withFileTypes: true })
+    const listNames = async () => {
+      const result = []
+      let count = 0
+      for await (const item of await opendir(directory)) {
+        if (++count > 2000) throw Error('本层超过 2000 项，请从文件树打开具体的板子')
+        if (item.isFile() || item.isDirectory()) result.push(item)
+      }
+      return result
+    }
+    const entries = options?.namesOnly
+      ? await listNames()
+      : await readdir(directory, { withFileTypes: true })
     const desk = this.accessContexts.getStore()?.ownerDeskFiles
 
     return (
@@ -1115,6 +1126,8 @@ export class FileService {
           .filter((e) => options?.showHiddenFiles || !e.name.startsWith('.'))
           .map(async (e): Promise<DirEntry> => {
             const path = join(safe, e.name)
+            if (options?.namesOnly)
+              return { name: e.name, path, type: e.isDirectory() ? 'directory' : 'file' }
             if (e.isSymbolicLink()) {
               try {
                 const target = await realpath(path)
@@ -1575,15 +1588,23 @@ export class FileService {
     return { content: buffer.toString('utf-8'), encoding: 'utf-8' }
   }
 
-  /** Manufacturing files for a KiCad board, written to a new folder beside it. */
-  async exportKicadManufacturing(pcbPath: string): Promise<KicadExportResult> {
+  private async manufacturingBoard(pcbPath: string) {
     const safe = await this.validatePath(pcbPath, 'read')
     if (extname(safe).toLowerCase() !== '.kicad_pcb') {
       throw new Error('只有 KiCad 电路板文件（.kicad_pcb）可以导出生产文件')
     }
     await this.readAuthorizedFile(safe, KICAD_MAX_FILE_BYTES)
+    return safe
+  }
+  async inspectKicadAssembly(pcbPath: string) {
+    return this.kicad.inspectAssembly(await this.manufacturingBoard(pcbPath))
+  }
+  async exportKicadManufacturing(pcbPath: string, version?: string): Promise<KicadExportResult> {
+    const safe = await this.manufacturingBoard(pcbPath)
     await this.validatePath(dirname(safe), 'write')
-    return this.kicad.exportManufacturing(safe)
+    return version
+      ? this.kicad.exportManufacturing(safe, version)
+      : this.kicad.exportManufacturing(safe)
   }
 
   async readTextDocument(filePath: string, maxBytes = Infinity): Promise<FsTextDocumentSnapshot> {

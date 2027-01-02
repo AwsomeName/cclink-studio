@@ -1,6 +1,7 @@
 import { composerValue } from './lib/agent-composer.mjs'
 import { makeHome } from './diary-acceptance-lib.mjs'
-import { mkdtemp, rm, realpath, stat, readFile, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdir, mkdtemp, rm, realpath, stat, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { execFileSync } from 'node:child_process'
@@ -64,6 +65,20 @@ esac
     assert.equal(await page.locator('dialog.pm[open]').count(), 1)
     assert(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth), '弹窗内容横向溢出')
   }
+  const tab = async (name) => page.getByRole('tab', { name, exact: true }).click()
+  const library = () => tab('记忆库')
+  const cloud = async () => {
+    await tab('云同步与知识库')
+    await page.getByRole('tabpanel', { name: '1. Agent 知识库' }).waitFor()
+    assert.equal(await page.locator('dialog.pm[open]').count(), 0)
+  }
+  const github = () => tab('2. GitHub 私有备份')
+  const panel = () => page.getByRole('tabpanel', { name: '2. GitHub 私有备份' })
+  const checkPanel = async (name = 'GitHub 私有备份') => {
+    await panel().getByRole('heading', { name, exact: true }).waitFor()
+    assert.equal(await page.locator('dialog.pm[open]').count(), 0)
+    assert(await panel().evaluate((el) => el.scrollWidth <= el.clientWidth), '分页内容横向溢出')
+  }
   const enter = async () => {
     await page.locator('.app-topbar-global-group .app-topbar-memory').waitFor()
     if (!(await page.locator('#studio-memory-page').count()))
@@ -86,6 +101,7 @@ esac
   await page.locator('#studio-memory-page').waitFor({ state: 'detached' })
   await enter()
   await page.locator('.pm-folders .pm-row button').click()
+  await checkDialog('新建文件夹')
   await page.getByLabel('文件夹名称').fill('写作')
   await click('确认保存范围')
   await page.locator('.pm-folders>button').filter({ hasText: '写作' }).click()
@@ -118,22 +134,14 @@ esac
     .waitFor()
   // Saving an edit clears the search. Set a filter for the round trip through Settings.
   await page.locator('.pm-page input[type=search]').fill('结论')
-  await page
-    .locator('.pm-page')
-    .getByRole('button', { name: /同步管理/ })
-    .click()
-  await page.locator('dialog.pm').getByText('先连接 GitHub 账号').waitFor()
-  await checkDialog('同步管理')
-  assert(
-    await page
-      .locator('dialog.pm')
-      .getByRole('button', { name: '预览并设置' })
-      .first()
-      .isDisabled(),
-  )
-  await page.locator('dialog.pm').getByRole('button', { name: 'Cloudflare', exact: true }).click()
-  assert.ok(await page.locator('dialog.pm').getByText('一键部署私人阅读服务').isDisabled())
-  await click('GitHub')
+  await cloud()
+  await github()
+  await panel().getByText('先连接 GitHub 账号').waitFor()
+  await checkPanel()
+  assert(await panel().getByRole('switch', { name: '写作 · 同步到 GitHub' }).isDisabled())
+  await tab('3. 手机只读阅读页')
+  assert(await page.getByText('一键部署私人阅读服务').isDisabled())
+  await github()
   await click('配置 GitHub 连接')
   const settings = page.locator('section[aria-label="Git 备份"]')
   await settings.getByLabel('GitHub 用户名').waitFor()
@@ -216,12 +224,11 @@ esac
   await settings.waitFor({ state: 'detached' })
   await page.locator('#studio-memory-page .pm-page').waitFor()
   assert.equal(await composerValue(composer), '调整记忆专属草稿')
+  await library()
   assert.equal(await page.locator('.pm-page input[type=search]').inputValue(), '结论')
-  await page
-    .getByRole('button', { name: /同步管理/ })
-    .first()
-    .click()
-  const freshDialog = page.locator('dialog.pm')
+  await cloud()
+  await github()
+  const freshDialog = panel()
   await freshDialog.getByText('未绑定独立仓库').waitFor()
   assert.equal(await freshDialog.getByLabel('新私有仓库名').inputValue(), 'my-memory')
   await click('一键新建并绑定')
@@ -281,23 +288,21 @@ esac
   await page.locator('.main-window').waitFor()
   await installGithub('migrate')
   await enter()
-  let dialog = page.locator('dialog.pm')
-  await page
-    .getByRole('button', { name: /同步管理/ })
-    .first()
-    .click()
+  let dialog = panel()
+  await cloud()
+  await github()
   await dialog.getByText('历史沿用「我的空间」').waitFor()
-  await checkDialog('同步管理')
+  await checkPanel()
   await click('一键剥离并新建独立仓库')
-  await checkDialog('一键剥离并新建独立仓库')
-  await dialog.locator('#pm-dialog-title:focus').waitFor()
+  await checkPanel('一键剥离并新建独立仓库')
+  await dialog.locator('h3:focus').waitFor()
   assert.equal(await dialog.getByLabel('新独立仓库名').inputValue(), 'my-memory')
   assert(await dialog.getByRole('checkbox', { name: /写作/ }).isChecked())
   await dialog.locator('input[type=radio]:checked:not(:disabled)').first().waitFor()
   await dialog.locator('input[type=radio]').first().locator('xpath=..').getByText(/推荐/).waitFor()
   assert(await dialog.getByRole('radio').first().isChecked())
   await dialog.getByRole('radio').last().check()
-  await checkDialog('更换并新建独立私有仓库')
+  await checkPanel('更换并新建独立私有仓库')
   assert(!(await dialog.innerText()).includes('剥离'))
   await dialog.getByRole('button', { name: '确认新建并切换' }).waitFor()
   await dialog.getByRole('radio').first().check()
@@ -316,9 +321,10 @@ esac
     await session.app.evaluate((_, stage) => globalThis.releaseStage(stage), stage)
   }
   await dialog.getByText('原仓库记忆分支未清理成功').waitFor()
-  await checkDialog('同步管理')
+  await checkPanel()
   await dialog.getByText(/不会回滚新仓库/).waitFor()
   await page.locator('.pm-page .pm-repo-notice').filter({ hasText: 'tester/my-space' }).waitFor()
+  await library()
   await page
     .locator('.pm-grid article')
     .getByText(/tester\/my-memory · 独立私有仓库/)
@@ -348,7 +354,7 @@ esac
   await installGithub('retry')
   await enter()
   await page.getByRole('button', { name: /原仓分支待处理/ }).click()
-  dialog = page.locator('dialog.pm')
+  dialog = panel()
   await click('重试删除原仓分支')
   await dialog.getByText('原仓库记忆分支未清理成功').waitFor({ state: 'detached' })
   assert.equal(git(old, ['for-each-ref', ref]), '')
@@ -364,27 +370,27 @@ esac
   await dialog.getByText(/已核实原仓 tester\/my-space/).waitFor()
   assert.equal(await page.locator('.app-topbar-memory-badge').count(), 0)
   await click('更换仓库（可一键新建）')
-  await checkDialog('更换并新建独立私有仓库')
+  await checkPanel('更换并新建独立私有仓库')
   assert.equal(await dialog.getByLabel('新独立仓库名').inputValue(), 'my-memory-2')
   await click('← 返回')
   await click('解绑仓库')
-  await checkDialog('解绑 GitHub 记忆仓库')
+  await checkPanel('解绑 GitHub 记忆仓库')
   await dialog.getByText(/这是 GitHub 默认分支/).waitFor()
   assert(await dialog.getByRole('radio').last().isChecked())
   await click('确认解绑')
   await dialog.getByText('未绑定独立仓库').waitFor()
-  await checkDialog('同步管理')
+  await checkPanel()
   assert.equal(await dialog.getByLabel('新私有仓库名').inputValue(), 'my-memory')
   await dialog.getByLabel('新私有仓库名').fill('notes-' + 'x'.repeat(94))
-  await checkDialog('同步管理')
+  await checkPanel()
   await dialog.getByRole('button', { name: '绑定已有私有仓库' }).click()
   await dialog.getByLabel('从已有私有仓库中选择').selectOption('tester/my-memory')
   await dialog.getByText(/仓库 ID 20/).waitFor()
   const input = dialog.getByLabel('选择或输入已有 GitHub 私有仓库')
   assert.equal(await input.inputValue(), 'tester/my-memory')
   await input.fill('https://github.com/tester/my-memory.git')
-  await click('Cloudflare')
-  await click('GitHub')
+  await tab('1. Agent 知识库')
+  await github()
   assert.equal(await input.inputValue(), 'https://github.com/tester/my-memory.git')
   await dialog.getByText(/仓库 ID 20/).waitFor()
   assert(await dialog.getByRole('button', { name: '校验并绑定' }).isEnabled())
@@ -403,7 +409,7 @@ esac
       await page.evaluate(() => window.cclinkStudio.personalApp.memory({ op: 'list' })),
     ).includes('fixture-only'),
   )
-  await click('关闭')
+  await library()
   await page.locator('.pm-item').filter({ hasText: '周报' }).click()
   await page
     .locator('.pm-page')
@@ -421,65 +427,130 @@ esac
   await click('确认删除')
   await page.locator('.pm-grid pre').filter({ hasText: '第二条' }).waitFor()
   assert.ok(!(await readFile(file, 'utf8')).includes('先写结论'))
+  await page.keyboard.press('Escape')
+  await page.locator('#studio-memory-page').waitFor({ state: 'detached' })
+  const project = join(session.home, 'Memory test')
+  await mkdir(project)
+  if (await page.getByRole('button', { name: '关闭首次使用' }).isVisible())
+    await click('关闭首次使用')
+  await session.pickDirectory(project)
+  await click('新建或打开项目')
+  await page.getByRole('button', { name: /打开已有项目/ }).click()
+  await page
+    .locator('.project-strip-item[aria-current="page"][data-project-path="' + project + '"]')
+    .waitFor()
+  await enter()
   // AI Search-only account. The mock sees every Cloudflare request in this disposable profile.
   await session.app.evaluate(() => {
     const original = globalThis.fetch
-    let knowledgeInstance
+    let knowledgeInstance, key
+    globalThis.cfAttempts = []
     globalThis.fetch = async (url, init) => {
       if (!String(url).startsWith('https://api.cloudflare.com/')) return original(url, init)
       const path = new URL(url).pathname
+      globalThis.cfAttempts.push(init.method)
       if (!path.includes('/ai-search/')) return new Response(null, { status: 403 })
       const ok = (result) => Response.json({ success: true, result })
       if (path.endsWith('/instances'))
         return ok(init.method === 'POST' ? (knowledgeInstance = JSON.parse(init.body)) : [])
       if (knowledgeInstance && path.endsWith('/' + knowledgeInstance.id))
         return ok(knowledgeInstance)
+      if (path.endsWith('/search') && init.method === 'POST') {
+        const body = JSON.parse(init.body)
+        globalThis.memoryFilter = body.ai_search_options.retrieval.filters
+        return ok({ chunks: [{ item: { key }, text: '不得展示云端正文' }] })
+      }
       if (path.endsWith('/items') && init.method === 'POST')
-        return ok({ id: 'fixture-item', key: init.body.get('file').name, status: 'completed' })
+        return ok({
+          id: 'fixture-item',
+          key: (key = init.body.get('file').name),
+          status: 'completed',
+        })
       if (path.endsWith('/items/fixture-item') && init.method === 'DELETE') {
+        if (!globalThis.allowDelete) return new Response(null, { status: 503 })
         globalThis.withdrawn = true
         return new Response(null, { status: 204 })
       }
       return new Response(null, { status: 400 })
     }
   })
-  const connected = await page.evaluate(() =>
-    window.cclinkStudio.cloudServices.settings({
-      action: 'save',
-      account: 'a'.repeat(32),
-      alias: '知识库测试',
-      token: 'fixture-only',
-      verify: true,
-    }),
-  )
-  assert(connected.ok)
-  assert.deepEqual(connected.value.accounts[0].access, ['AISearch'])
-  const openCloud = async () => {
-    await page
-      .locator('.pm-page')
-      .getByRole('button', { name: /同步管理/ })
-      .first()
-      .click()
-    await click('Cloudflare')
-  }
-  await openCloud()
-  await click('启用知识库')
-  await dialog.getByText(/已就绪 · studio-memory-/).waitFor()
+  await page.locator('.pm-shortcut').click()
+  await click('连接 Cloudflare')
+  await checkDialog('Cloudflare 统一连接')
+  const form = page.locator('dialog.pm')
+  await form.getByLabel('连接别名').fill('知识库测试')
+  await form.getByLabel('Cloudflare 账户 ID').fill('a'.repeat(32))
+  await form.getByLabel('API Token').fill('fixture-only')
+  await click('保存并验证')
+  await form.getByText('AI Search 可读').waitFor()
+  assert.equal(await form.getByLabel('API Token').inputValue(), '')
   await click('关闭')
-  const folderSettings = () => page.locator('.pm-grid article').getByText('文件夹设置').click()
-  await folderSettings()
-  assert(await dialog.getByLabel(/加入 Cloudflare 知识库/).isDisabled())
-  await dialog.getByLabel('允许 Agent 搜索', { exact: true }).check()
-  await dialog.getByLabel(/加入 Cloudflare 知识库/).check()
+  assert.deepEqual(await session.app.evaluate(() => globalThis.cfAttempts), Array(6).fill('GET'))
+  await page
+    .locator('.pm-connections')
+    .getByText(/已验证/)
+    .waitFor()
+  const access = await page.evaluate(async () => {
+    const result = await window.cclinkStudio.cloudServices.settings({ action: 'list' })
+    return result.ok ? result.value.accounts.map((a) => a.access) : []
+  })
+  assert.deepEqual(access, [['AISearch']])
+  await click('一键启用知识库')
+  await page.getByText(/已就绪 · studio-memory-/).waitFor()
+  await library()
+  await page.locator('.pm-grid article').getByText('文件夹设置').click()
+  assert(await form.getByLabel(/加入 Cloudflare 知识库/).isDisabled())
+  await form.getByLabel('允许 Agent 搜索', { exact: true }).check()
   await click('确认保存范围')
-  await openCloud()
-  await dialog.getByText(/已索引 1/).waitFor()
-  await click('关闭')
-  await folderSettings()
-  await dialog.getByLabel(/加入 Cloudflare 知识库/).uncheck()
+  await cloud()
+  const narrow = await page.addStyleTag({ content: '.pm-page{max-width:492px!important}' })
+  assert(await page.locator('.pm-page').evaluate((el) => el.scrollWidth <= el.clientWidth))
+  await page.locator('.agent-side-shell').getByText('调整记忆', { exact: true }).waitFor()
+  await narrow.evaluate((el) => el.remove())
+  const matrix = page.locator('.pm-matrix')
+  const row = matrix.getByRole('row').filter({ hasText: '未分类' })
+  const joinKnowledge = row.getByRole('switch', { name: /加入知识库/ })
+  const before = JSON.parse(await readFile(file, 'utf8'))
+  const attempts = () => session.app.evaluate(() => globalThis.cfAttempts.length)
+  const count = await attempts()
+  await joinKnowledge.click()
+  await click('取消')
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), before)
+  assert.equal(await attempts(), count)
+  await joinKnowledge.click()
   await click('确认保存范围')
-  await openCloud()
-  await dialog.getByText(/已索引 0 .*待撤回 0/).waitFor()
+  await row.getByText('已索引 1').waitFor()
+  await page.getByRole('button', { name: '测试检索' }).click()
+  await page.locator('.pm-result').getByText('via: cloud').waitFor()
+  assert.match(await page.locator('.pm-result').innerText(), /第二条/)
+  assert(!(await page.locator('.pm-result').innerText()).includes('不得展示云端正文'))
+  await page.getByText(/本月查询.*1 \/ 900/).waitFor()
+  const workspace = await page.getByLabel('测试项目').inputValue()
+  assert.deepEqual(await session.app.evaluate(() => globalThis.memoryFilter), {
+    scope_workspace: {
+      $in: ['all', createHash('sha256').update(workspace).digest('hex').slice(0, 32)],
+    },
+    scope_agent: { $in: ['all', 'codex'] },
+  })
+  await library()
+  const detail = page
+    .locator('.pm-grid article section')
+    .filter({ hasText: 'Agent 知识库' })
+    .filter({ hasText: '已索引' })
+  await detail.getByText('管理').click()
+  await joinKnowledge.click()
+  await click('确认保存范围')
+  await row.getByText(/待撤回 1/).waitFor()
+  await page.locator('.pm-cap [role=alert]').first().waitFor()
+  await session.app.evaluate(() => {
+    globalThis.allowDelete = true
+  })
+  await click('重试知识库')
+  await row.locator('.pm-matrix-status').getByText('未加入', { exact: true }).waitFor()
+  await page
+    .locator('.pm-metrics')
+    .filter({ hasText: /已索引 0.*待撤回 0/ })
+    .waitFor()
   assert.equal(await session.app.evaluate(() => globalThis.withdrawn), true)
   assert.deepEqual(issues, [])
   console.log(

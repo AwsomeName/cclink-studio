@@ -126,7 +126,11 @@ export const fsIpcContracts = {
     requireArgs(args, 1, fsIpc.productIterateAction.channel)
     return ipcArgs(productIterateActionSchema.parse(localProductInput(args[0])))
   }),
-  readDir: bindPath(fsIpc.readDir),
+  readDir: bindIpcParser(fsIpc.readDir, (args) => {
+    if (args.length !== 1 && (args.length !== 2 || typeof args[1] !== 'boolean'))
+      throw Error('目录读取参数错误')
+    return ipcArgs(fsPathSchema.parse(args[0]), args[1] as boolean | undefined)
+  }),
   browseDirectory: bindIpcParser(fsIpc.browseDirectory, (args) => {
     requireArgs(args, 1, fsIpc.browseDirectory.channel)
     return ipcArgs(fsBrowseDirectorySchema.parse(args[0]))
@@ -175,7 +179,15 @@ export const fsIpcContracts = {
     }
     return ipcArgs(fsPathSchema.parse(args[0]), fsRenderOptionsSchema.optional().parse(args[1]))
   }),
-  exportKicadManufacturing: bindPath(fsIpc.exportKicadManufacturing),
+  inspectKicadAssembly: bindPath(fsIpc.inspectKicadAssembly),
+  exportKicadManufacturing: bindIpcParser(fsIpc.exportKicadManufacturing, (args) => {
+    if (
+      args.length !== 1 &&
+      (args.length !== 2 || typeof args[1] !== 'string' || !/^[0-9a-f]{64}$/.test(args[1]))
+    )
+      throw Error('生产文件检查版本无效')
+    return ipcArgs(fsPathSchema.parse(args[0]), args[1] as string | undefined)
+  }),
   writeFile: bindIpcParser(fsIpc.writeFile, (args) => {
     requireArgs(args, 2, fsIpc.writeFile.channel)
     return ipcArgs(fsPathSchema.parse(args[0]), fsTextContentSchema.parse(args[1]))

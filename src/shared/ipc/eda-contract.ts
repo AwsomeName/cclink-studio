@@ -103,6 +103,7 @@ export const edaIpcContracts = {
     if (args.length !== 2) throw new Error('IPC eda:getLibrarySymbol 需要 2 个参数')
     return ipcArgs(fsPathSchema.nullable().parse(args[0]), libIdSchema.parse(args[1]))
   }),
+  createCircuitProject: pathOnly(edaIpc.createCircuitProject),
   createDocument: pathOnly(edaIpc.createDocument),
   drcBoard: pathOnly(edaIpc.drcBoard),
   fillBoardZones: pathOnly(edaIpc.fillBoardZones),

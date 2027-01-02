@@ -514,8 +514,9 @@ export function registerFsIpc(
   })
 
   // 读取目录内容（根据设置决定是否显示隐藏文件）
-  handle(fsIpc.readDir, async (_event, dirPath) => {
+  handle(fsIpc.readDir, async (_event, dirPath, namesOnly?: boolean) => {
     return fs.readDir(dirPath, {
+      namesOnly,
       showHiddenFiles: settingsService.getAll().showHiddenFiles,
     })
   })
@@ -591,8 +592,9 @@ export function registerFsIpc(
     return fs.renderFile(filePath, options)
   })
 
-  handle(fsIpc.exportKicadManufacturing, async (_event, pcbPath) => {
-    return fs.exportKicadManufacturing(pcbPath)
+  handle(fsIpc.inspectKicadAssembly, (_event, path) => fs.inspectKicadAssembly(path))
+  handle(fsIpc.exportKicadManufacturing, async (_event, pcbPath, version?: string) => {
+    return fs.exportKicadManufacturing(pcbPath, version)
   })
 
   // 写入文件

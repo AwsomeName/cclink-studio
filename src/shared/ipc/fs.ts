@@ -5,7 +5,12 @@ import type { LocalFileInfo, LocalFileCheckMode } from '../local-open'
 import type { PresentationPreview } from './fs-schema'
 import { defineIpcCall } from './contract'
 import type { AltiumPreview, AltiumRenderOptions } from '../altium-preview'
-import type { KicadExportResult, KicadPreview, KicadRenderOptions } from '../kicad-preview'
+import type {
+  JlcCheck,
+  KicadExportResult,
+  KicadPreview,
+  KicadRenderOptions,
+} from '../kicad-preview'
 
 export type FsRenderOptions = AltiumRenderOptions & KicadRenderOptions
 import { isBoundedIpcEventPayload, isBoundedIpcEventString } from './event-payload'
@@ -415,7 +420,7 @@ export interface FsApiContract {
   productIterateAction: (
     input: import('../app-development').ProductIterateAction,
   ) => Promise<import('../app-development').ProductIterateResult>
-  readDir: (dirPath: string) => Promise<FsDirEntry[]>
+  readDir: (dirPath: string, namesOnly?: boolean) => Promise<FsDirEntry[]>
   browseDirectory: (input: FsBrowseDirectoryInput) => Promise<FsBrowseDirectoryResult>
   resolveLocalFile: (path: string, mode?: LocalFileCheckMode) => Promise<LocalFileInfo>
   externalOpenStartup: () => Promise<{ workspacePath: string | null; hasFiles: boolean }>
@@ -435,7 +440,8 @@ export interface FsApiContract {
   readTextDocument: (filePath: string, maxBytes?: number) => Promise<FsTextDocumentSnapshot>
   renderFile: (filePath: string, options?: FsRenderOptions) => Promise<FsRenderResult>
   /** Gerber/drill zip, BOM, positions and DRC for a `.kicad_pcb`, into a new folder beside it. */
-  exportKicadManufacturing: (pcbPath: string) => Promise<KicadExportResult>
+  inspectKicadAssembly: (pcbPath: string) => Promise<JlcCheck>
+  exportKicadManufacturing: (pcbPath: string, jlcVersion?: string) => Promise<KicadExportResult>
   writeFile: (filePath: string, content: string) => Promise<void>
   createFile: (filePath: string) => Promise<void>
   saveTextDocument: (input: FsSaveTextDocumentInput) => Promise<FsSaveTextDocumentResult>
@@ -511,7 +517,7 @@ export const fsIpc = {
     [import('../app-development').ProductIterateAction],
     import('../app-development').ProductIterateResult
   >('fs:productIterateAction', 'workspace'),
-  readDir: defineIpcCall<[string], FsDirEntry[]>('fs:readDir'),
+  readDir: defineIpcCall<[string, boolean?], FsDirEntry[]>('fs:readDir'),
   browseDirectory: defineIpcCall<[FsBrowseDirectoryInput], FsBrowseDirectoryResult>(
     'fs:browseDirectory',
   ),
@@ -548,7 +554,8 @@ export const fsIpc = {
   readFile: defineIpcCall<[string], FsReadResult>('fs:readFile'),
   readTextDocument: defineIpcCall<[string, number?], FsTextDocumentSnapshot>('fs:readTextDocument'),
   renderFile: defineIpcCall<[string, FsRenderOptions?], FsRenderResult>('fs:renderFile'),
-  exportKicadManufacturing: defineIpcCall<[string], KicadExportResult>(
+  inspectKicadAssembly: defineIpcCall<[string], JlcCheck>('fs:inspectKicadAssembly', 'workspace'),
+  exportKicadManufacturing: defineIpcCall<[string, string?], KicadExportResult>(
     'fs:exportKicadManufacturing',
     'workspace',
   ),

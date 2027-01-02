@@ -1,7 +1,7 @@
 import { useRepositoryPreview } from './use-repository-preview'
-import { useGithubAccount } from '../use-github-account'
-import { useEffect, useState, type ReactNode } from 'react'
-import { DialogHeader } from './MemoryDialog'
+import type { useGithubAccount } from '../use-github-account'
+import { useEffect, useState, useRef, type ReactNode } from 'react'
+
 import { useMemoryLink } from './MemoryProposal'
 import {
   memoryRepositoryName,
@@ -21,7 +21,7 @@ import { useAppPageStore } from '../../stores/app-page-store'
 import type { Run } from './DeploymentPanel'
 
 type Mode = 'create' | 'existing'
-export type RepoDraft = { mode: Mode; name?: string; existing: string }
+export type RepoDraft = { account?: string; mode: Mode; name?: string; existing: string }
 export const emptyRepoDraft: RepoDraft = { mode: 'create', existing: '' }
 export function EntryPreview({
   entries,
@@ -41,6 +41,7 @@ export function EntryPreview({
         <details key={e.id}>
           <summary>
             {e.title} · v{e.version}
+            {!e.enabled && ' · 已停用'}
           </summary>
           <pre>{e.text}</pre>
         </details>
@@ -174,6 +175,31 @@ function changeNotice(data: MemoryView, request: RepositoryChange) {
     : `已解绑 ${previous}，${cleanup}。本机记忆和文件夹已保留。`
 }
 
+function RepositoryHeader({
+  title,
+  back,
+  close,
+  background,
+}: {
+  title: string
+  back?: () => void
+  close?: () => void
+  background?: boolean
+}) {
+  const heading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => {
+    if (!background) heading.current?.focus({ preventScroll: true })
+  }, [])
+  return (
+    <div className="pm-dialog-head">
+      {back && <button onClick={back}>← 返回</button>}
+      <h3 tabIndex={-1} ref={heading}>
+        {title}
+      </h3>
+      {background && <button onClick={close}>返回记忆库并在后台继续</button>}
+    </div>
+  )
+}
 export function GithubPanel({
   draft,
   setDraft,
@@ -182,7 +208,7 @@ export function GithubPanel({
   close,
   notify,
   progress,
-  header,
+  status,
   summary,
   children,
 }: {
@@ -193,11 +219,10 @@ export function GithubPanel({
   close: () => void
   notify: (text: string) => void
   progress?: RepositoryProgress
-  header: ReactNode
+  status: ReturnType<typeof useGithubAccount>
   summary: ReactNode
   children: ReactNode
 }) {
-  const status = useGithubAccount()
   const account = status ? (status.token ? status.username : '') : undefined
   const { mode, existing } = draft
   const defaultName = sameRepository(data.repository, account + '/my-memory')
@@ -315,7 +340,7 @@ export function GithubPanel({
         },
       })
     }
-    close()
+    setDraft(emptyRepoDraft)
     useAppPageStore.getState().openSettings('connections:github')
   }
   const submit = async () => {
@@ -355,7 +380,7 @@ export function GithubPanel({
   if (progress)
     return (
       <>
-        <DialogHeader
+        <RepositoryHeader
           key="progress"
           title={progress.target ? '正在切换记忆仓库…' : '正在解绑记忆仓库…'}
           close={close}
@@ -548,7 +573,7 @@ export function GithubPanel({
           : '更换为已有私有仓库'
     return (
       <>
-        <DialogHeader key="preview" title={title} close={close} back={reset} />
+        <RepositoryHeader key="preview" title={title} back={reset} />
         {unbind ? (
           <>
             <p>
@@ -660,7 +685,7 @@ export function GithubPanel({
   }
   return (
     <>
-      {header}
+      <RepositoryHeader key="main" title="GitHub 私有备份" />
       {(repository || missingDestination) && summary}
       {blocked && <p role="alert">{blocked}</p>}
       {account !== undefined &&

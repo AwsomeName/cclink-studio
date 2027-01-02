@@ -10,6 +10,7 @@ import { CloudService, type CloudScope } from './service'
 import { CredentialService } from '../credentials/credential-service'
 import {
   cloudWorkspaceInput,
+  cloudSettingsInput,
   type CloudDraft,
   type CloudResult,
   type CloudSettingsInput,
@@ -202,7 +203,14 @@ it('keeps unverified tokens offline, verifies before rotation and never returns 
   })
   ok(await service.settings(setup))
   const failed = await service.settings({ ...setup, token: 'invalidToken' })
-  expect(failed.ok).toBe(false)
+  expect(failed).toMatchObject({
+    ok: false,
+    checks: { account, Worker: 'unknown', accessApps: 'unknown' },
+  })
+  expect(ok(await service.settings({ action: 'list' })).checks).toBeUndefined()
+  expect(
+    cloudSettingsInput.safeParse({ action: 'openTokenPage', url: 'https://example.org' }).success,
+  ).toBe(false)
   const state = ok(await service.workspace(scope, { action: 'discover', account }))
   expect(state.resources).toHaveLength(3)
   expect(JSON.stringify([failed, state])).not.toMatch(/demoToken|invalidToken|gitToken/)

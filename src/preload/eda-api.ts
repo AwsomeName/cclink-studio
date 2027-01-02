@@ -34,6 +34,7 @@ export const edaApi: EdaApiContract = {
   closeDocument: (path, discard) => invokeIpcContract(edaIpc.closeDocument, path, discard),
   searchSymbols: (path, query) => invokeIpcContract(edaIpc.searchSymbols, path, query),
   getLibrarySymbol: (path, libId) => invokeIpcContract(edaIpc.getLibrarySymbol, path, libId),
+  createCircuitProject: (path) => invokeIpcContract(edaIpc.createCircuitProject, path),
   createDocument: (path) => invokeIpcContract(edaIpc.createDocument, path),
   drcBoard: (path) => invokeIpcContract(edaIpc.drcBoard, path),
   fillBoardZones: (path) => invokeIpcContract(edaIpc.fillBoardZones, path),

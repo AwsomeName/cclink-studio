@@ -324,6 +324,8 @@ function isRestorableMessageImageTab(tab: Tab): boolean {
 
 export function normalizePersistedTab(tab: Tab): Tab {
   const {
+    circuit: _circuit,
+    circuitRoot: _circuitRoot,
     manuscriptGoal: _goal,
     manuscriptRequest: _request,
     browserSaveError: _error,
